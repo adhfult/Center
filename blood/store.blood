@@ -68,16 +68,23 @@ priv fn discard_packet(path: str) needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 pub fn export_packet(t: Task, s: State, dest: str) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    let evidence = "# Evidence for ${t.spec.id}\n\nEvent numbers and Unix seconds. Content is operator supplied.\n\n${history_text(t)}"
+    write_packet(dest,Packet { spec: spec_text(t), evidence, acceptance: acceptance_text(t,s) })?
+}
+
+pub struct Packet { spec: str, evidence: str, acceptance: str }
+
+pub fn write_packet(dest: str, packet: Packet) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
     check(dest != "" && !std.sys.Fs.exists(dest)?, "use a fresh destination")?
     let parent = std.path.parent(dest) ?? "."
     let seed = std.sys.Fs.temp_seed("packet")
     let stage = std.path.join(parent, ".packet-${seed.0}-${seed.1}")
     std.sys.Fs.create_dir_mode(stage,448)?
     errdefer discard_packet(stage)
-    let evidence = "# Evidence for ${t.spec.id}\n\nEvent numbers and Unix seconds. Content is operator supplied.\n\n${history_text(t)}"
-    std.sys.Fs.write_atomic("$stage/SPEC.md",spec_text(t))?
-    std.sys.Fs.write_atomic("$stage/EVIDENCE.md",evidence)?
-    std.sys.Fs.write_atomic("$stage/ACCEPTANCE.md",acceptance_text(t,s))?
+
+    std.sys.Fs.write_atomic("$stage/SPEC.md",packet.spec)?
+    std.sys.Fs.write_atomic("$stage/EVIDENCE.md",packet.evidence)?
+    std.sys.Fs.write_atomic("$stage/ACCEPTANCE.md",packet.acceptance)?
     std.sys.Fs.rename(stage,dest)?
 }
 

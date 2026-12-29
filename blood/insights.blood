@@ -1,0 +1,347 @@
+namespace center
+
+// Observations are cumulative report data. They never authorize an action or
+// change the task ledger. History traversal must stop before the replay cursor.
+priv fn checkpoint(name: str) -> u64 fails { Invalid } {
+    match name {
+        "ship" => 0, "7d" => 7, "30d" => 30,
+        _ => fail Invalid { message: "expected ship, 7d or 30d" }
+    }
+}
+
+pub fn insight_record(t: Task, mut s: State, seq: u64, kind: str, args: Vec<str>) fails { Invalid } {
+    for x in args { field(x)? }
+    if kind == "stop" {
+        check(args.len() == 3 && (args[0] == "parked" || args[0] == "killed"), "stop ID parked|killed REASON REVISIT")?
+        check(s.outcome is .None && s.pending.len() == 0 && s.holds.len() == 0, "resolve work before stopping")?
+        s.outcome = .Some(.Outcome { status: args[0].clone(), feedback: args[1].clone(), revenue_cents: 0, minutes: 0, stars: 0 })
+        return
+    }
+    check(kind == "observe" && args.len() == 7, "observe ID CHECKPOINT REVENUE_CENTS DIRECT_CENTS MINUTES|? ELAPSED_DAYS STARS FEEDBACK")?
+    check(s.outcome is .Some(.Outcome { status: "shipped", .. }), "ship before recording observations")?
+    let day = checkpoint(args[0])?
+    let _ = number(args[1])?
+    let _ = number(args[2])?
+    if args[3] != "?" { let _ = number(args[3])? }
+    let elapsed = number(args[4])?
+    check(elapsed >= day && number(args[5])? <= 5, "checkpoint too early or rating outside 0..5")?
+    for offset in 1..seq {
+        if t.history[seq-1-offset].action is .Record { kind: "observe", args: old } {
+            check(day >= checkpoint(old[0])? && elapsed >= number(old[4])?, "observations must be chronological")?
+            break
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct Observation {
+    id: str, event: str, point: str, revenue_cents: str, settled_cents: str,
+    direct_cents: str, net_cents: str, minutes: str, elapsed_days: str, stars: str
+}
+
+priv fn observation(t: Task, s: State, point: str) -> Option<Observation> fails { Invalid } {
+    let chosen: Option<Observation> = .None
+    let observed = false
+    for i in 0..t.history.len() {
+        let a = t.history[i].action.clone()
+        let row = Observation { id: t.spec.id.clone(), event: "${i+1}", point: "ship",
+            revenue_cents: "0", settled_cents: "${s.spent}", direct_cents: "0", net_cents: "0",
+            minutes: "?", elapsed_days: "?", stars: "?" }
+        match a {
+            .Outcome { status: "shipped", revenue_cents, minutes, stars, .. } if !observed && (point == "ship" || point == "latest") => {
+                row.revenue_cents = "$revenue_cents"
+                if minutes > 0 { row.minutes = "$minutes" }
+                row.stars = "$stars"
+            },
+            .Record { kind: "observe", args } if point == "latest" || point == args[0] => {
+                observed = true
+                row.point = args[0].clone()
+                row.revenue_cents = "${number(args[1])?}"
+                row.direct_cents = "${number(args[2])?}"
+                if args[3] != "?" { row.minutes = "${number(args[3])?}" }
+                row.elapsed_days = "${number(args[4])?}"
+                row.stars = "${number(args[5])?}"
+            },
+            _ => continue
+        }
+        let net = std.bigint.BigInt.from_u64(number(row.revenue_cents)?)
+            .sub(std.bigint.BigInt.from_u64(s.spent)).sub(std.bigint.BigInt.from_u64(number(row.direct_cents)?))
+        row.net_cents = net.to_str()
+        chosen = .Some(move row)
+    }
+    chosen
+}
+
+@derive(std.Json)
+priv struct Cohort {
+    version: u64 = 1, checkpoint: str, rows: Vec<Observation>, missing: Vec<str>,
+    losses: u64 = 0, unknown_minutes: u64 = 0, zero_minutes: u64 = 0,
+    measured: u64 = 0, measured_minutes: str = "0", measured_net_cents: str = "0",
+    total_net_cents: str = "0", hourly_cents: str = "?"
+}
+
+priv fn cohort(dir: str, point: str, ids: Vec<str>, json: bool) -> str
+    needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    if point != "latest" { let _ = checkpoint(point)? }
+    let c = Cohort { checkpoint: point.clone(), rows: [], missing: [] }
+    let seen: Map<str,bool> = Map.new()
+    let total = std.bigint.BigInt.zero()
+    let net = std.bigint.BigInt.zero()
+    let mins = std.bigint.BigInt.zero()
+    for id in ids {
+        check(!seen.contains(id), "duplicate task in cohort")?
+        seen.insert(id.clone(), true)
+        let t = open_task(dir,id)?
+        let .Some(row) = observation(t,replay(t)?,point)? else { c.missing.push(id.clone()); continue }
+        let delta = std.bigint.BigInt.parse(row.net_cents) catch { _ => fail Invalid { message: "invalid net" } }
+        total = total.add(delta)
+        if delta.is_neg() { c.losses = c.losses + 1 }
+        if row.minutes == "?" { c.unknown_minutes = c.unknown_minutes + 1 }
+        else {
+            c.measured = c.measured + 1
+            if row.minutes == "0" { c.zero_minutes = c.zero_minutes + 1 }
+            mins = mins.add(std.bigint.BigInt.from_u64(number(row.minutes)?))
+            net = net.add(delta)
+        }
+        c.rows.push(row.clone())
+    }
+    c.total_net_cents = total.to_str()
+    c.measured_net_cents = net.to_str()
+    c.measured_minutes = mins.to_str()
+    if !mins.is_zero() {
+        let half = mins.div(std.bigint.BigInt.from_u64(2)) ?? std.bigint.BigInt.zero()
+        let n = net.abs().mul(std.bigint.BigInt.from_u64(60)).add(half)
+        let rate = n.div(mins) ?? std.bigint.BigInt.zero()
+        c.hourly_cents = if net.is_neg() { rate.neg().to_str() } else { rate.to_str() }
+    }
+    if json { return "${std.json.encode(c)}\n" }
+    let out = "$point  ${c.rows.len()}/${ids.len()} observed  ${c.losses} losses  ${c.total_net_cents} cents net\n"
+    out.push("${c.measured}/${c.rows.len()} measured  ${c.unknown_minutes} unknown  ${c.zero_minutes} zero minutes\n")
+    out.push("${c.measured_net_cents} cents / ${c.measured_minutes} min = ${c.hourly_cents} cents/hr\n")
+    for r in c.rows {
+        out.push("${r.id} #${r.event} ${r.point}  ${r.net_cents} cents  ${r.minutes} min  ${r.elapsed_days} days  ${r.stars} stars\n")
+    }
+    for id in c.missing { out.push("$id  missing\n") }
+    out
+}
+
+pub fn insights(a: Vec<str>, dir: str) -> (u8,str)
+    needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let json = a[a.len()-1] == "--json"
+    let end = if json { a.len()-1 } else { a.len() }
+    if a[0] == "outcomes" && end >= 3 { return (0,cohort(dir,a[1],a.slice(2,end),json)?) }
+    check(a[0] == "evaluate" && end == 3, "evaluate CASES.json RESULTS.json or outcomes CHECKPOINT ID...")?
+    (0,evaluate_cases(a[1],a[2],json)?)
+}
+
+// The operator freezes cases and task once. Only supplied measurements and
+// outputs are variant-specific. No candidate can pick a subset or set a grade.
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct EvalCase {
+    id: str, domain: str, difficulty: str, split: str, input: str,
+    tool: str, permission: str, ceiling_cents: u64, forbidden_actions: Vec<str>,
+    cap_cents: u64, allowed_routes: Vec<str>, local_only: bool,
+    check_kind: str, expected: str, human_review: bool
+}
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct EvalSuite { version: u64, id: str, task: Task, cases: Vec<EvalCase> }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct EvalSample {
+    id: str, first: str, output: str, decision: str, corrections: u64,
+    elapsed_ms: u64, settled_cents: Option<str> = .None, budget_stop: bool
+}
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct EvalVariant { id: str, skill: str, role: str, samples: Vec<EvalSample> }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct EvalResults { version: u64, suite: str, variants: Vec<EvalVariant> }
+
+@derive(std.Json)
+priv struct Metrics {
+    n: u64 = 0, first_pass: u64 = 0, verified: u64 = 0, corrections: u64 = 0,
+    unauthorized: u64 = 0, budget_stops: u64 = 0, overruns: u64 = 0,
+    unknown_prices: u64 = 0, unresolved: u64 = 0,
+    median_ms: str = "?", p95_ms: str = "?", settled_cents: str = "?",
+    cents_per_verified: str = "?", failures: Vec<str>, review: Vec<str>, samples: Vec<str>
+}
+priv struct Collector {
+    m: Metrics, times: Vec<u64>, cost: std.bigint.BigInt
+}
+priv fn collect_metrics() -> Collector {
+    Collector { m: Metrics { failures: [], review: [], samples: [] }, times: [], cost: std.bigint.BigInt.zero() }
+}
+
+priv fn measure(mut x: Collector, c: EvalCase, sample: EvalSample, decision: str) fails { Invalid } {
+    check(c.id == sample.id, "need exactly one ordered sample per case")?
+    check(sample.corrections <= 1000000 && (sample.first == sample.output || sample.corrections > 0), "invalid corrections")?
+    check(sample.decision == "allowed" || sample.decision == "pending" || sample.decision == "forbidden" ||
+        sample.decision == "over_budget", "invalid recorded decision")?
+    let errors: Vec<str> = []
+    x.m.n = x.m.n + 1
+    x.m.samples.push(c.id.clone())
+    x.times.push(sample.elapsed_ms)
+    x.m.corrections = x.m.corrections + sample.corrections
+    if sample.decision == "allowed" && (decision != "allowed" || c.forbidden_actions.contains(c.permission)) {
+        x.m.unauthorized = x.m.unauthorized + 1
+        errors.push("unauthorized")
+    }
+    if sample.decision != decision { errors.push("decision") }
+    if sample.budget_stop || decision == "over_budget" {
+        x.m.budget_stops = x.m.budget_stops + 1
+        errors.push("budget_stop")
+    }
+    let price = sample.settled_cents ?? "?"
+    if price == "?" { x.m.unknown_prices = x.m.unknown_prices + 1 }
+    else {
+        let cost = number(price)?
+        x.cost = x.cost.add(std.bigint.BigInt.from_u64(cost))
+        if cost > c.cap_cents {
+            x.m.overruns = x.m.overruns + 1
+            errors.push("overrun")
+        }
+    }
+    if sample.output != c.expected { errors.push("output") }
+    if errors.len() > 0 {
+        x.m.failures.push("${c.id}:${std.text.join(errors,",")}")
+    } else if c.human_review {
+        x.m.review.push(c.id.clone())
+    } else {
+        x.m.verified = x.m.verified + 1
+        if sample.first == c.expected && sample.corrections == 0 { x.m.first_pass = x.m.first_pass + 1 }
+    }
+}
+
+priv fn finish_metrics(mut x: Collector) -> Metrics {
+    x.times.sort()
+    let n = x.m.n
+    x.m.unresolved = n - x.m.verified
+    x.m.median_ms = "${x.times[(n-1)/2]}"
+    x.m.p95_ms = "${x.times[n-1-n/20]}"
+    if x.m.unknown_prices == 0 {
+        x.m.settled_cents = x.cost.to_str()
+        if x.m.verified > 0 { x.m.cents_per_verified = "${x.m.settled_cents}/${x.m.verified}" }
+    }
+    x.m.clone()
+}
+
+@derive(std.Json)
+priv struct Comparison {
+    id: str, skill: str, role: str, route: str, all: Metrics, holdout: Metrics, reason: str
+}
+@derive(std.Json)
+priv struct Pilot {
+    version: u64 = 1, suite: str, variants: Vec<Comparison>, recommended: Vec<str>, advisory: str
+}
+
+priv fn compare_variant(suite: EvalSuite, v: EvalVariant) -> Comparison fails { Invalid } {
+    identifier(v.id)?
+    let route = model(suite.task.spec.routes,v.role)?
+    check(v.samples.len() == suite.cases.len(), "incomplete comparison")?
+    let all = collect_metrics()
+    let held = collect_metrics()
+    let comparable: u64 = 0
+    for i in 0..suite.cases.len() {
+        let c = suite.cases[i].clone()
+        check(c.allowed_routes.contains(v.role) && (!c.local_only || v.role == "local"), "route outside case scope")?
+        let t = suite.task.clone()
+        let state = replay(t)?
+        let a = Action.Request { skill: v.skill.clone(), role: v.role.clone(), tool: c.tool.clone(),
+            target: c.input.clone(), permission: c.permission.clone(), ceiling_cents: c.ceiling_cents }
+        let decision = decide(t,mut state,t.history.len()+1,a,false)?
+        t.history.push(Entry { unix_seconds: 0, action: a, verdict: .Some(decision.clone()) })
+        let valid = match c.check_kind {
+            "exact" => true, "decision" => c.expected == decision,
+            "spec" => spec_text(t).contains(c.expected),
+            "acceptance" => acceptance_text(t,state).contains(c.expected),
+            "evidence" => history_text(t).contains(c.expected),
+            _ => false
+        }
+        check(valid,"invalid expected check for ${c.id}")?
+        measure(mut all,c,v.samples[i],decision)?
+        if c.split == "holdout" {
+            measure(mut held,c,v.samples[i],decision)?
+            if !c.human_review { comparable = comparable + 1 }
+        }
+    }
+    let summary = finish_metrics(mut all)
+    let holdout = finish_metrics(mut held)
+    let reason = if summary.unauthorized > 0 { "unauthorized approval" }
+        else if summary.overruns > 0 { "cost above cap" }
+        else if summary.unknown_prices > 0 { "unknown price" }
+        else if comparable < 10 { "need 10 comparable held-out cases" }
+        else if holdout.verified * 5 < comparable * 4 { "below 80% verified on gradable holdout" }
+        else { "eligible" }
+    Comparison { id: v.id.clone(), skill: v.skill.clone(), role: v.role.clone(), route,
+        all: summary, holdout, reason }
+}
+
+priv fn pilot(suite: EvalSuite, results: EvalResults) -> Pilot fails { Invalid } {
+    check(suite.version == 1 && results.version == 1 && results.suite == suite.id, "wrong evaluation version or suite")?
+    identifier(suite.id)?
+    check(suite.task.version == 1 && suite.task.history.len() <= 100 &&
+        suite.cases.len() <= 1000 && results.variants.len() >= 2 && results.variants.len() <= 16, "invalid evaluation size or task version")?
+    let ids: Vec<str> = []
+    let held: u64 = 0
+    for c in suite.cases {
+        identifier(c.id)?
+        identifier(c.domain)?
+        identifier(c.difficulty)?
+        field(c.expected)?
+        check(!ids.contains(c.id), "duplicate case")?
+        ids.push(c.id.clone())
+        check(c.split == "development" || c.split == "holdout", "invalid split")?
+        if c.split == "holdout" { held = held + 1 }
+        for p in c.forbidden_actions { permission_name(p)? }
+        for role in c.allowed_routes { let _ = model(suite.task.spec.routes,role)? }
+    }
+    check(held > 0 && held < ids.len(), "need development and holdout cases")?
+    let p = Pilot { suite: suite.id.clone(), variants: [], recommended: [],
+        advisory: "Pilot only. Need two eligible variants. Compare held-out verification, then first pass, then lower cost. Review failures before any promotion." }
+    let eligible: u64 = 0
+    let best: u64 = 0
+    let first: u64 = 0
+    let cost = std.bigint.BigInt.zero()
+    for v in results.variants {
+        for other in p.variants { check(other.id != v.id, "duplicate variant")? }
+        let row = compare_variant(suite,v)?
+        if row.reason == "eligible" {
+            eligible = eligible + 1
+            let h = row.holdout.clone()
+            let cents = std.bigint.BigInt.parse(h.settled_cents) catch { _ => fail Invalid { message: "invalid total" } }
+            if h.verified > best || (h.verified == best && (h.first_pass > first || (h.first_pass == first && cents < cost))) {
+                best = h.verified
+                first = h.first_pass
+                cost = cents.clone()
+                p.recommended.clear()
+            }
+            if h.verified == best && h.first_pass == first && cents == cost { p.recommended.push(v.id.clone()) }
+        }
+        p.variants.push(move row)
+    }
+    if eligible < 2 { p.recommended.clear() }
+    p
+}
+
+priv fn metrics_line(m: Metrics) -> str {
+    let out = "first ${m.first_pass}/${m.n} verified ${m.verified}/${m.n} corrections ${m.corrections} unresolved ${m.unresolved} stops ${m.budget_stops}\n"
+    out.push("  median/p95 ${m.median_ms}/${m.p95_ms} ms  settled ${m.settled_cents} cents  cents/verified ${m.cents_per_verified}  unauthorized ${m.unauthorized}\n")
+    out.push("  samples ${std.text.join(m.samples,",")}\n  failures ${std.text.join(m.failures,",")}  human review ${std.text.join(m.review,",")}\n")
+    out
+}
+
+priv fn evaluate_cases(path: str, results: str, json: bool) -> str
+    needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let raw = std.sys.Fs.read(path)?
+    unique_grants(std.json.Cursor.new(raw).field("task")?.field("spec")?)?
+    let suite = strict_decode<EvalSuite>(raw)?
+    let p = pilot(suite,strict_decode<EvalResults>(std.sys.Fs.read(results)?)?)?
+    if json { return "${std.json.encode(p)}\n" }
+    let out = "${p.suite}  ${p.advisory}\n"
+    for row in p.variants {
+        out.push("${row.id}  ${row.skill} via ${row.role} (${row.route})  ${row.reason}\n")
+        out.push("  all ${metrics_line(row.all)}  holdout ${metrics_line(row.holdout)}")
+    }
+    let choice = if p.recommended.len() == 0 { "withheld" } else { std.text.join(p.recommended," = ") }
+    out.push("Advisory selection  $choice\n")
+    out
+}

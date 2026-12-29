@@ -1,0 +1,64 @@
+namespace center
+
+priv fn input_line(question: str) -> str needs { std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    std.sys.Stdio.write_out(question)?
+    let b = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in_max(mut b,1)? > 0 {
+        if b.view_of()[b.len()-1] == '\n' { break }
+        check(b.len() <= 8192,"line too long")?
+    }
+    if b.len() == 0 { return "quit" }
+    let text = b.to_str() catch { _ => fail Invalid { message: "invalid UTF-8" } }
+    std.text.trim(text)
+}
+
+// Never keep the store lock while waiting for input.
+priv fn review_one(dir: str, a: Vec<str>) -> str
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let review = run(["review-row",a[1].clone(),a[2].clone()],dir)?
+    std.sys.Stdio.write_out(review.1)?
+    let marker = std.text.split(review.1,"\n")
+    let split = std.text.split(marker[0]," ")
+    let confirm = input_line("Type APPROVE or REJECT to decide, anything else defers > ")?
+    if confirm != "APPROVE" && confirm != "REJECT" { return "Deferred\n" }
+    let reason = input_line("Reason > ")?
+    if reason == "" || reason == "quit" { return "Deferred\n" }
+    let command: Vec<str> = ["--at",split[1].clone(),"--balance",split[3].clone(),std.text.lower(confirm),
+        a[1].clone(),a[2].clone(),reason]
+    run(command,dir)?.1.clone()
+}
+
+pub fn desk(dir: str) -> (u8,str)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let banner = "CENTER   i inbox   t ID task   r ID EVENT review, r refresh   f TEXT search   q quit\n         e ID evidence   v ID checks   c ID costs   s ID skills   o ID outcomes\n"
+    std.sys.Stdio.write_out(banner)?
+    std.sys.Stdio.write_out(run(["inbox"],dir)?.1)?
+    let focus = ""
+    while true {
+        let line = input_line("center > ")?
+        if line == "quit" || line == "q" { break }
+        if line == "r" && focus != "" { line = focus.clone() }
+        let a = std.text.split_whitespace(line)
+        if a.len() == 3 && a[0] == "r" { focus = line.clone() }
+        if a.len() == 0 { continue }
+        let result = try {
+            if a[0] == "r" && a.len() == 3 { review_one(dir,a)? }
+            else if a[0] == "f" && line.len() > 2 { run(["search",std.text.trim(line[1..])],dir)?.1.clone() }
+            else if a[0] == "i" { run(["inbox"],dir)?.1.clone() }
+            else if a.len() == 2 {
+                let cmd = match a[0] {
+                    "t" => "show", "c" => "costs", "s" => "skills", "v" => "verify",
+                    "e" => "log", "o" => "outcomes", _ => fail Invalid { message: "unknown view" }
+                }
+                let args: Vec<str> = if cmd == "outcomes" { ["outcomes","latest",a[1].clone()] } else { [cmd,a[1].clone()] }
+                run(args,dir)?.1.clone()
+            } else { "Unknown view. Use i for inbox or q to quit.\n" }
+        } catch {
+            Invalid { message } => "Review stopped  $message\n",
+            std.sys.IoError { .. } => "Storage error. Check the task log before retrying.\n",
+            std.json.Bad { .. } => "Invalid task. Run doctor.\n"
+        }
+        std.sys.Stdio.write_out(result)?
+    }
+    (0,"")
+}

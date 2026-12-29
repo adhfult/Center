@@ -43,7 +43,7 @@ pub fn summary(t: Task, s: State) -> str {
         metrics = "\n  revenue ${money(revenue_cents)}   $minutes min   net $rate/hr   $stars stars   feedback $feedback"
     }
     let out = "${t.spec.id}  $title  ${t.spec.goal}\n  budget ${money(t.spec.budget_cents)}"
-    out.push("   spent ${money(s.spent)}   reserved ${money(s.held)}   available ${money(remaining(t,s))}   pending ${s.pending.len()}")
+    out.push("   spent ${money(s.spent)}   reserved ${money(s.held)}   available ${money(available(t,s))}   pending ${s.pending.len()}")
     out.push(metrics)
     out
 }
@@ -60,6 +60,7 @@ priv fn describe(t: Task, a: Action) -> str {
         .Evidence { kind, reference, detail } => "${label(kind)} | $reference | $detail",
         .Outcome { status, revenue_cents, minutes, stars, feedback } =>
             "${label(status)} | revenue ${money(revenue_cents)} | $minutes min | $stars stars | $feedback",
+        .Record { kind, args } => "$kind | ${std.text.join(args, " | ")}",
         .Resume => "resume"
     }
 }

@@ -1,0 +1,78 @@
+namespace center
+
+pub fn more_help() -> str {
+    r#"
+Review     inbox [--needs N,N] [--sort oldest|newest] [--task ID] [--permission P]
+           [--min-age SECONDS] [--min-cents N] [--max-cents N]
+           search TEXT [--kind KIND] [--label LABEL] [--task ID]    desk
+           explain ID EVENT    preview ID SKILL ROLE TOOL PERMISSION TARGET [MAX]
+           Append --json to inbox, search, explain or preview for structured results.
+Intake     init [--template TEMPLATE ID | --json INPUT] NEW_DIR
+           validate TASK.json SKILL.json ...    pack diff OLD NEW
+           pack import FILE NEW_DIR    repeat ID NEW_ID NEW_DIR
+Receipts   [--op KEY] [--at REVISION] [--balance CENTS] EVENT ...    inspect ID
+           expire|supersede ID REQUEST REASON
+Evidence   proof ID source|quote|artifact|claim|check|decision|waive|correct ...
+           verify ID [--strict] [--json]
+           handoff ID DIR|--preview [--shareable|--private] [--since EVENT] [--deterministic]
+Accounts   costs ID [UNITS UNIT_CENTS]    envelope [NAME CAP_CENTS TASK ...]
+           incident|resolve|receipt|refund ID REQUEST CENTS DETAIL
+           usage ID REQUEST INPUT_TOKENS OUTPUT_TOKENS COMPUTE_MS PRICE_VERSION MICROCENTS
+Insights   evaluate CASES RESULTS [--json]    outcomes ship|7d|30d|latest ID ... [--json]
+           observe ID POINT REVENUE_CENTS DIRECT_CENTS MINUTES|? DAYS STARS FEEDBACK
+           stop ID parked|killed REASON REVISIT
+Recovery   doctor    migrate --preview|NEW_DIR    backup NEW_DIR    restore BACKUP NEW_DIR
+"#
+}
+
+pub fn extended_action(t: Task, a: Vec<str>) -> Action fails { Invalid } {
+    match a[0] {
+        "proof" => proof_command(t,a)?,
+        "expire" | "supersede" | "usage" | "incident" | "resolve" | "refund" | "receipt" | "observe" | "stop" =>
+            .Record { kind: a[0].clone(), args: a.slice(2,a.len()) },
+        _ => parse(t,a)?
+    }
+}
+
+pub fn status_code(verdict: Option<str>) -> u8 {
+    match verdict {
+        .Some("pending") => 2,
+        .Some("over_budget") | .Some("forbidden") => 3,
+        _ => 0
+    }
+}
+
+pub fn update(dir: str, mut t: Task, mut s: State, a: Vec<str>, key: str, rev: Option<u64>, balance: Option<u64>) -> (u8,str)
+    needs { std.sys.Fs, std.sys.Clock } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let action = extended_action(t,a)?
+    if key != "" {
+        identifier(key)?
+        check(t.version == 2 && !std.text.starts_with(key,"event-"), "v2 and a non-reserved operation ID required")?
+        for i in 0..t.history.len() {
+            if t.history[i].receipt is .Some(r) && r.operation_id == key {
+                check(std.json.encode(t.history[i].action) == std.json.encode(action), "operation ID payload conflict")?
+                return (status_code(t.history[i].verdict),"receipt $key event #${i+1} ${r.rule}\n")
+            }
+        }
+    }
+    if balance is .Some(expected) { check(available(t,s) == expected,"balance changed, review again")? }
+    if rev is .Some(n) { check(n == t.history.len(),"stale revision, review again")? }
+    let seq = t.history.len()+1
+    let verdict = apply(t,mut s,seq,action)?
+    let now = std.sys.Clock.wall().ns
+    check(now >= 0, "invalid clock")?
+    let code = status_code(verdict)
+    let out = "event #$seq  "
+    if verdict is .Some(v) { out.push("${label(v)}\n") }
+    let receipt: Option<Receipt> = .None
+    if t.version == 2 {
+        let opid = if key != "" { key.clone() } else { "event-$seq" }
+        receipt = .Some(Receipt { operation_id: opid, rule: s.rule.clone(), limit_cents: s.limit })
+        if key != "" { out = "receipt $key event #$seq ${s.rule}\n" }
+    }
+    t.history.push(Entry { unix_seconds: now.to_u64()/1000000000, action, verdict, receipt })
+    save(dir,t,false)?
+    if key == "" && s.limit is .Some(_) { s.limit = group_limit(dir,t)? }
+    if key == "" { out.push("${details(t,s)}\n") }
+    (code,out)
+}

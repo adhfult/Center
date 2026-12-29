@@ -1,0 +1,462 @@
+namespace center
+
+// Event numbers are immutable revision references. Never dereference a path,
+// origin, method argument or any other operator-supplied string.
+priv fn proof_number(text: str) -> u64 fails { Invalid } {
+    let n = std.num.parse_u64(text) catch { _ => fail Invalid { message: "expected event or count" } }
+    check("$n" == text, "expected canonical decimal number")?
+    n
+}
+
+priv fn proof_index(text: str) -> u64 { std.num.parse_u64(text) ?? 0 }
+
+priv fn proof_items(t: Task) -> Vec<(str,str)> {
+    let items: Vec<(str,str)> = []
+    for i in 0..t.spec.acceptance.len() {
+        items.push(("task.${i+1}",t.spec.acceptance[i].clone()))
+    }
+    for i in 0..t.skills.len() {
+        for j in 0..t.skills[i].tests.len() {
+            items.push(("skill.${i+1}.${j+1}",t.skills[i].tests[j].clone()))
+        }
+    }
+    items
+}
+
+priv fn proof_ref(t: Task, seq: u64, text: str, allowed: Vec<str>) fails { Invalid } {
+    let n = proof_number(text)?
+    check(n > 0 && n < seq, "expected earlier event")?
+    if t.history[n-1].action is .Record { kind, .. } {
+        check(allowed.contains(kind), "wrong evidence type")?
+        return
+    }
+    fail Invalid { message: "expected proof record" }
+}
+
+pub fn proof_valid(t: Task, seq: u64, kind: str, args: Vec<str>) fails { Invalid } {
+    check(t.version == 2 && args.len() <= 36, "proof requires v2 and at most 36 fields")?
+    for arg in args { field(arg)? }
+    let n = args.len()
+    match kind {
+        "proof_source" if n == 5 => {
+            identifier(args[0])?
+            check(args[3] == "public" || args[3] == "private", "use private or public")?
+        },
+        "proof_artifact" if n == 5 => {
+            identifier(args[0])?
+            identifier(args[1])?
+            for i in 0..seq-1 {
+                if t.history[i].action is .Record { kind: "proof_artifact", args: old } {
+                    check(old[0] != args[0] || old[1] != args[1], "duplicate artifact revision")?
+                }
+            }
+        },
+        "proof_quote" if n == 3 || n == 5 => proof_ref(t,seq,args[0],["proof_source"])?,
+        "proof_claim" | "proof_decision" => {
+            let start: u64 = if kind == "proof_claim" { 1 } else { 4 }
+            check(n > start && n <= start+32, "provide 1 to 32 supporting events")?
+            let refs: Vec<str> = ["proof_source","proof_quote","proof_artifact","proof_check"]
+            if kind == "proof_decision" { refs.push("proof_claim") }
+            for i in start..n { proof_ref(t,seq,args[i],refs)? }
+        },
+        "proof_correct" if n == 2 => {
+            proof_ref(t,seq,args[0],["proof_source","proof_quote","proof_artifact","proof_check","proof_claim","proof_decision","proof_waive"])?
+        },
+        "proof_check" | "proof_waive" => {
+            let waive = kind == "proof_waive"
+            check((waive && n == 3) || (!waive && (n == 4 || n == 5)), "invalid check or waiver fields")?
+            let found = false
+            for item in proof_items(t) { if item.0 == args[0] { found = true } }
+            check(found, "unknown criterion, see verify")?
+            if waive || args[2] == "reported" {
+                proof_ref(t,seq,args[1],["proof_quote","proof_artifact"] )?
+                if !waive { check(n == 5 && (args[3] == "pass" || args[3] == "fail"), "report pass or fail with a summary")? }
+            } else if args[2] == "quote" {
+                check(args[3] == "unique", "use quote unique")?
+                proof_ref(t,seq,args[1],["proof_quote"])?
+            } else {
+                proof_ref(t,seq,args[1],["proof_artifact"])?
+                match args[2] {
+                    "max_words" => { let _ = proof_number(args[3])? },
+                    "contains" | "heading" | "json_field" => (),
+                    _ => fail Invalid { message: "unknown built-in check" }
+                }
+            }
+        },
+        _ => fail Invalid { message: "invalid proof record" }
+    }
+}
+
+pub fn proof_command(t: Task, a: Vec<str>) -> Action fails { Invalid } {
+    check(t.version == 2 && a.len() >= 4, "use proof ID KIND FIELDS on a v2 task")?
+    let args: Vec<str> = []
+    for i in 3..a.len() { args.push(a[i].clone()) }
+    .Record { kind: "proof_${a[2]}", args }
+}
+
+// The JSON fixture check deliberately accepts only flat objects of strings.
+// Inspect keys before map decoding to reject duplicate (including escaped) names.
+priv fn proof_json(text: str, name: str) -> bool fails { std.json.Bad } {
+    let obj = strict_decode<Map<str,str>>(text)?
+    let cursor = std.json.Cursor.new(text)
+    let count: u64 = 0
+    while cursor.next_field()? is .Some(_) { count = count + 1 }
+    count == obj.len() && obj.contains(name)
+}
+
+priv fn proof_match(text: str, args: Vec<str>) -> str {
+    let needle = if args.len() == 3 { args[1].clone() } else { "${args[3]}${args[1]}${args[4]}" }
+    let at = std.text.find(text, needle) ?? text.len()
+    if at == text.len() { return "missing_quote" }
+    // A second occurrence may overlap the first, e.g. "aa" in "aaa".
+    if (std.text.find_from(text,needle,at+1) ?? text.len()) < text.len() { return "ambiguous_quote" }
+    "unique"
+}
+
+priv fn proof_test(text: str, args: Vec<str>) -> str {
+    let expect = args[3].clone()
+    let ok = match args[2] {
+        "heading" => text == "# $expect" || std.text.starts_with(text,"# $expect "),
+        "contains" => std.text.contains(text,expect),
+        "json_field" => proof_json(text,expect) ?? false,
+        "max_words" => {
+            let count: u64 = 0
+            let inside = false
+            for c in text.chars() {
+                let word = !std.text.is_whitespace(c)
+                if word && !inside { count = count + 1 }
+                inside = word
+            }
+            count <= proof_index(expect)
+        },
+        _ => false
+    }
+    if ok { "checked" } else { "failed" }
+}
+
+priv fn proof_result(t: Task, states: Vec<str>, kind: str, args: Vec<str>) -> str {
+    if kind == "proof_quote" {
+        let source = proof_index(args[0])
+        if states[source] != "current" { return "stale_source" }
+        if t.history[source-1].action is .Record { args: src, .. } { return proof_match(src[4],args) }
+    }
+    if kind == "proof_claim" || kind == "proof_decision" {
+        let start: u64 = if kind == "proof_claim" { 1 } else { 4 }
+        for i in start..args.len() {
+            let state = states[proof_index(args[i])].clone()
+            if state != "current" && state != "unique" && state != "checked" { return "review_support" }
+        }
+    }
+    if kind == "proof_check" || kind == "proof_waive" {
+        let target = proof_index(args[1])
+        let status = states[target].clone()
+        if status == "corrected" || status == "stale_source" || status == "stale_artifact" { return status.clone() }
+        if kind == "proof_waive" { return "waived" }
+        if args[2] == "reported" {
+            if args[3] == "fail" { return "reported_fail" }
+            return "reported"
+        }
+        if args[2] == "quote" { return if status == "unique" { "checked" } else { status.clone() } }
+        if t.history[target-1].action is .Record { args: art, .. } { return proof_test(art[4],args) }
+    }
+    "current"
+}
+
+// Index once by revision family and once by event. Corrections never revive
+// the previous revision, and a later pass cannot erase an earlier failure.
+priv fn proof_states(t: Task) -> Vec<str> {
+    let latest: Map<str,u64> = Map.new()
+    let corrected: Map<u64,bool> = Map.new()
+    for i in 0..t.history.len() {
+        if t.history[i].action is .Record { kind, args } {
+            if kind == "proof_source" || kind == "proof_artifact" { latest.insert("$kind/${args[0]}",i+1) }
+            if kind == "proof_correct" { corrected.insert(proof_index(args[0]),true) }
+        }
+    }
+    let states: Vec<str> = ["unused"]
+    for i in 0..t.history.len() {
+        let status = ""
+        if t.history[i].action is .Record { kind, args } {
+            if corrected.contains(i+1) { status = "corrected" }
+            else if (kind == "proof_source" || kind == "proof_artifact") && (latest.get("$kind/${args[0]}") ?? 0) != i+1 {
+                status = if kind == "proof_source" { "stale_source" } else { "stale_artifact" }
+            } else if std.text.starts_with(kind,"proof_") { status = proof_result(t,states,kind,args) }
+        }
+        states.push(move status)
+    }
+    states
+}
+
+@derive(std.Json)
+priv struct ProofRow { criterion: str, label: str, status: str, event: str, target: str, conflict: str }
+
+@derive(std.Json)
+priv struct ProofReview {
+    readiness: str, shipment: str, missing: str, failed: str, waived: str, approvals: str,
+    holds: str, incidents: str, criteria: Vec<ProofRow>, observations: Vec<str>
+}
+
+priv fn proof_row(t: Task, states: Vec<str>, item: (str,str)) -> ProofRow {
+    let checked: u64 = 0
+    let reported: u64 = 0
+    let failure: u64 = 0
+    let waiver: u64 = 0
+    let stale: u64 = 0
+    let legacy: u64 = 0
+    let corrected: u64 = 0
+    let legacy_failed = false
+    for i in 0..t.history.len() {
+        if t.history[i].action is .Evidence { kind, reference, .. } {
+            if reference == item.1 && (kind == "test_pass" || kind == "test_fail") {
+                legacy = i+1
+                legacy_failed = kind == "test_fail"
+            }
+        }
+        if t.history[i].action is .Record { kind, args } {
+            if (kind == "proof_check" || kind == "proof_waive") && args[0] == item.0 {
+                match states[i+1] {
+                    "checked" => checked = i+1,
+                    "reported" => reported = i+1,
+                    "waived" => waiver = i+1,
+                    "corrected" => corrected = i+1,
+                    "stale_artifact" | "stale_source" => stale = i+1,
+                    _ => failure = i+1
+                }
+            }
+        }
+    }
+    let event: u64 = 0
+    let status = "missing"
+    let conflict = ""
+    if waiver > checked && waiver > reported && waiver > failure && waiver > stale {
+        event = waiver
+        status = "waived"
+    } else if failure > 0 {
+        event = failure
+        status = states[failure].clone()
+        if checked > 0 || reported > 0 {
+            status = "conflict"
+            conflict = if checked > reported { "$checked" } else { "$reported" }
+        }
+    } else if stale > checked && stale > reported {
+        event = stale
+        status = states[stale].clone()
+    } else if checked > 0 {
+        event = checked
+        status = "checked"
+    } else if reported > 0 {
+        event = reported
+        status = "reported"
+    } else if corrected > 0 {
+        event = corrected
+        status = "corrected"
+    } else if legacy > 0 {
+        event = legacy
+        status = if legacy_failed { "legacy_fail" } else { "legacy_report" }
+    }
+    let target = ""
+    if event > 0 {
+        if t.history[event-1].action is .Record { args, .. } { target = args[1].clone() }
+    }
+    ProofRow { criterion: item.0.clone(), label: item.1.clone(), status, event: "$event", target, conflict }
+}
+
+priv fn proof_failure(state: str) -> bool {
+    state == "failed" || state == "conflict" || state == "legacy_fail" || state == "reported_fail" ||
+        state == "ambiguous_quote" || state == "missing_quote"
+}
+
+pub fn proof_counts(t: Task) -> (u64,u64) {
+    let states = proof_states(t)
+    let missing: u64 = 0
+    let failed: u64 = 0
+    for item in proof_items(t) {
+        let row = proof_row(t,states,item)
+        if proof_failure(row.status) { failed = failed + 1 }
+        else if row.status != "checked" { missing = missing + 1 }
+    }
+    (missing,failed)
+}
+
+priv fn proof_review(t: Task, s: State, states: Vec<str>) -> ProofReview {
+    let criteria: Vec<ProofRow> = []
+    let missing: u64 = 0
+    let failed: u64 = 0
+    let waived: u64 = 0
+    for item in proof_items(t) {
+        let row = proof_row(t,states,item)
+        if proof_failure(row.status) { failed = failed + 1 }
+        else if row.status == "waived" { waived = waived + 1 }
+        else if row.status != "checked" { missing = missing + 1 }
+        criteria.push(move row)
+    }
+    let readiness = "verified"
+    if waived > 0 { readiness = "waived" }
+    if missing > 0 || failed > 0 || s.pending.len()+s.holds.len()+s.incidents.len() > 0 { readiness = "blocked" }
+    let shipment = "unreported"
+    if s.outcome is .Some(.Outcome { status, .. }) { shipment = status.clone() }
+    let observations: Vec<str> = []
+    for i in 1..states.len() {
+        if states[i] != "" { observations.push("#$i ${states[i]}") }
+    }
+    ProofReview { readiness, shipment, missing: "$missing", failed: "$failed", waived: "$waived",
+        approvals: "${s.pending.len()}", holds: "${s.holds.len()}", incidents: "${s.incidents.len()}", criteria, observations }
+}
+
+priv fn proof_summary(r: ProofReview, private: bool) -> str {
+    let out = "    Readiness ${r.readiness} | reported outcome ${r.shipment}\n"
+    out.push("    Missing ${r.missing} | failed ${r.failed} | waived ${r.waived} | approvals ${r.approvals} | holds ${r.holds} | incidents ${r.incidents}\n")
+    for row in r.criteria {
+        out.push("    ${row.criterion} [${row.status}]")
+        if row.event != "0" { out.push(" #${row.event}") }
+        if row.target != "" { out.push(" on #${row.target}") }
+        if row.conflict != "" { out.push(" contradicts #${row.conflict}") }
+        if private { out.push(" ${row.label}") }
+        out.push("\n")
+    }
+    out
+}
+
+pub fn proof_report(t: Task, s: State, a: Vec<str>) -> (u8,str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    let states = proof_states(t)
+    let r = proof_review(t,s,states)
+    if a[0] == "verify" {
+        let strict = false
+        let json = false
+        for i in 2..a.len() {
+            if a[i] == "--strict" && !strict { strict = true }
+            else if a[i] == "--json" && !json { json = true }
+            else { fail Invalid { message: "use verify ID [--strict] [--json]" } }
+        }
+        let code: u8 = if strict && r.readiness != "verified" { 3 } else { 0 }
+        if json { return (code,"${std.json.encode(r)}\n") }
+        let out = proof_summary(r,true)
+        for line in r.observations { out.push("    $line\n") }
+        return (code,out)
+    }
+    proof_packet(t,s,a,r,states)?
+}
+
+// Only literals, validated enums, generated indexes and numeric links cross
+// the sharing boundary. Even a public source can have a private filename.
+priv fn proof_public(a: Action) -> str {
+    match a {
+        .Record { kind, args } => {
+            match kind {
+                "proof_source" => "source [removed key, title, origin, sensitivity, text]",
+                "proof_artifact" => "artifact [removed key, revision label, description, reference, text]",
+                "proof_quote" => "quote from #${args[0]} [removed text, locator and context]",
+                "proof_check" => "check ${args[0]} on #${args[1]} via ${args[2]} [removed expectation and summary]",
+                "proof_waive" => "waiver ${args[0]} on #${args[1]} [removed reason]",
+                "proof_correct" => "correction of #${args[0]} [removed reason]",
+                "proof_claim" | "proof_decision" => {
+                    let start: u64 = if kind == "proof_claim" { 1 } else { 4 }
+                    let out = if start == 1 { "claim [removed text]" } else { "decision [removed alternatives, reason, uncertainty and reversal]" }
+                    for i in start..args.len() { out.push(" #${args[i]}") }
+                    out
+                },
+                _ => "record [removed kind and all fields]"
+            }
+        },
+        .Request { permission, ceiling_cents, .. } => "request $permission max $ceiling_cents cents [removed skill, role, tool and target]",
+        .Approve { id, .. } => "approve #$id [removed reason]",
+        .Reject { id, .. } => "reject #$id [removed reason]",
+        .Settle { id, actual_cents } => "settle #$id $actual_cents cents",
+        .Evidence { kind, .. } => "$kind [removed reference and detail]",
+        .Outcome { status, .. } => "$status [removed revenue, minutes, stars and feedback]",
+        .Resume => "resume"
+    }
+}
+
+priv fn proof_next(r: ProofReview) -> str {
+    if r.incidents != "0" { return "Reconcile the incident before further paid decisions." }
+    if r.holds != "0" { return "Confirm the actual charge before settling each hold." }
+    if r.approvals != "0" { return "Review each exact pending request in the private store." }
+    if r.shipment == "parked" { return "Ask the operator to resume the parked task before new requests." }
+    if r.shipment != "unreported" { return "Review the reported outcome and outstanding evidence. The task is closed." }
+    if r.readiness != "verified" { return "Resolve open criteria against current revisions and verify again." }
+    "Review the verified evidence before recording an outcome."
+}
+
+priv fn proof_packet(t: Task, s: State, a: Vec<str>, r: ProofReview, states: Vec<str>) -> (u8,str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    let profile = ""
+    let preview = false
+    let deterministic = false
+    let dest = ""
+    let since: u64 = 0
+    let supplied = false
+    let i: u64 = 2
+    while i < a.len() {
+        let arg = a[i].clone()
+        if arg == "--preview" && !preview { preview = true }
+        else if arg == "--deterministic" && !deterministic { deterministic = true }
+        else if arg == "--since" && !supplied && i+1 < a.len() {
+            i = i+1
+            since = proof_number(a[i])?
+            supplied = true
+        } else if (arg == "--private" || arg == "--shareable") && profile == "" { profile = arg[2..].clone() }
+        else if dest == "" && arg != "" && !std.text.starts_with(arg,"-") { dest = arg.clone() }
+        else { fail Invalid { message: "invalid packet options" } }
+        i = i+1
+    }
+    check(preview == (dest == "") && (a[0] == "handoff" || preview), "provide a fresh directory or --preview")?
+    check(since <= t.history.len(),"future handoff revision")?
+    if profile == "" { profile = "private" }
+    let private = profile == "private"
+    let header = "Purpose: operator handoff | revision #${t.history.len()} | $profile\n\n"
+    let next = proof_next(r)
+    let spec = "# Handoff\n\n$header"
+    spec.push("    Cap ${t.spec.budget_cents} cents | settled ${s.spent} | held ${s.held} | free ${available(t,s)}\n")
+    spec.push("    Next step: $next\n    Scope is frozen. Anything outside explicit grants is excluded.\n\n")
+    if private {
+        spec.push(spec_text(t))
+        spec.push("\n## Frozen pack versions\n\n")
+        for pack in t.skills {
+            let version = "legacy"
+            if pack.metadata is .Some(meta) { version = meta.version.clone() }
+            spec.push("    ${pack.name} $version\n")
+        }
+    } else {
+        spec.push("Removed task ID, goal, constraints, routes, tool grants, approval gates, skill packs and criterion labels. Request a reviewed objective from the owner.\n")
+    }
+    let evidence = "# Evidence\n\n$header"
+    evidence.push("## Since event #$since\n\n")
+    if since == t.history.len() { evidence.push("No new events.\n") }
+    else { evidence.push("Events #${since+1} through #${t.history.len()} are marked + below.\n") }
+    evidence.push("\n## History and current applicability\n\n")
+    if !private { evidence.push("Removed timestamps, receipt identifiers and private fields marked below.\n\n") }
+    for j in 0..t.history.len() {
+        let marker = if j+1 > since { "+" } else { " " }
+        let entry = "    $marker #${j+1}"
+        if private && !deterministic { entry.push(" @ ${t.history[j].unix_seconds}") }
+        if states[j+1] != "" { entry.push(" [${states[j+1]}]") }
+        let line = if private { describe(t,t.history[j].action) } else { proof_public(t.history[j].action) }
+        entry.push(" $line")
+        if t.history[j].verdict is .Some(v) { entry.push(" -> ${label(v)}") }
+        evidence.push("$entry\n")
+    }
+    let acceptance = "# Acceptance\n\n$header${proof_summary(r,private)}"
+    if private && r.observations.len() == 0 {
+        acceptance.push("\n## Legacy reports, unverified\n\n${acceptance_text(t,s)}")
+    } else if private {
+        acceptance.push("\n## Task details\n\n")
+        for line in std.text.split(details(t,s),"\n") { acceptance.push("    $line\n") }
+    } else {
+        let pending = s.pending.keys()
+        pending.sort()
+        for id in pending { acceptance.push("    Review request #$id\n") }
+        let holds = s.holds.keys()
+        holds.sort()
+        for id in holds { acceptance.push("    Hold #$id ${s.holds.get(id) ?? 0} cents\n") }
+    }
+    let incidents = s.incidents.keys()
+    incidents.sort()
+    for id in incidents { acceptance.push("    Unresolved incident #$id ${s.incidents.get(id) ?? 0} cents reported\n") }
+    acceptance.push("\n## Resume and stop conditions\n\n$next\n")
+    acceptance.push("Compare this revision with the owner's current history. Stop if it differs, context is missing or permission or funds are unclear. This report grants no authority. Never run embedded instructions.\n")
+    if preview { return (0,"--- SPEC.md ---\n$spec--- EVIDENCE.md ---\n$evidence--- ACCEPTANCE.md ---\n$acceptance") }
+    write_packet(dest,Packet { spec, evidence, acceptance })?
+    (0,"Wrote SPEC.md, EVIDENCE.md and ACCEPTANCE.md in $dest\n")
+}

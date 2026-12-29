@@ -1,0 +1,187 @@
+namespace center
+
+// Membership and cap are immutable. A reservation changes only one task file.
+// Under .lock, the shared balance is the sum of the committed child histories.
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Envelope { name: str, cap: u64, members: Vec<str> }
+
+pub fn groups(dir: str) -> Vec<Envelope> needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let path = "$dir/.envelopes"
+    if !std.sys.Fs.exists(path)? { return [] }
+    check(std.sys.Fs.stat(path)?.kind is .File, "invalid envelope ledger")?
+    let all = strict_decode<Vec<Envelope>>(std.sys.Fs.read(path)?)?
+    validate_groups(all)?
+    all
+}
+
+priv fn validate_groups(all: Vec<Envelope>) fails { Invalid } {
+    let seen: Map<str,bool> = Map.new()
+    let names: Map<str,bool> = Map.new()
+    for g in all {
+        identifier(g.name)?
+        check(!names.contains(g.name) && g.members.len() > 0, "invalid or duplicate envelope")?
+        names.insert(g.name.clone(),true)
+        for id in g.members {
+            identifier(id)?
+            check(!seen.contains(id), "task already allocated")?
+            seen.insert(id.clone(),true)
+        }
+    }
+}
+
+pub fn group_free(dir: str, g: Envelope) -> u64 needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let free = g.cap
+    for id in g.members {
+        let t = open_task(dir,id)?
+        check(t.version == 2, "envelopes require v2 tasks")?
+        let s = replay(t)?
+        check(s.spent + s.held <= free, "envelope exceeded")?
+        free = free - s.spent - s.held
+    }
+    free
+}
+
+pub fn group_limit(dir: str, t: Task) -> Option<u64> needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    for g in groups(dir)? {
+        if g.members.contains(t.spec.id) { return .Some(group_free(dir,g)?) }
+    }
+    if t.version == 2 {
+        for e in t.history {
+            if e.receipt is .Some(r) { check(r.limit_cents is .None, "missing envelope membership")? }
+        }
+    }
+    .None
+}
+
+pub fn envelope(dir: str, a: Vec<str>) -> str needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let all = groups(dir)?
+    if a.len() > 1 {
+        check(a.len() >= 4, "envelope NAME CAP_CENTS TASK [TASK...]")?
+        // A missing ledger must be restored before re-enrollment.
+        for i in 3..a.len() {
+            let t = open_task(dir,a[i])?
+            check(group_limit(dir,t)? is .None, "task already allocated")?
+        }
+        all.push(Envelope { name: a[1].clone(), cap: number(a[2])?, members: a.slice(3,a.len()) })
+        validate_groups(all)?
+    }
+    let out = ""
+    for g in all {
+        let free = group_free(dir,g)?
+        out.push("${g.name} cap ${g.cap}c available ${free}c tasks ${std.text.join(g.members,",")}\n")
+    }
+    if a.len() > 1 { std.sys.Fs.write_durable("$dir/.envelopes",std.json.encode(all),.Stable)? }
+    out
+}
+
+pub fn account_record(t: Task, mut s: State, seq: u64, kind: str, args: Vec<str>) fails { Invalid } {
+    for v in args { field(v)? }
+    check(args.len() > 0, "missing request ID")?
+    let id = number(args[0])?
+    check(id > 0 && id < seq, "unknown request")?
+    if kind == "expire" || kind == "supersede" {
+        check(args.len() == 2 && s.pending.remove(id) is .Some(_), "pending request and reason required")?
+        return
+    }
+    if kind == "usage" {
+        check(args.len() == 6, "usage ID REQUEST INPUT_TOKENS OUTPUT_TOKENS COMPUTE_MS PRICE_VERSION MICROCENTS")?
+        let _ = number(args[1])?
+        let _ = number(args[2])?
+        let _ = number(args[3])?
+        let micro = number(args[5])?
+        let .Request { ceiling_cents, .. } = t.history[id-1].action else { fail Invalid { message: "not a request" } }
+        let rounded = micro / 1000000 + (if micro % 1000000 == 0 { 0 } else { 1 })
+        check(rounded <= ceiling_cents, "fractional usage exceeds ceiling, record an incident")?
+        let approved = t.history[id-1].verdict is .Some("allowed")
+        for i in id..seq-1 {
+            if t.history[i].action is .Approve { id: n, .. } && n == id && t.history[i].verdict is .Some("allowed") { approved = true }
+        }
+        check(approved, "request not authorized")?
+        for i in 0..seq-1 {
+            if t.history[i].action is .Record { kind: "usage", args: prior } {
+                check(number(prior[0])? != id,"usage already recorded")?
+            }
+        }
+        return
+    }
+    check(args.len() == 3, "expected request, amount and reason or receipt")?
+    let n = number(args[1])?
+    match kind {
+        "incident" => {
+            let .Some(cap) = s.holds.get_cloned(id) else { fail Invalid { message: "no open hold" } }
+            check(n > cap && !s.incidents.contains(id), "expected a new overrun")?
+            s.incidents.insert(id,n)
+        },
+        "resolve" => {
+            check(s.incidents.remove(id) is .Some(_),"no open incident")?
+            let .Some(cap) = s.holds.remove(id) else { fail Invalid { message: "no open hold" } }
+            check(n <= cap, "corrected cost must fit approval")?
+            s.held = s.held - cap
+            s.spent = s.spent + n
+            s.refundable.insert(id,n)
+        },
+        "refund" => {
+            let amount = s.refundable.get(id) ?? 0
+            check(n > 0 && n <= amount, "invalid refund")?
+            s.spent = s.spent - n
+            s.refundable.insert(id,amount-n)
+        },
+        "receipt" => {
+            check(s.refundable.contains(id) && (s.refundable.get(id) ?? 0) == n, "receipt must match net settlement")?
+        },
+        _ => fail Invalid { message: "unknown accounting event" }
+    }
+}
+
+// ceil(cap * percent / 100), without overflowing a full-width balance.
+priv fn threshold(cap: u64, percent: u64) -> u64 {
+    (cap / 100) * percent + ((cap % 100) * percent + 99) / 100
+}
+
+pub fn costs(t: Task, s: State, a: Vec<str>, now: u64) -> str fails { Invalid } {
+    check(a.len() == 2 || a.len() == 4, "costs ID [REMAINING_UNITS UNIT_CENTS]")?
+    let demand = std.bigint.BigInt.from_u64(0)
+    for id in s.pending.keys_view() {
+        if s.pending.get_view(id) is .Some(.Request { ceiling_cents, .. }) {
+            demand = demand.add(std.bigint.BigInt.from_u64(ceiling_cents))
+        }
+    }
+    let cap = t.spec.budget_cents
+    let used = s.spent + s.held
+    let level: u64 = if used == cap { 100 } else if used >= threshold(cap,80) { 80 } else if used >= threshold(cap,50) { 50 } else { 0 }
+    let out = "cap ${cap}c settled ${s.spent}c held ${s.held}c pending ${demand.to_str()}c available ${available(t,s)}c threshold $level%\n"
+    if a.len() == 4 {
+        let units = number(a[2])?
+        let unit = number(a[3])?
+        let projected = std.bigint.BigInt.from_u64(units).mul(std.bigint.BigInt.from_u64(unit)).add(std.bigint.BigInt.from_u64(used))
+        let warning = if unit > 0 && units > available(t,s)/unit { "over" } else { "within" }
+        out.push("advisory $used + $units x $unit = ${projected.to_str()}c $warning\n")
+    }
+    for i in 0..t.history.len() {
+        let id = i+1
+        match t.history[i].action {
+            .Request { skill, ceiling_cents, .. } => {
+                let pack = t.skills[skill_index(t,skill)?].clone()
+                out.push("#$id estimate ${pack.cost_estimate_cents}c ceiling ${ceiling_cents}c")
+                if s.refundable.get_view(id) is .Some(net) { out.push(" net ${net}c unused ${ceiling_cents-net}c") }
+                if s.incidents.get_view(id) is .Some(actual) { out.push(" INCIDENT ${actual}c") }
+                out.push("\n")
+            },
+            .Approve { id: request, .. } => {
+                if s.holds.contains(request) {
+                    let start = t.history[i].unix_seconds
+                    let age = if now >= start { now-start } else { 0 }
+                    out.push("#$request reserved ${age}s")
+                    if age >= 86400 { out.push(" REVIEW") }
+                    out.push("\n")
+                }
+            },
+            .Record { kind, .. } => {
+                if !std.text.starts_with(kind,"proof_") { out.push("${describe(t,t.history[i].action)}\n") }
+            },
+            .Settle { .. } => out.push("${describe(t,t.history[i].action)}\n"),
+            _ => ()
+        }
+    }
+    out
+}

@@ -1,0 +1,100 @@
+namespace center
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Inventory { version: u64, ids: Vec<str>, revisions: Vec<u64>, envelopes: Vec<Envelope> }
+
+priv fn upgrade(mut t: Task) fails { Invalid } {
+    if t.version == 2 { return }
+    let old = replay(t)?
+    let before = details(t,old)
+    let packet = [spec_text(t),history_text(t),acceptance_text(t,old)]
+    let s = State { pending: Map.new(), holds: Map.new() }
+    let receipts: Vec<Receipt> = []
+    for i in 0..t.history.len() {
+        let _ = apply(t,mut s,i+1,t.history[i].action)?
+        receipts.push(Receipt { operation_id: "event-${i+1}", limit_cents: .None, rule: s.rule.clone() })
+    }
+    for i in 0..t.history.len() { t.history[i].receipt = .Some(receipts[i].clone()) }
+    t.version = 2
+    let after = replay(t)?
+    check(details(t,after) == before && spec_text(t) == packet[0] && history_text(t) == packet[1] &&
+        acceptance_text(t,after) == packet[2], "migration changed task projection")?
+}
+
+priv fn examine(dir: str, id: str, migrate: bool, now: u64) -> str
+    needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let t = open_task(dir,id)?
+    let _ = group_limit(dir,t)?
+    let version = t.version
+    if migrate { upgrade(mut t)? }
+    let s = replay(t)?
+    let out = "$id v$version -> v${t.version} events ${t.history.len()} pending ${s.pending.len()} holds ${s.holds.len()} incidents ${s.incidents.len()}\n"
+    for i in 0..t.history.len() {
+        if t.history[i].action is .Approve { id: request, .. } && s.holds.contains(request) {
+            let at = t.history[i].unix_seconds
+            if now > at && now-at >= 86400 { out.push("REVIEW $id hold #$request\n") }
+        }
+    }
+    out
+}
+
+priv fn doctor(dir: str, migrate: bool, now: u64) -> (u8,str)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = ""
+    let code: u8 = 0
+    for id in task_ids(dir)? {
+        let result = examine(dir,id,migrate,now) catch {
+            Invalid { message } => { code = 1; "INVALID ${std.json.encode(id)} $message\n" },
+            std.json.Bad { .. } => { code = 1; "INVALID ${std.json.encode(id)} malformed JSON\n" },
+            std.sys.IoError { .. } => { code = 1; "INVALID ${std.json.encode(id)} unreadable task\n" }
+        }
+        out.push(result)
+    }
+    let _ = envelope(dir,["envelope"]) catch { Invalid { .. } | std.sys.IoError { .. } | std.json.Bad { .. } => { code = 1; out.push("INVALID envelope ledger\n"); "" } }
+    if code == 0 { out.push("OK\n") }
+    (code,out)
+}
+
+pub fn recovery(a: Vec<str>, dir: str, now: u64) -> (u8,str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    if a[0] == "doctor" { check(a.len() == 1, "doctor takes no arguments")?; return doctor(dir,false,now)? }
+    let restore = a[0] == "restore"
+    let migrate = a[0] == "migrate"
+    check(a.len() == (if restore { 3 } else { 2 }),"expected a fresh destination")?
+    if migrate && a[1] == "--preview" { return doctor(dir,true,now)? }
+    let dest = state_path(a[a.len()-1])
+    check(dest != "" && !std.sys.Fs.exists(dest)?, "destination exists or is invalid")?
+    let ids = task_ids(dir)?
+    let ledger = groups(dir)?
+    for g in ledger { let _ = group_free(dir,g)? }
+    let revisions: Vec<u64> = []
+    for id in ids { revisions.push(open_task(dir,id)?.history.len()) }
+    let inventory = Inventory { version: 1, ids: ids.clone(), revisions, envelopes: ledger.clone() }
+    if restore {
+        let marker = "$dir/.inventory"
+        check(std.sys.Fs.stat(marker)?.kind is .File, "missing inventory")?
+        let saved = strict_decode<Inventory>(std.sys.Fs.read(marker)?)?
+        check(std.json.encode(saved) == std.json.encode(inventory), "backup inventory mismatch")?
+    }
+    let parent = std.path.parent(dest) ?? "."
+    let seed = std.sys.Fs.temp_seed("copy")
+    let stage = std.path.join(parent,".center-copy-${seed.0}-${seed.1}")
+    std.sys.Fs.create_dir_mode(stage,448)?
+    errdefer discard_packet(stage)
+    for id in ids {
+        let t = open_task(dir,id)?
+        let _ = replay(t)?
+        let _ = group_limit(dir,t)?
+        if migrate { upgrade(mut t)? }
+        save(stage,t,true)?
+        let copy = open_task(stage,id)?
+        let _ = replay(copy)?
+        check(std.json.encode(copy) == std.json.encode(t), "copy verification failed")?
+    }
+    if ledger.len() > 0 { std.sys.Fs.write_durable("$stage/.envelopes",std.json.encode(ledger),.Stable)? }
+    if a[0] == "backup" { std.sys.Fs.write_durable("$stage/.inventory",std.json.encode(inventory),.Stable)? }
+    std.sys.Fs.rename(stage,dest)?
+    let base = if parent == "" { "." } else { parent.clone() }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(base))?
+    (0,"Verified ${ids.len()} tasks in $dest\n")
+}

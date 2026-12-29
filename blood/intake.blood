@@ -1,0 +1,281 @@
+namespace center
+
+pub fn validate_metadata(pack: Skill) fails { Invalid } {
+    if pack.metadata is .Some(m) {
+        field(m.version)?
+        field(m.audience)?
+        field(m.source_note)?
+        check(m.max_cost_cents >= pack.cost_estimate_cents, "estimate exceeds pack maximum")?
+        check(m.input_types.len() > 0 && m.output_checks.len() > 0, "missing input types or output checks")?
+        for ty in m.input_types { field(ty)? }
+        for link in m.output_checks {
+            check(pack.outputs.contains(link.output) && pack.tests.contains(link.r#test), "output check references unknown output or test")?
+        }
+    }
+}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct Answers {
+    template: str, id: str, goal: Option<str>, budget_cents: Option<u64>
+}
+
+priv fn template(a: Answers) -> Task fails { Invalid } {
+    let (goal,input,output,r#test) = match a.template {
+        "research" => ("Prepare a research brief", "notes", "brief", "Cite a note for each claim"),
+        "review" => ("Review one supplied code change", "diff", "review", "Locate each finding in the diff"),
+        "memo" => ("Compare two personal options", "options", "memo", "Record one tradeoff per option"),
+        "experiment" => ("Design one product experiment", "hypothesis", "plan", "Define a measurable stop rule"),
+        _ => fail Invalid { message: "choose research, review, memo or experiment" }
+    }
+    let tools: Map<str, Vec<str>> = Map.new()
+    tools.insert("supplied", ["read"])
+    let spec = Spec {
+        id: a.id.clone(), goal: a.goal.clone() ?? goal.clone(), budget_cents: a.budget_cents ?? 0,
+        constraints: ["Use only supplied material", "Keep all work local"],
+        allowed_tools: tools, approval_gates: ["read"], acceptance: ["Identify unresolved questions"],
+        routes: Routes { triage: "local", coding: "local", red_team: "local", local: "local" }
+    }
+    let metadata = PackMetadata {
+        version: "1", audience: "Local operator", input_types: ["text/plain"],
+        output_checks: [OutputCheck { output: output.clone(), r#test: r#test.clone() }],
+        max_cost_cents: 0, source_note: "Built-in ${a.template} template"
+    }
+    let skill = Skill {
+        name: a.template.clone(), purpose: goal, inputs: [input], outputs: [output],
+        tools: ["supplied"], permissions: ["read"], tests: [r#test], cost_estimate_cents: 0,
+        metadata: .Some(metadata)
+    }
+    Task { version: 1, spec, skills: [skill], history: [] }
+}
+
+priv fn prompt(question: str) -> str needs { std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    std.sys.Stdio.write_out(question)?
+    let buf = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in_max(mut buf,1)? > 0 {
+        if buf.view_of()[buf.len()-1] == '\n' { break }
+        check(buf.len() <= 8192, "answer too long")?
+    }
+    let text = buf.to_str() catch { _ => fail Invalid { message: "invalid UTF-8" } }
+    text.trim()
+}
+
+priv fn draft_dir(dir: str) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    check(dir != "", "provide a fresh directory")?
+    std.sys.Fs.create_dir_mode(dir,448)?
+}
+
+priv fn draft(t: Task, dir: str) -> (u8,str) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    validate(t)?
+    draft_dir(dir)?
+    std.sys.Fs.write_atomic("$dir/task.json",std.json.encode(t.spec))?
+    for i in 0..t.skills.len() {
+        std.sys.Fs.write_atomic("$dir/skill-${i+1}.json",std.json.encode(t.skills[i]))?
+    }
+    (0,"Draft only. Review task.json and every skill-*.json before using new.\n")
+}
+
+pub fn init(a: Vec<str>) -> (u8,str) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    if a.len() == 2 {
+        let name = prompt("Template (research, review, memo, experiment)? ")?
+        let id = prompt("Task ID? ")?
+        let goal = prompt("Goal (blank for template default)? ")?
+        let t = template(Answers { template: name, id, goal: if goal == "" { .None } else { .Some(goal) }, budget_cents: .None })?
+        validate(t)?
+        std.sys.Stdio.write_out("\n${std.json.encode(t.spec)}\n${std.json.encode(t.skills[0])}\n")?
+        check(prompt("Type DRAFT to write files only. ")? == "DRAFT", "draft cancelled")?
+        return draft(t,a[1])?
+    }
+    if a.len() == 4 && a[1] == "--json" {
+        let answers = strict_decode<Answers>(std.sys.Fs.read(a[2])?)?
+        return draft(template(answers)?,a[3])?
+    }
+    if a.len() == 5 && a[1] == "--template" {
+        let answers = Answers { template: a[2].clone(), id: a[3].clone(), goal: .None, budget_cents: .None }
+        return draft(template(answers)?,a[4])?
+    }
+    fail Invalid { message: "init [--template TEMPLATE ID | --json INPUT.json] NEW_DIR" }
+}
+
+// Only carry labels across. Recreate the spec without any old route or grant.
+priv fn repeat_draft(t: Task, id: str, dir: str) -> (u8,str) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    let _ = replay(t)?
+    check(id != t.spec.id, "use a fresh task ID")?
+    let fresh = template(Answers { template: "memo", id: id.clone(), goal: .Some("Review the new scope"), budget_cents: .None })?
+    fresh.spec.allowed_tools = Map.new()
+    fresh.spec.acceptance = t.spec.acceptance.clone()
+    fresh.skills = []
+    for old in t.skills {
+        fresh.skills.push(Skill {
+            name: old.name.clone(), purpose: "Review the new scope", inputs: [], outputs: [],
+            tools: ["supplied"], permissions: ["read"], tests: old.tests.clone(), cost_estimate_cents: 0
+        })
+    }
+    draft(fresh,dir)?
+}
+
+priv fn capabilities(pack: Skill) -> Vec<str> fails { Invalid } {
+    identifier(pack.name)?
+    field(pack.purpose)?
+    validate_metadata(pack)?
+    check(pack.tools.len() > 0 && pack.permissions.len() > 0 && pack.tests.len() > 0, "incomplete skill")?
+    for s in pack.inputs { field(s)? }
+    for s in pack.outputs { field(s)? }
+    for s in pack.tests { field(s)? }
+    let result: Vec<str> = []
+    for tool in pack.tools {
+        identifier(tool)?
+        for p in pack.permissions {
+            permission_name(p)?
+            let capability = "$tool/$p"
+            if !result.contains(capability) { result.push(capability) }
+        }
+    }
+    result.sort()
+    result
+}
+
+@derive(std.Json)
+priv struct PackDiff {
+    old_name: str, old_version: Option<str>, new_name: str, new_version: Option<str>,
+    added: Vec<str>, removed: Vec<str>
+}
+
+priv fn version_name(pack: Skill) -> Option<str> {
+    if pack.metadata is .Some(m) { return .Some(m.version.clone()) }
+    .None
+}
+
+priv fn diff_packs(old: Skill, fresh: Skill) -> (u8,str) fails { Invalid } {
+    let before = capabilities(old)?
+    let after = capabilities(fresh)?
+    let changes = PackDiff {
+        old_name: old.name.clone(), old_version: version_name(old),
+        new_name: fresh.name.clone(), new_version: version_name(fresh), added: [], removed: []
+    }
+    for c in after { if !before.contains(c) { changes.added.push(c.clone()) } }
+    for c in before { if !after.contains(c) { changes.removed.push(c.clone()) } }
+    (0,"${std.json.encode(changes)}\n")
+}
+
+priv fn has_duplicates(values: Vec<str>) -> bool {
+    let seen: Map<str,bool> = Map.new()
+    for v in values {
+        if seen.contains(v) { return true }
+        seen.insert(v.clone(),true)
+    }
+    false
+}
+
+priv fn validation_report(t: Task) -> (u8,str) fails { Invalid } {
+    validate(t)?
+    let warnings: Map<str,bool> = Map.new()
+    if has_duplicates(t.spec.approval_gates) { warnings.insert("duplicate_gate",true) }
+    for tool in t.spec.allowed_tools.keys_view() {
+        if has_duplicates(t.spec.allowed_tools.get(tool) ?? []) { warnings.insert("duplicate_grant $tool",true) }
+    }
+    let labels: Map<str,bool> = Map.new()
+    for label in t.spec.acceptance {
+        if labels.contains(label) { warnings.insert("duplicate_test task",true) }
+        labels.insert(label.clone(),true)
+    }
+    for pack in t.skills {
+        let name = pack.name.clone()
+        for label in pack.tests {
+            if labels.contains(label) { warnings.insert("duplicate_test $name",true) }
+            labels.insert(label.clone(),true)
+        }
+        if has_duplicates(pack.tools) || has_duplicates(pack.permissions) || has_duplicates(pack.outputs) {
+            warnings.insert("duplicate_identifier $name",true)
+        }
+        let max_cost = pack.cost_estimate_cents
+        if pack.metadata is .Some(m) { max_cost = m.max_cost_cents }
+        if max_cost > t.spec.budget_cents { warnings.insert("estimate_above_cap $name",true) }
+        if max_cost == 0 && pack.permissions.contains("spend") { warnings.insert("zero_cost_spend $name",true) }
+        for tool in pack.tools {
+            let grants = t.spec.allowed_tools.get(tool) ?? []
+            if pack.cost_estimate_cents > 0 && (!pack.permissions.contains("spend") || !grants.contains("spend")) {
+                warnings.insert("spend_missing $name $tool",true)
+            }
+            for p in pack.permissions {
+                if !grants.contains(p) { warnings.insert("permission_missing $name $tool/$p",true) }
+            }
+        }
+        for i in 0..pack.outputs.len() {
+            let found = false
+            if pack.metadata is .Some(m) {
+                for link in m.output_checks {
+                    if link.output == pack.outputs[i] { found = true }
+                }
+            }
+            if !found { warnings.insert("unreferenced_output $name ${i+1}",true) }
+        }
+    }
+    let sorted: Vec<str> = []
+    for w in warnings.keys_view() { sorted.push(w.clone()) }
+    sorted.sort()
+    let out = "valid\n"
+    for w in sorted { out.push("warning $w\n") }
+    (0,out)
+}
+
+// Foreign fields are ignored after a bounded walk for hidden duplicate keys.
+priv fn unique_import(c: std.json.Cursor, depth: u64) fails { Invalid, std.json.Bad } {
+    check(depth < 128, "JSON nesting limit")?
+    let cur = c
+    let kind = cur.kind()?
+    if kind is .Object {
+        let keys: Map<str,bool> = Map.new()
+        while cur.next_field()? is .Some(x) {
+            let k = x.key_str()?
+            check(!keys.contains(k), "duplicate key")?
+            keys.insert(k,true)
+            unique_import(x.value,depth+1)?
+        }
+    }
+    if kind is .Array {
+        while cur.next_elem()? is .Some(x) { unique_import(x,depth+1)? }
+    }
+}
+
+@derive(std.Json)
+priv struct Description { name: str, purpose: Option<str>, description: Option<str> }
+
+priv fn import_draft(path: str, dir: str) -> (u8,str)
+    needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let stat = std.sys.Fs.stat(path)?
+    check(stat.kind is .File && stat.len <= 1048576, "use a local JSON file up to 1 MiB")?
+    let raw = std.sys.Fs.read(path)?
+    unique_import(std.json.Cursor.new(raw),0)?
+    let d = strict_decode<Description>(raw)?
+    identifier(d.name)?
+    let purpose = d.purpose ?? (d.description ?? "")
+    field(purpose)?
+    let pack = Skill {
+        name: d.name.clone(), purpose: purpose.clone(), inputs: [], outputs: [],
+        tools: [], permissions: [], tests: [], cost_estimate_cents: 0
+    }
+    draft_dir(dir)?
+    std.sys.Fs.write_atomic("$dir/skill-draft.json",std.json.encode(pack))?
+    (0,"Inert draft. Review skill-draft.json and supply local tools, permissions and tests before use.\n")
+}
+
+pub fn intake(a: Vec<str>, dir: str) -> (u8,str) needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    if a[0] == "validate" && a.len() >= 3 {
+        let raw = std.sys.Fs.read(a[1])?
+        unique_grants(std.json.Cursor.new(raw))?
+        let spec = strict_decode<Spec>(raw)?
+        let skills: Vec<Skill> = []
+        for i in 2..a.len() { skills.push(strict_decode<Skill>(std.sys.Fs.read(a[i])?)?) }
+        return validation_report(Task { version: 1, spec, skills, history: [] })?
+    }
+    if a.len() == 4 && a[0] == "pack" {
+        if a[1] == "diff" {
+            let old = strict_decode<Skill>(std.sys.Fs.read(a[2])?)?
+            let fresh = strict_decode<Skill>(std.sys.Fs.read(a[3])?)?
+            return diff_packs(old,fresh)?
+        }
+        if a[1] == "import" { return import_draft(a[2],a[3])? }
+    }
+    if a.len() == 4 && a[0] == "repeat" { return repeat_draft(open_task(dir,a[1])?,a[2],a[3])? }
+    fail Invalid { message: "expected validate TASK SKILL..., pack diff OLD NEW, pack import FILE NEW_DIR or repeat ID NEW_ID NEW_DIR" }
+}

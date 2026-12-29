@@ -10,9 +10,17 @@ pub struct Spec {
 pub struct Routes { triage: str, coding: str, red_team: str, local: str }
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct OutputCheck { output: str, r#test: str }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct PackMetadata {
+    version: str, audience: str, input_types: Vec<str>, output_checks: Vec<OutputCheck>,
+    max_cost_cents: u64, source_note: str
+}
+@derive(std.Json) @std.Json(deny_unknown_fields)
 pub struct Skill {
     name: str, purpose: str, inputs: Vec<str>, outputs: Vec<str>,
-    tools: Vec<str>, permissions: Vec<str>, tests: Vec<str>, cost_estimate_cents: u64
+    tools: Vec<str>, permissions: Vec<str>, tests: Vec<str>, cost_estimate_cents: u64,
+    @std.Json(omit_empty) metadata: Option<PackMetadata> = .None
 }
 
 @derive(std.Json) @std.Json(tag: "op", rename_all: "snake_case", deny_unknown_fields)
@@ -23,10 +31,16 @@ pub enum Action {
     Settle { id: u64, actual_cents: u64 },
     Evidence { kind: str, reference: str, detail: str },
     Outcome { status: str, revenue_cents: u64, minutes: u64, stars: u64, feedback: str },
+    Record { kind: str, args: Vec<str> },
     Resume
 }
 @derive(std.Json) @std.Json(deny_unknown_fields)
-pub struct Entry { unix_seconds: u64, action: Action, verdict: Option<str> }
+pub struct Receipt { operation_id: str, limit_cents: Option<u64>, rule: str }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Entry {
+    unix_seconds: u64, action: Action, verdict: Option<str>,
+    @std.Json(omit_empty) receipt: Option<Receipt> = .None
+}
 @derive(std.Json) @std.Json(deny_unknown_fields)
 pub struct Task { version: u64, spec: Spec, skills: Vec<Skill>, history: Vec<Entry> }
 
@@ -49,7 +63,8 @@ pub fn field(s: str) fails { Invalid } {
     check(s.len() <= 8192, "expected text up to 8192 bytes")?
     let visible = false
     for c in s.chars() {
-        check(c >= 32 && (c < 127 || c > 159), "control character in text")?
+        check(c >= 32 && (c < 127 || c > 159) && c != 1564 && c != 8206 && c != 8207 &&
+            (c < 8232 || c > 8238) && (c < 8294 || c > 8297), "control character in text")?
         if !std.text.is_whitespace(c) { visible = true }
     }
     check(visible, "expected nonblank text")?
@@ -77,7 +92,7 @@ pub fn skill_index(t: Task, name: str) -> u64 fails { Invalid } {
 }
 
 pub fn validate(t: Task) fails { Invalid } {
-    check(t.version == 1, "unsupported history version")?
+    check(t.version == 1 || t.version == 2, "unsupported history version")?
     identifier(t.spec.id)?
     field(t.spec.goal)?
     check(t.spec.acceptance.len() > 0 && t.skills.len() > 0, "missing skill or acceptance criteria")?
@@ -95,6 +110,7 @@ pub fn validate(t: Task) fails { Invalid } {
         identifier(pack.name)?
         check(skill_index(t, pack.name)? == i, "duplicate skill")?
         field(pack.purpose)?
+        validate_metadata(pack)?
         check(pack.tools.len() > 0 && pack.permissions.len() > 0 && pack.tests.len() > 0, "incomplete skill")?
         for name in pack.tools { identifier(name)? }
         for p in pack.permissions { permission_name(p)? }
@@ -106,6 +122,8 @@ pub fn validate(t: Task) fails { Invalid } {
 
 pub struct State {
     spent: u64 = 0, held: u64 = 0,
+    incidents: Map<u64, u64> = Map.new(), refundable: Map<u64, u64> = Map.new(),
+    limit: Option<u64> = .None, rule: str = "recorded",
     pending: Map<u64, Action>, holds: Map<u64, u64>, outcome: Option<Action> = .None
 }
 
@@ -115,24 +133,16 @@ pub fn remaining(t: Task, s: State) -> u64 {
 
 // Both intake and approval must pass the same policy against the current balance.
 pub fn decide(t: Task, mut s: State, seq: u64, a: Action, approved: bool) -> str fails { Invalid } {
-    let .Request { skill, role, tool, permission, target, ceiling_cents } = a else {
+    let .Request { ceiling_cents, .. } = a else {
         fail Invalid { message: "expected request" }
     }
     check(s.outcome is .None, "task closed")?
-    field(target)?
-    identifier(tool)?
-    permission_name(permission)?
-    let _ = model(t.spec.routes, role)?
-    let pack = t.skills[skill_index(t, skill)?].clone()
-    check(ceiling_cents >= pack.cost_estimate_cents, "ceiling below skill estimate")?
-    let grants = t.spec.allowed_tools.get(tool) ?? []
-    if !pack.tools.contains(tool) || !pack.permissions.contains(permission) || !grants.contains(permission) ||
-        (ceiling_cents > 0 && (!pack.permissions.contains("spend") || !grants.contains("spend"))) {
-        return "forbidden"
+    let decision = assess(t,s,a,approved)?
+    s.rule = decision.rule.clone()
+    if decision.verdict == "forbidden" || decision.verdict == "over_budget" {
+        return decision.verdict.clone()
     }
-    if ceiling_cents > remaining(t, s) { return "over_budget" }
-    if !approved && (ceiling_cents > 0 || t.spec.approval_gates.contains(permission) ||
-        (permission != "read" && permission != "write")) {
+    if decision.verdict == "pending" {
         s.pending.insert(seq, a.clone())
         return "pending"
     }
@@ -144,6 +154,7 @@ pub fn decide(t: Task, mut s: State, seq: u64, a: Action, approved: bool) -> str
 }
 
 pub fn apply(t: Task, mut s: State, seq: u64, a: Action) -> Option<str> fails { Invalid } {
+    s.rule = "recorded"
     match a {
         .Request { .. } => return .Some(decide(t, mut s, seq, a, false)?),
         .Approve { id, reason } => {
@@ -156,10 +167,12 @@ pub fn apply(t: Task, mut s: State, seq: u64, a: Action) -> Option<str> fails { 
             check(s.pending.remove(id) is .Some(_), "no such pending request")?
         },
         .Settle { id, actual_cents } => {
+            check(!s.incidents.contains(id), "resolve incident first")?
             let .Some(cap) = s.holds.remove(id) else { fail Invalid { message: "no such reservation" } }
             check(actual_cents <= cap, "actual exceeds reservation")?
             s.held = s.held - cap
             s.spent = s.spent + actual_cents
+            s.refundable.insert(id,actual_cents)
         },
         .Evidence { kind, reference, detail } => {
             check(kind == "source" || kind == "quote" || kind == "file" || kind == "test_pass" ||
@@ -174,6 +187,16 @@ pub fn apply(t: Task, mut s: State, seq: u64, a: Action) -> Option<str> fails { 
             if s.outcome is .Some(.Outcome { status: old, .. }) { check(old == status, "outcome already set")? }
             s.outcome = .Some(a.clone())
         },
+        .Record { kind, args } => {
+            check(t.version == 2, "migrate task to v2 first")?
+            if std.text.starts_with(kind,"proof_") {
+                proof_valid(t,seq,kind,args)?
+            } else if kind == "observe" || kind == "stop" {
+                insight_record(t,mut s,seq,kind,args)?
+            } else {
+                account_record(t,mut s,seq,kind,args)?
+            }
+        },
         .Resume => {
             check(s.outcome is .Some(.Outcome { status: "parked", .. }), "only parked tasks can resume")?
             s.outcome = .None
@@ -185,8 +208,18 @@ pub fn apply(t: Task, mut s: State, seq: u64, a: Action) -> Option<str> fails { 
 pub fn replay(t: Task) -> State fails { Invalid } {
     validate(t)?
     let s = State { pending: Map.new(), holds: Map.new() }
+    let ops: Map<str,bool> = Map.new()
     for i in 0..t.history.len() {
+        if t.history[i].receipt is .Some(r) {
+            identifier(r.operation_id)?
+            check(t.version == 2 && !ops.contains(r.operation_id) &&
+                (!std.text.starts_with(r.operation_id,"event-") || r.operation_id == "event-${i+1}"), "unexpected or duplicate operation ID")?
+            ops.insert(r.operation_id.clone(),true)
+            s.limit = r.limit_cents
+        } else { check(t.version == 1, "missing receipt")? }
         let v = apply(t, mut s, i + 1, t.history[i].action)?
+        if t.history[i].receipt is .Some(r) { check(r.rule == s.rule, "inconsistent decision rule")? }
+        s.limit = .None
         check(v == t.history[i].verdict, "inconsistent decision at event ${i+1}")?
     }
     s
