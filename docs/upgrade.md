@@ -2,7 +2,7 @@
 
 ## Before opening existing work
 
-Upgrade both CLIs and the dashboard together, restart the server and reload the browser. New v2 `loss` and `proof_critical` events require this release. Keep older copies for comparison and reconcile subsequent costs before considering a rollback. Preserve the entire dashboard folder and ledger with the tasks. New experiment designs separate first answers from assisted workflows. Older results are descriptive only.
+Upgrade both CLIs and the dashboard together, restart the server and reload the browser. New v2 `loss` and `proof_critical` events require this release. Keep older copies for comparison and reconcile subsequent costs before considering a rollback. Preserve the entire dashboard folder and ledger with the tasks. New experiment designs separate first answers from assisted workflows. Older results are descriptive only. For new recommendations, review a [source map](insights.md) before collection. The [software qualification report](software-qualification.md) covers this change, recovery and dashboard response times.
 
 Use both updated programs together. Preserve a complete copy of the workspace, including hidden files, before changing formats. Keep the original until you have reconciled costs and verified the new copy. A backup on the same drive is useful for testing restores. Keep another trusted copy elsewhere.
 

@@ -45,6 +45,7 @@ comparison/results/full.json
 comparison/results/groups.txt
 comparison/results/qualification-main.json
 comparison/results/release.txt
+comparison/results/software.json
 comparison/results/upgraded.json
 comparison/results/v2.json
 comparison/results/writes.txt
@@ -69,6 +70,7 @@ docs/recovery.md
 docs/results.md
 docs/roadmap.md
 docs/security.md
+docs/software-qualification.md
 docs/upgrade.md
 docs/workspace.md
 examples/demo.sh

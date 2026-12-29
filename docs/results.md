@@ -2,6 +2,8 @@
 
 **Blood remains the default.** Both implementations passed the same functional checks. The tables compare local builds on this host. They include process startup and filesystem waits. The dashboard is shared between the engines.
 
+The browser and release rehearsal results below describe the earlier 7590a80 build. The [software qualification report](software-qualification.md) covers the revised dashboard, experiment protocol and recovery comparison. Native code and release binaries are unchanged.
+
 ## Native Linux x86-64
 
 29 December 2026. Linux x86-64, Blood 0.0.26, Clang 20.1.2 and Rust 1.98.1 (48a229cea 2026-09-01). The release executables occupy **1,376,072 bytes for Blood** and **2,172,416 bytes for Rust**, excluding shared libraries. See the [raw paired measurements](../comparison/results/upgraded.json) for build fingerprints. The one-minute Linux load average was 4.22 before and 3.68 after the run. The main timings ran after browser and QEMU checks finished. The [busier run at the end of the rehearsal log](../comparison/results/release.txt) used the same binaries while browser tests were active. Its 20-command medians were 234.756 ms for Blood and 384.925 ms for Rust. Its 500-task grouped scan medians were 23.07 ms and 71.45 ms. These observations are sensitive to system load. They cannot establish a speed change relative to an older build.
