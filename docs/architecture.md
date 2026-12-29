@@ -1,6 +1,6 @@
 # Architecture
 
-Center provides two independent single-user, synchronous CLIs written in Rust and Blood. Every invocation reads the same local task format. No database daemon, background worker, provider account or model runtime is required.
+Blood is primary. Both Blood and Rust implement independent, synchronous, single-operator CLIs. Every invocation reads the same local task format. No database daemon, background worker, provider account or model runtime is required.
 
 ```text
 Task JSON + skill packs  →  validated snapshot
@@ -23,6 +23,8 @@ CLI command  →  locked task  →  replay history  →  evaluate one action
 | `blood/model.blood` | Typed JSON, grants, approval checks, reservations and replay |
 | `blood/store.blood` | Strict Unicode handling, private directories, atomic writes and packet staging |
 | `blood/report.blood` | Dashboard, metrics, human-readable log and Markdown generation |
+| Blood and Rust modules named `review`, `desk`, `budget` | Structured decisions, keyboard session, cost reconciliation and envelopes |
+| Paired `intake`, `proof`, `insights` and `recovery` modules | Drafts, revision checks, offline evaluations and verified copies |
 | `comparison/full.py` | Shared scenarios, mixed-language checks and measurement orchestration |
 | `comparison/main.blood` | Historical standalone microbenchmark, independent of the production CLI |
 
@@ -32,7 +34,7 @@ The advisory lock is the same `.lock` file in both builds. Blood opens the exact
 
 ## State and ordering
 
-Each task lives in `CENTER_DIR/ID.json`. Version 1 stores the original spec, skill packs and ordered events. An event number is its one-based position, unique within the task. Unix seconds supply context. The event order determines precedence even if the clock moves backward.
+Each task lives in `CENTER_DIR/ID.json`. Versions 1 and 2 store the original spec, skill packs and ordered events. V2 adds a receipt to every event. Each contains a task-scoped operation ID, rule code and optional pre-decision envelope balance. A request references the immutable pack and route by name, avoiding duplicated fields that might disagree. An event number is its one-based position, unique within the task. Unix seconds supply context. The event order determines precedence even if the clock moves backward.
 
 On every load the CLI validates the snapshot and replays events to rebuild pending requests, reservations, settled cost and the latest outcome. Replay recomputes policy decisions and checks stored verdicts. Changing policy semantics requires a new version or migration. The CLI exposes no history edit command.
 
@@ -52,4 +54,16 @@ The invariant is `settled + reserved ≤ budget`. Comparisons use the available 
 
 ## Handoff
 
-An export takes one locked snapshot and writes a temporary sibling directory. Renaming the directory makes the complete packet visible together. `SPEC.md` describes the task and available skills. `EVIDENCE.md` includes decisions, denials, costs, evidence and outcomes. `ACCEPTANCE.md` combines task criteria and skill test names with latest test references, open items and outstanding work. Identical test names share a result, so use distinct names for independent checks.
+An export takes one locked snapshot and writes a temporary sibling directory. Renaming the directory makes the complete packet visible together. `SPEC.md` describes the task and available skills. `EVIDENCE.md` includes decisions, denials, costs, evidence and outcomes. `ACCEPTANCE.md` combines task criteria and skill test names with latest test references, open items and outstanding work. Legacy reports share results by label. V2 proof checks reference criterion IDs and prior event numbers. An artifact replacement makes old checks stale. The shareable renderer enumerates safe fields and marks withheld details.
+
+## Shared balances and retries
+
+Each entry owns the consequences of its decision. A group is an immutable cap and set of v2 members in `.envelopes`. Center holds the same directory lock across group validation, replay and replacement of one task. The aggregate is derived from settled and held costs in child histories. There is no second writable parent balance that could diverge in a crash. The price of this design is reading siblings during grouped operations. The qualification data measures independent tasks. Large groups will need separate profiling.
+
+During historical replay, a receipt supplies the shared balance that was visible when the event was accepted. Today's balance is recalculated from the group before a new decision. Replay verifies event numbers, uniqueness, verdict and rule. It does not reconstruct an independent global ordering of child updates. Restoring only individual files from different snapshots can give an inconsistent view. Restore the entire store.
+
+A retry key is checked before revision and balance preconditions so an interrupted successful decision returns the original receipt. All other requests pass the current policy. A keyboard review releases the lock while awaiting human input, then reacquires it and checks the revision and available cents before applying the action.
+
+## Evidence and reports
+
+The proof projection evaluates inert supplied text. A correction withdraws an earlier record without deleting it. Strict verification is computed independently of shipment. The pilot compares versioned synthetic case and result files in memory. Any recommendation remains advisory. Outcome checkpoints are explicit cumulative reports. No provider integration or implicit activity capture is involved.

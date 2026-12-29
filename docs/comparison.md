@@ -2,7 +2,7 @@
 
 The [complete two-CLI benchmark](full-comparison.md) supersedes this early experiment. These drivers measure only a predicate.
 
-The command center uses Rust for the complete CLI. Blood implements the same final permission and budget decision independently. Both produce a deterministic stream of verdicts. This gives a cross-check of the policy without requiring a second toolchain for normal use.
+The original experiment compared the initial Rust CLI predicate with a Blood driver. Both languages now provide complete CLIs. Both produce a deterministic stream of verdicts. This gives a cross-check of the policy without requiring a second toolchain for normal use.
 
 ## Local results
 
@@ -19,7 +19,9 @@ The runner warms each program once, then alternates order for 31 measured sample
 
 Rust had the lower median here and already supplies the CLI's storage and concurrency primitives. Blood produced the smaller driver. The later full-CLI results cover the workflows that determine the product choice.
 
-## Reproduce
+## Run the current matrix
+
+The drivers now also vary the incident flag and pack maximum. The expanded 6,144 decisions matched with 4,992 forbidden, 168 over budget, 428 pending and 556 allowed. The CLI tests independently exercise real pack grants, receipts and reservations. The original timing above predates this expansion.
 
 Install both compilers and a compatible Clang. Set `BLOOD_CC` to your Clang path if needed. From the project root, run the following with cached Rust dependencies.
 

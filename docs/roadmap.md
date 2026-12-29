@@ -2,7 +2,7 @@
 
 **Build a review inbox first.** When you sit down after a break, you should be able to see which tasks need a decision, what each decision would cost, what changed since the last review and what evidence is missing. Start with a read-only view of existing tasks. That delivers immediate value without changing existing histories.
 
-This document proposes future work. The two working CLIs, their current commands and the [benchmark](full-comparison.md) are the baseline. All estimates, test targets and interface sketches below are proposals.
+This is the original research and design proposal. The [implementation record](implementation.md) maps all nine phases to working commands, tests and pending field measurements. The [v1 benchmark](full-comparison.md) is historical.
 
 ## The product in one session
 

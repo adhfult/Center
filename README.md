@@ -1,8 +1,8 @@
 # Center
 
-A local command center for agent work. Open tasks, choose a skill and model role, review individual actions, track a fixed budget and leave an evidence-backed handoff. Choose either full native CLI, Rust or Blood. They share version 1 JSON, locking, commands, role names, exit codes and Markdown handoffs. Each runs independently and offline.
+A local command center for agent work. Open tasks, choose a skill and model role, review individual actions, track a fixed budget and leave an evidence-backed handoff. Blood is the primary native CLI. Rust independently implements the same commands, locking and JSON histories. New tasks use v2. Both CLIs still replay and update v1.
 
-See the [end-to-end comparison](docs/full-comparison.md) and [product roadmap](docs/roadmap.md).
+Start with the [operator guide](docs/operations.md), [implementation record](docs/implementation.md), [current comparison](docs/results.md) or [research and roadmap](docs/roadmap.md).
 
 **An approval is a recorded decision.** You operate any external tools yourself. Center has no shell executor, model client, posting integration, payment connection or background service.
 
@@ -11,23 +11,25 @@ See the [end-to-end comparison](docs/full-comparison.md) and [product roadmap](d
 The synthetic demo uses Bash, grep, wc and mktemp. It creates a fresh temporary directory and prints its path. Each run is isolated. All dollars and outcomes in the sample are simulated.
 
 ```bash
-# Rust 1.89+ and Cargo
+# Blood 0.0.26 with Clang 20, tested on Linux x86-64
+bash blood/build.sh
 bash examples/demo.sh
 
-# Or Blood 0.0.26 with Clang 20, tested on Linux x86-64
-bash blood/build.sh
-bash examples/demo.sh blood
+# Compatible Rust 1.89+ and Cargo
+bash examples/demo.sh rust
 ```
 
-The demo reserves 75¢ against a $1 cap, blocks another 26¢ and denies publication. It records a 42¢ final cost, leaving 58¢ available. Two local checks verify the quote and word count. See the saved [spec](examples/sample/packet/SPEC.md), [evidence](examples/sample/packet/EVIDENCE.md), [acceptance](examples/sample/packet/ACCEPTANCE.md) and [task history](examples/sample/state/brief.json).
+The demo reserves 75¢ against a $1 cap, blocks another 26¢ and denies publication. It records a 42¢ final cost, leaving 58¢ available. Two local checks verify the quote and word count. The saved v1 compatibility fixture contains the same scenario. See the [spec](examples/sample/packet/SPEC.md), [evidence](examples/sample/packet/EVIDENCE.md), [acceptance](examples/sample/packet/ACCEPTANCE.md) and [task history](examples/sample/state/brief.json).
+
+The [v2 review sample](examples/review/private/SPEC.md) uses a 90¢ shared envelope within the $1 task budget. Its [evidence](examples/review/private/EVIDENCE.md) records a 75¢ hold, a 16¢ refusal and a 42¢ settlement. That leaves 48¢ available. Both implementations verified the [acceptance checks](examples/review/private/ACCEPTANCE.md). Compare the [shareable evidence](examples/review/shareable/EVIDENCE.md) with the private packet. Copy the whole sample directory, including `.envelopes`, before opening it as a task store.
 
 ## Start your own task
 
 Build Rust with `cargo build --release --locked` or Blood with `bash blood/build.sh`. Cargo may need to download dependencies on the first build. Add `--offline` if the crates are cached. For Blood put `blood` on PATH and set `BLOOD_CC` to your compatible Clang executable if needed. The Blood demo reuses an existing release build. Rerun the build script after source changes. Use a private directory for your data. The default is `.center` in the current working directory.
 
 ```bash
-bin=./target/release/center
-# For Blood use bin=./target/release/center-blood
+bin=./target/release/center-blood
+# For Rust use bin=./target/release/center
 export CENTER_DIR="$PWD/.center"
 "$bin" new examples/task.json examples/skill.json
 "$bin" list
@@ -46,6 +48,16 @@ The last command prints `Pending` and exits 2. Review the target, role, tool and
 "$bin" log brief
 "$bin" handoff brief ./brief-packet
 ```
+
+Use the keyboard dashboard with `"$bin" desk`. Review pending items with `"$bin" inbox --needs approval,settlement`. Propose an action with `preview` before recording it, or look back with `explain ID REQUEST`. Only use `--shareable` after inspecting the handoff preview. The default profile contains the full private history.
+
+| Workflow | Commands and examples |
+|---|---|
+| [Draft and compare packs](docs/intake.md) | init, pack diff, pack import, validate, repeat |
+| [Review, reconcile and recover](docs/operations.md) | desk, inbox, search, costs, envelope, doctor, backup, restore, migrate |
+| [Check evidence and export](docs/proof.md) | proof, verify --strict, handoff --preview |
+| [Compare outcomes and route options](docs/insights.md) | observe, stop, outcomes, evaluate |
+| [Test another device](docs/qualification.md) | Native Linux check, emulation and human pilot |
 
 View your entire queue with `list`. Use `inspect ID` for the complete JSON, `resume ID` to reopen a parked task and `--help` for every command. `handoff` requires a new directory under an existing parent. It works mid-task too.
 
@@ -83,7 +95,7 @@ A skill pack has `name`, `purpose`, `inputs`, `outputs`, `tools`, `permissions`,
 ## Record results
 
 - `evidence ID KIND REFERENCE DETAIL` supports `source`, `quote`, `file`, `test_pass`, `test_fail` and `decision`. Pair a quote with its source using the same reference. Use a file path as the reference for a change. Keep each field on one line.
-- For test evidence, use the exact acceptance or skill test name as the reference. The latest reported result wins. Unverified criteria remain open. Test descriptions are plain text.
+- For test evidence, use the exact acceptance or skill test name as the reference. Legacy reports use the latest result by label. Strict readiness requires linked checks against current revisions. Test descriptions are plain text.
 - `outcome ID STATUS REVENUE_CENTS MINUTES STARS FEEDBACK` records `shipped`, `killed` or `parked` after all pending requests and reservations are resolved. Repeat the same status with updated cumulative metrics to track later feedback. Net hourly return is (revenue − settled costs) × 60 ÷ minutes, rounded to cents. Zero minutes shows `n/a`.
 - All evidence and outcomes are operator reports. Recording `shipped` never publishes anything or certifies that checks passed.
 
@@ -95,6 +107,6 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-For both binaries run `bash comparison/check.sh`. This adds Blood lint, both release test runs, demos, shared-state checks and mixed-language races. Append `--bench` to repeat the [full comparison](docs/full-comparison.md) on Linux. The measurement helper is separate from both production binaries.
+For both binaries run `bash comparison/check.sh`. This adds Blood lint, both release test runs, demos, shared-state checks and mixed-language races. Append `--bench` to repeat the [full comparison](docs/results.md) on Linux. The measurement helper is separate from both production binaries.
 
 Read the [architecture](docs/architecture.md), [security model](docs/security.md) and [earlier policy-only comparison](docs/comparison.md).

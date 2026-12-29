@@ -1,4 +1,6 @@
-# Full command center comparison
+# Historical v1 command center comparison
+
+See [current measurements and correctness results](results.md). The following results are preserved for the original v1 binaries. Running the current comparison produces a separate v2 report.
 
 **Blood recorded the lower median for both workflows and the smaller release binary.** Rust had lower peak memory on the long history and a lower p95 for the full lifecycle. Both passed the same 16 CLI tests and the cross-language tests below. For this machine, use Blood when footprint matters. Retain Rust as an independent compatibility check and as a build option on systems without Blood.
 
