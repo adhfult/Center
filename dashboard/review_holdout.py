@@ -43,6 +43,16 @@ V031 = {'v031_cases.json': 'b98646507d877910b93a2213560c0dd1a2aa6bb4fd1231fbb37d
 V031_REFERENCE = {**V031, "countercheck.py": V03_RELEASE["countercheck.py"], "advisor.py": V03_RELEASE["advisor.py"],
                   "reviews.py":"f543fc35809f499bde63c9b2c043932810432859faeb083275140bb45859e05b"}
 V031_RELEASE = {**V031, **{'advisor.py': 'f9ff66ecdcc001b5702becbc99d212326d588d512bae9b9f8c526fd7909b7559', 'countercheck.py': 'dbb4545900d50b644aeae834c0cbc0576fc95a72a814d0c2ddcd1cc334222fd4'}}
+V032 = {
+    "v032_cases.json": "85b25e97b1fc5b2f6bd25d33dc9744a330187f7a70cdafd07ad72c203f049be3",
+    "v032_labels.json": "c35ce3ce42f91da25a6386fa359238e8d29f5bde5a955e5d3ef91448d1c6daac",
+    "advisor.py": "a0cf16ed17f41f5775af43b9a4409882f0582c5b9b2bd29ea1fd9246dd91e256",
+    "countercheck.py": "208ac0e79955158390ceeff8890450b7f9dbf04771eed396556d711aa258d99b",
+    "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006",
+}
+MODULES = ("advisor.py", "countercheck.py", "reviews.py")
+V032_REFERENCE = {**V032, **{k: V031_RELEASE[k] for k in MODULES}}
+V032_KNOWN = {**V031_RELEASE, **{k: V032[k] for k in MODULES}}
 IDS = ["task.1", "task.2", "skill.1.1"]
 
 
@@ -53,22 +63,23 @@ def pinned(path, pins=PINS):
     return data
 
 
-def collect(engine, alias, port, first, end, reference=False, initial=False):
-    pins = V031_REFERENCE if reference else V031 if initial else V031_RELEASE
-    if reference or initial:
+def collect(engine, alias, port, first, end, reference=False, initial=False, fresh=False):
+    if fresh:
+        pins = V032_REFERENCE if reference else V032
+        root = HERE.parent / "target/baseline-v031-release" if reference else HERE
+    elif reference or initial:
+        pins = V031_REFERENCE if reference else V031
         root = HERE.parent / ("target/baseline-v03" if reference else "target/baseline-v031")
-        # Run the exact previous reviewer against the same cases and native engines.
-        # The bootstrap verifies these bytes before importing them.
-        if Path(advisor.__file__).resolve() != root / "advisor.py":
-            raise ValueError("Use comparison/v031_reference.py to load the old reviewer.")
     else:
-        root = HERE
-    for name in ("advisor.py", "countercheck.py", "reviews.py"):
+        pins, root = V032_KNOWN, HERE
+    if Path(advisor.__file__).resolve() != root / "advisor.py":
+        raise ValueError("Use the registered reviewer for this trial.")
+    for name in MODULES:
         pinned(root / name, pins)
-    cases = json.loads(pinned(ROOT / "v031_cases.json", V031))
+    cases = json.loads(pinned(ROOT / ("v032_cases.json" if fresh else "v031_cases.json"), pins))
     import random
-    order = list(range(6))
-    random.Random(301).shuffle(order)
+    order = list(range(12 if fresh else 6))
+    random.Random(302 if fresh else 301).shuffle(order)
     spec, pack = [json.loads((HERE.parent / f"examples/{name}.json").read_bytes())
                   for name in ("task", "skill")]
     with TemporaryDirectory() as folder:
@@ -102,7 +113,7 @@ def collect(engine, alias, port, first, end, reference=False, initial=False):
 def probe(engine, alias, port):
     """Known regression only. Require two independently located passages or report no finding."""
     for name in ("advisor.py", "countercheck.py"):
-        pinned(HERE / name, V031_RELEASE)
+        pinned(HERE / name, V032)
     proposal, one, two, three = json.loads(pinned(ROOT / "fresh_cases.json", FRESH))[1]
     spec, pack = [json.loads((HERE.parent / f"examples/{name}.json").read_bytes())
                   for name in ("task", "skill")]
@@ -126,7 +137,12 @@ def probe(engine, alias, port):
 
 
 def score(rows):
-    if rows and isinstance(rows[0], dict) and rows[0].get("pins") in (V031, V031_REFERENCE, V031_RELEASE):
+    fresh = rows and isinstance(rows[0], dict) and rows[0].get("pins") in (V032, V032_REFERENCE)
+    if fresh:
+        pins = rows[0]["pins"]
+        key = json.loads(pinned(ROOT / "v032_labels.json", pins))
+        pinned(ROOT / "v032_cases.json", pins)
+    elif rows and isinstance(rows[0], dict) and rows[0].get("pins") in (V031, V031_REFERENCE, V031_RELEASE, V032_KNOWN):
         pins = rows[0]["pins"]
         key = json.loads(pinned(ROOT / "v031_labels.json", pins))
         pinned(ROOT / "v031_cases.json", pins)
@@ -146,8 +162,10 @@ def score(rows):
         pins = PINS
         key = json.loads(pinned(ROOT / "review_key.json"))
         pinned(ROOT / "review_cases.json")
-    if len(key) != 6 or any(len(row) != 3 or set(row) - set("amu") for row in key):
+    if len(key) != (12 if fresh else 6) or any(len(row) != 3 or set(row) - set("amu") for row in key):
         raise ValueError("Invalid reference labels")
+    if fresh and any(sum(row.count(c) for row in key) != 12 for c in "amu"):
+        raise ValueError("Expected a balanced 36-requirement trial")
     fields = {"engine", "model", "case", "answers", "error", "ms", "pins"}
     for row in rows:
         if (type(row) is not dict or row.keys() != fields

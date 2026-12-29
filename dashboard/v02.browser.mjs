@@ -23,7 +23,9 @@ const fixture = createServer(async (req, res) => {
   assert.deepEqual(Object.keys(input).sort(), ['criteria', 'mode', 'proposal', 'reviewer'])
   assert.deepEqual(input.proposal, input.mode === 'challenge' ? 'Draft for review' : {'1':'Draft for review'})
   const content = JSON.stringify(
-    Object.fromEntries(Object.keys(input.criteria).map((id) => [id, input.mode === 'challenge' ? { support: 'Draft', contrary: 'review' } : { line: '1', rating: 'unclear' }])),
+    Object.fromEntries(Object.keys(input.criteria).map((id) => [id, input.mode === 'challenge' ? { support: 'Draft', contrary: 'review' } : (body.response_format.json_schema.schema.properties[id].type === 'object'
+      ? { focus: body.response_format.json_schema.schema.properties[id].properties.focus.enum[0], decision: '1 unclear' }
+      : '1 unclear')])),
   )
   count++
   if (interrupt) {
