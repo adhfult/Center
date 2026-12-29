@@ -379,32 +379,46 @@ function Spark({ values, color }: { values: number[]; color: string }) {
     </svg>
   )
 }
-export function checkProblems(tasks: Task[]) {
+import { PlanAlerts } from './Planning'
+import { Lab } from './Lab'
+import { BudgetPlanner } from './BudgetPlanner'
+export function missingChecks(tasks: Task[]) {
   return tasks.filter((t) =>
     t.verify.criteria.some((c) =>
-      [
-        'failed',
-        'reported_fail',
-        'legacy_fail',
-        'conflict',
-        'ambiguous_quote',
-        'missing_quote',
-        'stale_source',
-        'stale_artifact',
-      ].includes(c.status),
+      ['missing', 'corrected', 'reported', 'legacy_report'].includes(c.status),
     ),
+  )
+}
+export function checkProblems(tasks: Task[]) {
+  return tasks.filter(
+    (t) =>
+      t.verify.objections.some((o) => !o.resolution) ||
+      t.verify.criteria.some((c) =>
+        [
+          'failed',
+          'reported_fail',
+          'legacy_fail',
+          'conflict',
+          'ambiguous_quote',
+          'missing_quote',
+          'stale_source',
+          'stale_artifact',
+        ].includes(c.status),
+      ),
   )
 }
 
 function Attention() {
   const { data, go, taskName } = useCenter()
   const [selected, choose] = useState('')
+  const missing = missingChecks(data.tasks)
   const issues = checkProblems(data.tasks)
   const groups = [
     { need: 'approval', name: 'Approvals', Icon: Inbox },
     { need: 'settlement', name: 'Held funds', Icon: Timer },
     { need: 'incident', name: 'Overruns', Icon: AlertTriangle },
-    { need: 'check', name: 'Check evidence', Icon: FileCheck2 },
+    { need: 'missing', name: 'Needs a test', Icon: FileCheck2 },
+    { need: 'check', name: 'Failed or outdated', Icon: FileCheck2 },
   ].map((group) => ({ ...group, rows: data.inbox.rows.filter((r) => r.need === group.need) }))
   const active = groups.find((g) => g.need === selected)
   return (
@@ -413,7 +427,8 @@ function Attention() {
         <h2>{data.inbox.incomplete ? 'Incomplete queue' : 'Needs your attention'}</h2>
         <div className="attentionGroups">
           {groups.map(({ need, name, Icon, rows }) => {
-            const count = need === 'check' ? issues.length : rows.length
+            const count =
+              need === 'check' ? issues.length : need === 'missing' ? missing.length : rows.length
             return (
               <button
                 className="plain"
@@ -431,8 +446,8 @@ function Attention() {
         </div>
       </div>
       {active &&
-        (selected === 'check'
-          ? issues.map((t) => (
+        (selected === 'check' || selected === 'missing'
+          ? (selected === 'missing' ? missing : issues).map((t) => (
               <button
                 key={t.spec.id}
                 className="plain queueitem"
@@ -442,9 +457,13 @@ function Attention() {
                 <span className="truncate">
                   <strong>{taskName(t)}</strong>
                   <small>
-                    {t.verify.criteria.some((c) => c.status.startsWith('stale_'))
-                      ? 'Source or draft changed'
-                      : 'Review failed or conflicting checks'}
+                    {selected === 'missing'
+                      ? 'Run outstanding tests'
+                      : t.verify.objections.some((o) => !o.resolution)
+                        ? 'Resolve an open problem'
+                        : t.verify.criteria.some((c) => c.status.startsWith('stale_'))
+                          ? 'Source or draft changed'
+                          : 'Review failed or conflicting checks'}
                   </small>
                 </span>
                 <b>See evidence</b>
@@ -462,7 +481,15 @@ export function Overview() {
     packs = agents(tasks),
     queue = waiting(data.inbox.rows)
   const totals = sum(data.tasks.map((t) => t.spent)),
-    cap = sum(data.tasks.map((t) => t.spec.budget_cents))
+    held = sum(data.tasks.map((t) => t.held))
+  const grouped = new Set(data.groups.flatMap((g) => g.members))
+  const caps = new Map(data.tasks.map((t) => [t.spec.id, BigInt(t.spec.budget_cents)]))
+  const cap =
+    sum(data.tasks.filter((t) => !grouped.has(t.spec.id)).map((t) => t.spec.budget_cents)) +
+    data.groups.reduce((total, g) => {
+      const children = sum(g.members.map((id) => caps.get(id) ?? 0n))
+      return total + (BigInt(g.cap) < children ? BigInt(g.cap) : children)
+    }, 0n)
   const series = useMemo(() => {
     const buckets = new Map(
       dates(14).map((d) => [
@@ -519,7 +546,7 @@ export function Overview() {
     {
       name: 'Total spend',
       value: money(totals),
-      sub: 'of ' + money(cap) + ' budgeted',
+      sub: data.inbox.incomplete ? 'Totals incomplete' : 'of ' + money(cap) + ' budgeted',
       color: 'purple',
       Icon: Wallet,
       click: () => go('Analytics'),
@@ -552,6 +579,28 @@ export function Overview() {
         ))}
       </div>
       {data.tasks.length > 0 && <Attention />}
+      {data.groups.length > 0 && !data.inbox.incomplete && (
+        <details className="panel budget-detail">
+          <summary>
+            Shared budgets · Workspace total · {money(cap - totals - held)} available ·{' '}
+            {money(held)} reserved
+          </summary>
+          {data.groups.map((g) => {
+            const children = data.tasks.filter((t) => g.members.includes(t.spec.id))
+            const used = sum(children.map((t) => BigInt(t.spent) + BigInt(t.held)))
+            const childCap = sum(children.map((t) => t.spec.budget_cents))
+            return (
+              <p key={g.name}>
+                <strong>{g.name}</strong> · {children.length} tasks ·{' '}
+                {money((childCap < BigInt(g.cap) ? childCap : BigInt(g.cap)) - used)} available of{' '}
+                {money(g.cap)} shared limit{' '}
+                {!g.enrolled_at && ' · Migrate before authorizing new costs'}
+              </p>
+            )
+          })}
+        </details>
+      )}
+      <PlanAlerts />
       <div className="mainGrid">
         <SpendChart />
         <Ring />
@@ -624,7 +673,9 @@ export function Overview() {
 export function Analytics() {
   const { data, open, taskName, skillName } = useCenter()
   const [checkpoint, setCheckpoint] = useState('ship')
-  const shipped = data.tasks.filter((t) => status(t) === 'Shipped')
+  const [cohort, chooseCohort] = useState('')
+  const allShipped = data.tasks.filter((t) => status(t) === 'Shipped')
+  const shipped = allShipped.filter((t) => !cohort || t.skills.some((p) => p.name === cohort))
   const bySkill = new Map<string, bigint>()
   for (const t of data.tasks)
     for (const { action: a } of t.history) {
@@ -635,13 +686,17 @@ export function Analytics() {
       const name = request?.op === 'request' ? request.skill : 'Unassigned'
       bySkill.set(name, (bySkill.get(name) || 0n) + value)
     }
-  const rows = data.tasks
-    .filter((t) => status(t) === 'Shipped')
+  const rows = shipped
     .map((t) => {
       const h = t.history.map((e) => e.action).reverse()
-      const obs = h.find(
-          (a) => a.kind === 'observe' && (checkpoint === 'latest' || a.args?.[0] === checkpoint),
-        )?.args,
+      const index = h.findIndex(
+        (a) =>
+          (a.kind === 'observe' && (checkpoint === 'latest' || a.args?.[0] === checkpoint)) ||
+          (a.op === 'outcome' &&
+            a.status === 'shipped' &&
+            (checkpoint === 'ship' || checkpoint === 'latest')),
+      )
+      const obs = h[index]?.args,
         o = h.find((a) => a.op === 'outcome')!
       const revenue = BigInt(obs?.[1] ?? o.revenue_cents),
         cost = BigInt(t.spent) + BigInt(obs?.[2] ?? 0)
@@ -650,6 +705,7 @@ export function Analytics() {
         revenue,
         cost,
         net: revenue - cost,
+        event: h.length - index,
         point: obs?.[0] ?? 'ship',
         stars: obs?.[5] ?? o.stars,
         m: obs ? obs[3] : o.minutes ? String(o.minutes) : '?',
@@ -671,6 +727,19 @@ export function Analytics() {
   return (
     <>
       <div className="between checkpoint">
+        <label>
+          Shipped tasks using
+          <select value={cohort} onChange={(e) => chooseCohort(e.target.value)}>
+            <option value="">All skills</option>
+            {Array.from(new Set(allShipped.flatMap((t) => t.skills.map((p) => p.name))))
+              .sort()
+              .map((n) => (
+                <option value={n} key={n}>
+                  {skillName(n)}
+                </option>
+              ))}
+          </select>
+        </label>
         <label>
           Compare results
           <select
@@ -752,7 +821,8 @@ export function Analytics() {
                       </button>
                     </td>
                     <td>
-                      {r.point === 'ship' ? 'Shipment' : r.point === '7d' ? '7 days' : '30 days'}
+                      {r.point === 'ship' ? 'Shipment' : r.point === '7d' ? '7 days' : '30 days'} ·
+                      #{r.event}
                     </td>
                     <td>{money(r.revenue)}</td>
                     <td>{money(r.cost)}</td>
@@ -776,6 +846,8 @@ export function Analytics() {
           />
         )}
       </section>
+      <BudgetPlanner />
+      <Lab />
       <p className="muted">
         Results include direct costs. Hourly returns use only tasks with recorded time. Spend charts
         cover all tasks and assign costs and refunds to the skill that requested the work.

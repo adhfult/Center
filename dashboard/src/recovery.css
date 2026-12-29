@@ -1,0 +1,39 @@
+.recoveryBody,
+.recoveryResult {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.recoveryBody {
+  margin-top: 12px;
+}
+.recoveryBody .field select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.recoveryBody code {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.recoveryBody small {
+  color: var(--muted);
+}
+.recoveryResult {
+  padding: 12px;
+  gap: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.recoveryResult strong {
+  color: var(--good);
+}
+@media (max-width: 580px) {
+  .recoveryBody .actions > button {
+    flex-basis: 100%;
+  }
+}

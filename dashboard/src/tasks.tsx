@@ -42,6 +42,15 @@ import {
   ErrorBox,
 } from './core'
 import { RowButton } from './overview'
+import {
+  Plan,
+  Template,
+  PlanEditor,
+  PlanBadge,
+  plans,
+  SavedViews,
+  WorkflowPicker,
+} from './Planning'
 import './tasks.css'
 
 const fallback: Pack = {
@@ -78,7 +87,7 @@ const testOptions: Record<string, [string, string, string]> = {
 
 // Keep tests with their text when lines move. Require review when an edit
 // makes duplicate labels ambiguous.
-function requirements(labels: string[], pack?: Pack) {
+function requirements(labels: string[], snapshot?: number, index = 0) {
   const counts = new Map<string, number>()
   for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1)
   const seen = new Map<string, number>()
@@ -87,9 +96,9 @@ function requirements(labels: string[], pack?: Pack) {
     seen.set(label, occurrence)
     return {
       label,
-      title: (pack ? 'Skill' : 'Task') + ' requirement ' + (i + 1),
-      criterion: (pack ? 'skill.1.' : 'task.') + (i + 1),
-      id: JSON.stringify([pack?.name, label, counts.get(label), occurrence]),
+      title: (snapshot !== undefined ? 'Skill ' + (index + 1) : 'Task') + ' requirement ' + (i + 1),
+      criterion: (snapshot !== undefined ? 'skill.' + (index + 1) + '.' : 'task.') + (i + 1),
+      id: JSON.stringify([snapshot, label, counts.get(label), occurrence]),
     }
   })
 }
@@ -180,172 +189,393 @@ function TestSetup({
   )
 }
 
+// Snapshot identity includes the contents, since a name or a version label can be reused.
+export function signature(pack: Pack) {
+  return JSON.stringify(pack, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, value[key]]),
+        )
+      : value,
+  )
+}
+type FromWorkflow = { source: Task; template: Template }
+function taskRequirements(acceptance: string[], packs: Pack[], selected: number[]) {
+  return [
+    ...requirements(acceptance),
+    ...packs.flatMap((p, i) => requirements(p.tests, selected[i], i)),
+  ]
+}
+function initialChoices(source: Task | undefined, selected: number[]) {
+  const choices: Record<string, TestChoice> = {}
+  if (source) {
+    const rows = taskRequirements(source.spec.acceptance, source.skills, selected)
+    for (const { criterion, ...rule } of source.spec.required_tests?.tests || []) {
+      const r = rows.find((row) => row.criterion === criterion)
+      if (r) choices[r.id] = rule
+    }
+  }
+  return choices
+}
+
 export function Create({ pack }: { pack?: Pack }) {
-  const { data, commit, skillName } = useCenter()
-  const packs = catalog(data)
-  if (!packs.length) packs.push(fallback)
-  const [selected, select] = useState(pack?.name || packs[0].name)
-  const p = packs.find((p) => p.name === selected)!
+  const [draft, useDraft] = useState<FromWorkflow>()
+  return (
+    <Overlay name="New task" wide>
+      <Intake
+        pack={pack}
+        key={draft ? JSON.stringify(draft.template) : 'new'}
+        draft={draft}
+        apply={useDraft}
+      />
+    </Overlay>
+  )
+}
+
+function Intake({
+  pack,
+  draft,
+  apply,
+}: {
+  pack?: Pack
+  draft?: FromWorkflow
+  apply: (next: FromWorkflow) => void
+}) {
+  const { data, commit, skillName, refresh, notice, go } = useCenter()
+  // Hold this list stable during editing, even if defaults or task order change.
+  const [options] = useState(() => {
+    const found = new Map<string, { pack: Pack; source: string }>()
+    function add(p: Pack, source: string) {
+      const key = signature(p)
+      if (!found.has(key)) found.set(key, { pack: p, source })
+    }
+    data.packs.forEach((p) => add(p, 'Saved skill'))
+    for (const t of [...data.tasks].sort((a, b) => a.spec.id.localeCompare(b.spec.id)))
+      t.skills.forEach((p) => add(p, 'Task ' + t.spec.id))
+    data.skillsHistory.forEach((p, i) => add(p, 'Archived copy ' + (i + 1)))
+    if (pack) add(pack, 'Selected skill')
+    if (!found.size) add(fallback, 'Starter skill')
+    return [...found.values()].sort((a, b) => a.pack.name.localeCompare(b.pack.name))
+  })
+  const source = draft?.source
+  const [selected, select] = useState(() => {
+    const numbers = new Map(options.map(({ pack }, i) => [signature(pack), i]))
+    return (source?.skills || [pack || options[0].pack]).map((p) => numbers.get(signature(p))!)
+  })
+  const packs = selected.map((j) => options[j].pack)
+  const tools = Array.from(new Set(packs.flatMap((p) => p.tools)))
   const [goal, setGoal] = useState(''),
     [id, setId] = useState<string | null>(null)
-  const [text, setText] = useState('')
-  const [choices, setChoices] = useState<Record<string, TestChoice>>({})
+  const [text, setText] = useState(source?.spec.acceptance.join('\n') || '')
+  const [choices, setChoices] = useState<Record<string, TestChoice>>(() =>
+    initialChoices(source, selected),
+  )
   const acceptance = lines(text)
-  const rows = [...requirements(acceptance), ...requirements(p.tests, p)]
+  const rows = taskRequirements(acceptance, packs, selected)
   const tests = rows.flatMap(({ id, criterion }) => {
     const choice = choices[id]
     return choice ? [{ ...choice, criterion }] : []
   })
   const unused = Object.keys(choices).length - tests.length
   return (
-    <Overlay name="New task" wide>
-      <Form
-        button="Create task"
-        disabled={unused > 0}
-        submit={async (d) => {
-          if (!acceptance.length) throw Error('Add at least one task requirement.')
-          const allowed = Object.fromEntries(
-            p.tools.map((tool, i) => [tool, d.getAll('tool' + i)]).filter(([, g]) => g.length),
-          )
-          const spec = {
-            id: value(d, 'id'),
-            goal: goal.trim(),
-            constraints: lines(value(d, 'constraints')),
-            allowed_tools: allowed,
-            approval_gates: d.getAll('gate'),
-            acceptance,
-            ...(tests.length > 0 && { required_tests: { version: 1, tests } }),
-            routes: readRoutes(d),
-            budget_cents: cents(value(d, 'budget')),
-          }
-          await commit({ op: 'new', spec, skills: [p] }, 'Task created')
-        }}
-      >
-        <Field name="Task goal">
+    <Form
+      button="Create task"
+      disabled={unused > 0}
+      submit={async (d) => {
+        if (!acceptance.length) throw Error('Add at least one task requirement.')
+        const allowed = Object.fromEntries(
+          tools.map((tool, i) => [tool, d.getAll('tool' + i)]).filter(([, g]) => g.length),
+        )
+        const spec = {
+          id: value(d, 'id'),
+          goal: goal.trim(),
+          constraints: lines(value(d, 'constraints')),
+          allowed_tools: allowed,
+          approval_gates: d.getAll('gate'),
+          acceptance,
+          ...(tests.length > 0 && { required_tests: { version: 1, tests } }),
+          routes: readRoutes(d),
+          budget_cents: cents(value(d, 'budget')),
+        }
+        const create = { op: 'new', spec, skills: packs }
+        if (!draft) return commit(create, 'Task created')
+        const { source: _, ...defaults } = draft.template
+        const plan: Plan = {
+          ...defaults,
+          project: value(d, 'project'),
+          milestone: value(d, 'milestone'),
+          depends: [],
+          due: '',
+        }
+        await api(create)
+        let message = 'Task and project plan created'
+        try {
+          await api({
+            op: 'planning',
+            kind: 'plan',
+            revision: data.planning.revision,
+            name: spec.id,
+            value: plan,
+          })
+        } catch {
+          message =
+            'Task created. The plan could not be confirmed. Open the task to check its plan.'
+        }
+        notice(message)
+        go('Task board')
+        await refresh()
+      }}
+    >
+      <WorkflowPicker choose={(source, template) => apply({ source, template })} />
+      {draft && (
+        <>
+          <p className="callout">
+            Using rules and skills from {source?.spec.id}. Choose permissions and budget again.
+            Subtasks start unchecked and deadlines and dependencies stay with the original task.
+          </p>
+          <div className="two">
+            <Field name="Project">
+              <input name="project" maxLength={80} defaultValue={draft.template.project} />
+            </Field>
+            <Field name="Milestone">
+              <input name="milestone" maxLength={80} defaultValue={draft.template.milestone} />
+            </Field>
+          </div>
+          {draft.template.estimate && (
+            <small>Estimated cost · {money(draft.template.estimate)}</small>
+          )}
+          {!!draft.template.steps.length && (
+            <details>
+              <summary>Planned subtasks ({draft.template.steps.length})</summary>
+              {draft.template.steps.map((step, i) => (
+                <p key={i}>{step.title}</p>
+              ))}
+            </details>
+          )}
+        </>
+      )}
+      <Field name="Task goal">
+        <input
+          required
+          autoFocus
+          placeholder="What needs to get done?"
+          value={goal}
+          onChange={(e) => setGoal(e.target.value)}
+        />
+      </Field>
+      <div className="two">
+        <Field name="Short name" hint="Used in filenames.">
           <input
             required
-            autoFocus
-            placeholder="What needs to get done?"
-            value={goal}
-            onChange={(e) => setGoal(e.target.value)}
+            name="id"
+            maxLength={64}
+            pattern="([A-Za-z0-9_]|-)+"
+            value={
+              id ??
+              goal
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '')
+                .slice(0, 64)
+            }
+            onChange={(e) => setId(e.target.value)}
           />
         </Field>
-        <div className="two">
-          <Field name="Short name" hint="Used in filenames.">
-            <input
-              required
-              name="id"
-              maxLength={64}
-              pattern="([A-Za-z0-9_]|-)+"
-              value={
-                id ??
-                goal
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]+/g, '-')
-                  .replace(/^-|-$/g, '')
-                  .slice(0, 64)
-              }
-              onChange={(e) => setId(e.target.value)}
-            />
-          </Field>
-          <Field name="Budget ($)">
-            <input name="budget" defaultValue="0.00" inputMode="decimal" required />
-          </Field>
-        </div>
-        <Field name="Skill">
-          <select value={selected} onChange={(e) => select(e.target.value)}>
-            {packs.map((p) => (
-              <option key={p.name} value={p.name}>
-                {skillName(p.name)} · {p.metadata ? 'v' + p.metadata.version : 'Original'} ·{' '}
-                {money(p.cost_estimate_cents)} minimum
-              </option>
-            ))}
-          </select>
+        <Field name="Budget ($)">
+          <input name="budget" defaultValue="0.00" inputMode="decimal" required />
         </Field>
-        <Field name="Rules to follow">
-          <textarea name="constraints" placeholder="One per line" rows={2} />
-        </Field>
-        <Field name="What counts as done?">
-          <textarea
-            required
-            name="acceptance"
-            placeholder="One required check per line"
-            rows={2}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </Field>
-        <fieldset className="testPlan">
-          <legend>Required tests</legend>
-          <small>
-            Choose a test now to lock it in when you create the task. You can run it in Evidence
-            after adding the matching draft or source. Test details appear in local task summaries.
-          </small>
-          {unused > 0 && (
-            <div className="testReset" role="alert">
-              A requirement or skill changed. Restore it or remove the tests that no longer match.
-              <button
-                type="button"
-                onClick={() => {
-                  const keep = rows.filter(({ id }) => choices[id])
-                  setChoices(Object.fromEntries(keep.map(({ id }) => [id, choices[id]])))
-                }}
-              >
-                Remove unmatched tests ({unused})
-              </button>
-            </div>
-          )}
-          {rows.map((row) => (
-            <TestSetup
-              key={row.id}
-              row={row}
-              choice={choices[row.id]}
-              change={(next) => {
-                const updated = { ...choices }
-                if (next) updated[row.id] = next
-                else delete updated[row.id]
-                setChoices(updated)
-              }}
-            />
-          ))}
-        </fieldset>
-        <fieldset key={p.name}>
-          <legend>Allowed tools and permissions</legend>
-          <small>Choose only the permissions this task needs. Everything else stays off.</small>
-          {p.tools.map((tool, i) => (
-            <div key={i} className="grant">
-              <strong>{tool}</strong>
-              <div className="choices">
-                {p.permissions.map((perm, j) => (
-                  <label key={j}>
-                    <input type="checkbox" name={'tool' + i} value={perm} />
-                    {label(perm)}
-                  </label>
-                ))}
+      </div>
+      <fieldset className="planStack">
+        <legend>Skills</legend>
+        {packs.map((p, i) => {
+          const alternatives = options.filter(
+            (item) => item.pack.name === p.name && item.pack !== p,
+          )
+          return (
+            <div className="packChoice" key={i}>
+              <div className="actions">
+                <select
+                  value={selected[i]}
+                  aria-label={'Skill ' + (i + 1)}
+                  onChange={(e) =>
+                    select(selected.map((v, j) => (i === j ? Number(e.target.value) : v)))
+                  }
+                >
+                  {options.map(({ pack: opt, source }, j) => (
+                    <option
+                      key={j}
+                      value={j}
+                      disabled={packs.some((q, k) => k !== i && q.name === opt.name)}
+                    >
+                      {skillName(opt.name)} ·{' '}
+                      {opt.metadata ? 'v' + opt.metadata.version : 'Original'} · {source}
+                    </option>
+                  ))}
+                </select>
+                {packs.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={'Remove skill ' + (i + 1)}
+                    onClick={() => select(selected.filter((_, j) => j !== i))}
+                  >
+                    Remove
+                  </button>
+                )}
               </div>
+              <small>{p.purpose}</small>
+              <small>
+                {money(p.cost_estimate_cents)} minimum
+                {p.metadata && ' · ' + money(p.metadata.max_cost_cents) + ' maximum'} ·{' '}
+                {p.tools.join(', ')} · {p.permissions.join(', ')}
+              </small>
+              {!!alternatives.length && (
+                <details className="skillComparison">
+                  <summary>
+                    Compare {alternatives.length} other version
+                    {alternatives.length === 1 ? '' : 's'}
+                  </summary>
+                  {alternatives.map(({ pack: other, source: otherSource }, k) => {
+                    const minus = other.permissions.filter((a) => !p.permissions.includes(a))
+                    const plus = p.permissions.filter((a) => !other.permissions.includes(a))
+                    return (
+                      <div key={k}>
+                        <strong>
+                          {otherSource} · {other.metadata?.version || 'Original'}
+                        </strong>
+                        <p>{other.purpose}</p>
+                        <p>
+                          Tools · {other.tools.join(', ')} · Minimum{' '}
+                          {money(other.cost_estimate_cents)}
+                        </p>
+                        <p>
+                          {plus.length || minus.length
+                            ? [
+                                plus.length && 'Selected version adds ' + plus.join(', '),
+                                minus.length && 'removes ' + minus.join(', '),
+                              ]
+                                .filter(Boolean)
+                                .join(' and ')
+                            : 'Same permissions'}
+                        </p>
+                        <p>Tests · {other.tests.join(' · ')}</p>
+                      </div>
+                    )
+                  })}
+                </details>
+              )}
             </div>
-          ))}
-        </fieldset>
-        <fieldset>
-          <legend>Require manual review</legend>
-          <div className="choices">
-            {['read', 'write'].map((perm) => (
-              <label key={perm}>
-                <input defaultChecked type="checkbox" name="gate" value={perm} />
-                {label(perm)}
-              </label>
-            ))}
+          )
+        })}
+        {packs.length < 64 && options.some((o) => !packs.some((p) => o.pack.name === p.name)) && (
+          <div>
+            <button
+              type="button"
+              onClick={() =>
+                select([
+                  ...selected,
+                  options.findIndex((o) => !packs.some((p) => o.pack.name === p.name)),
+                ])
+              }
+            >
+              <Plus />
+              Add skill
+            </button>
           </div>
-          <small>
-            Delete, spend, send, publish and every paid request always require approval.
-          </small>
-        </fieldset>
-        <details>
-          <summary>Model choices</summary>
-          <RoutesFields routes={data.routes} />
-        </details>
-      </Form>
-    </Overlay>
+        )}
+        <small>
+          Each name can be used once. Changing skills clears the tool permissions below for review.
+        </small>
+      </fieldset>
+      <Field name="Rules to follow">
+        <textarea
+          name="constraints"
+          defaultValue={source?.spec.constraints.join('\n')}
+          placeholder="One per line"
+          rows={2}
+        />
+      </Field>
+      <Field name="What counts as done?">
+        <textarea
+          required
+          name="acceptance"
+          placeholder="One required check per line"
+          rows={2}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </Field>
+      <fieldset className="testPlan">
+        <legend>Required tests</legend>
+        <small>
+          Choose a test now to lock it in when you create the task. You can run it in Evidence after
+          adding the matching draft or source. Test details appear in local task summaries.
+        </small>
+        {unused > 0 && (
+          <div className="testReset" role="alert">
+            A requirement or skill changed. Restore it or remove the tests that no longer match.
+            <button
+              type="button"
+              onClick={() => {
+                const keep = rows.filter(({ id }) => choices[id])
+                setChoices(Object.fromEntries(keep.map(({ id }) => [id, choices[id]])))
+              }}
+            >
+              Remove unmatched tests ({unused})
+            </button>
+          </div>
+        )}
+        {rows.map((row) => (
+          <TestSetup
+            key={row.id}
+            row={row}
+            choice={choices[row.id]}
+            change={(next) => {
+              const updated = { ...choices }
+              if (next) updated[row.id] = next
+              else delete updated[row.id]
+              setChoices(updated)
+            }}
+          />
+        ))}
+      </fieldset>
+      <fieldset key={selected.join('-')}>
+        <legend>Allowed tools and permissions</legend>
+        <small>Choose only the permissions this task needs. Everything else stays off.</small>
+        {tools.map((tool, i) => (
+          <div key={i} className="grant">
+            <strong>{tool}</strong>
+            <div className="choices">
+              {Array.from(
+                new Set(packs.filter((p) => p.tools.includes(tool)).flatMap((p) => p.permissions)),
+              ).map((perm, j) => (
+                <label key={j}>
+                  <input type="checkbox" name={'tool' + i} value={perm} />
+                  {label(perm)}
+                </label>
+              ))}
+            </div>
+          </div>
+        ))}
+      </fieldset>
+      <fieldset>
+        <legend>Require manual review</legend>
+        <div className="choices">
+          {['read', 'write'].map((perm) => (
+            <label key={perm}>
+              <input defaultChecked type="checkbox" name="gate" value={perm} />
+              {label(perm)}
+            </label>
+          ))}
+        </div>
+        <small>Delete, spend, send, publish and every paid request always require approval.</small>
+      </fieldset>
+      <details>
+        <summary>Model choices</summary>
+        <RoutesFields routes={source?.spec.routes || data.routes} />
+      </details>
+    </Form>
   )
 }
 
@@ -383,7 +613,16 @@ export function Board() {
   const { data, open, taskName, skillName } = useCenter()
   const [filter, setFilter] = useState(''),
     [focus, setFocus] = useState(''),
-    [q, query] = useState('')
+    [q, query] = useState(''),
+    [project, setProject] = useState('')
+  const byId = plans(data)
+  const projects = [
+    ...new Set(
+      Object.values(data.planning.plan)
+        .map((p) => p.project)
+        .filter(Boolean),
+    ),
+  ].sort()
   const overBudget = new Set(
     data.inbox.rows
       .filter((r) => r.need === 'approval' && BigInt(r.ceiling_cents) > BigInt(r.available_cents))
@@ -391,13 +630,27 @@ export function Board() {
   )
   function matches(t: Task) {
     if (filter && !t.skills.some((p) => p.name === filter)) return false
-    if (!(t.spec.goal + ' ' + t.spec.id).toLowerCase().includes(q.trim().toLowerCase()))
-      return false
+    const { plan, waiting, incomplete, date } = byId(t.spec.id)
+    if (project && plan?.project !== project) return false
+    const fields = [
+      t.spec.goal,
+      t.spec.id,
+      plan?.project,
+      plan?.milestone,
+      ...(plan?.steps.map((s) => s.title) || []),
+    ]
+    if (!fields.join(' ').toLowerCase().includes(q.trim().toLowerCase())) return false
     switch (focus) {
       case 'blocked':
-        return isActive(t) && t.verify.readiness === 'blocked'
+        return isActive(t) && (t.verify.readiness === 'blocked' || !!waiting.length)
+      case 'waiting':
+        return isActive(t) && !!waiting.length
+      case 'due':
+        return isActive(t) && !!date
+      case 'steps':
+        return isActive(t) && !!incomplete
       case 'ready':
-        return status(t) === 'Ready to close'
+        return status(t) === 'Ready to close' && !waiting.length && !incomplete
       case 'pressure':
         return (
           isActive(t) &&
@@ -418,7 +671,8 @@ export function Board() {
   function lane(t: Task) {
     if (!isActive(t)) return 3
     if (status(t) === 'Awaiting approval') return 1
-    return status(t) === 'Ready to close' ? 2 : 0
+    const { waiting, incomplete } = byId(t.spec.id)
+    return status(t) === 'Ready to close' && !waiting.length && !incomplete ? 2 : 0
   }
   return (
     <>
@@ -455,19 +709,49 @@ export function Board() {
           <option value="ready">Ready to close</option>
           <option value="pressure">Budget pressure</option>
           <option value="holds">Money on hold</option>
+          <option value="waiting">Waiting on another task</option>
+          <option value="steps">Unfinished subtasks</option>
+          <option value="due">Overdue or due this week</option>
         </select>
-        {!!(filter || focus || q) && (
+        {(projects.length > 0 || project) && (
+          <select
+            aria-label="Filter by project"
+            value={project}
+            onChange={(e) => setProject(e.target.value)}
+          >
+            <option value="">All projects</option>
+            {project && !projects.includes(project) && (
+              <option value={project}>{project} · unavailable</option>
+            )}
+            {projects.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        )}
+        {!!(filter || focus || q || project) && (
           <button
             onClick={() => {
               setFilter('')
               setFocus('')
               query('')
+              setProject('')
             }}
           >
             Clear filters
           </button>
         )}
       </div>
+      <SavedViews
+        current={{ filter, focus, q, project }}
+        apply={(v) => {
+          setFilter(v.filter)
+          setFocus(v.focus)
+          query(v.q)
+          setProject(v.project)
+        }}
+      />
       {focus === 'pressure' && (
         <small>
           Active tasks with 20% or less of their budget available, or a request above the available
@@ -476,8 +760,8 @@ export function Board() {
       )}
       {focus === 'blocked' && (
         <small>
-          Active tasks with missing or failed checks, pending approvals, held funds or unresolved
-          costs.
+          Active tasks with dependencies, missing or failed checks, pending approvals, held funds or
+          unresolved costs.
         </small>
       )}
       <div className="board">
@@ -517,14 +801,21 @@ export function Board() {
                     {t.skills.map((skill) => skillName(skill.name)).join(', ')}
                   </span>
                   <span className="between">
-                    <Status value={status(t)} />
+                    <Status
+                      value={
+                        status(t) === 'Ready to close' && lane(t) === 0
+                          ? 'Plan unfinished'
+                          : status(t)
+                      }
+                    />
                   </span>
+                  <PlanBadge t={t} summary={byId(t.spec.id)} />
                   <Budget t={t} />
                 </button>
               ))}
               {!cards.length && (
                 <div className="laneempty">
-                  {q || filter || focus ? (
+                  {q || filter || focus || project ? (
                     'No matching tasks'
                   ) : i === 0 ? (
                     <button className="plain" onClick={() => open({ kind: 'create' })}>
@@ -556,7 +847,30 @@ export function TaskDetail({ t }: { t: Task }) {
   const active = isActive(t),
     legacy = t.version === 1
   const [all, show] = useState(false)
-  const actions = t.history.map((e, i) => ({ ...e, n: i + 1 })).reverse()
+  const [search, find] = useState('')
+  const [decisions, onlyDecisions] = useState(false)
+  const actions = t.history
+    .map((e, i) => ({ ...e, n: i + 1 }))
+    .reverse()
+    .filter((e) => {
+      const a = e.action
+      if (decisions && !e.verdict && !['approve', 'reject'].includes(a.op) && a.kind !== 'decision')
+        return false
+      const request =
+        a.op === 'approve' || a.op === 'reject' ? t.history[a.id - 1].action : undefined
+      return [
+        recordName(kind(a)),
+        describe(a),
+        a.reason,
+        request?.target,
+        request?.tool,
+        e.verdict,
+        '#' + e.n,
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(search.trim().toLowerCase())
+    })
   return (
     <Overlay name="Task details" wide>
       <div className="dialogbody">
@@ -619,6 +933,7 @@ export function TaskDetail({ t }: { t: Task }) {
             ))}
           </section>
         )}
+        {!legacy && <PlanEditor t={t} key={t.spec.id} />}
         <details>
           <summary>Rules and permissions</summary>
           <small>Short name · {t.spec.id}</small>
@@ -667,6 +982,29 @@ export function TaskDetail({ t }: { t: Task }) {
           </button>
         </div>
         <h3>Task history</h3>
+        <div className="actions historySearch">
+          <input
+            aria-label="Search task history"
+            placeholder="Find a decision or event…"
+            value={search}
+            onChange={(e) => find(e.target.value)}
+          />
+          <label>
+            <input
+              type="checkbox"
+              checked={decisions}
+              onChange={(e) => onlyDecisions(e.target.checked)}
+            />{' '}
+            Decisions only
+          </label>
+        </div>
+        {!actions.length && (
+          <small>
+            {t.history.length
+              ? 'No results. Try another term or clear the filter.'
+              : 'Decisions and changes appear here when work starts.'}
+          </small>
+        )}
         {actions.slice(0, all ? undefined : 5).map((e) => (
           <div className="logitem" key={e.n}>
             <small>
@@ -869,7 +1207,11 @@ export function Approvals() {
                   <span className="truncate">
                     <strong>{taskName(t)}</strong>
                     <small>
-                      #{r.event} · {label(a.permission)} · {a.tool} / {a.target}
+                      #{r.event} · {label(a.permission)} · {a.tool}
+                    </small>
+                    <small className="reviewTarget">
+                      {['publish', 'send'].includes(a.permission) && <b>External · </b>}
+                      <bdi>{a.target}</bdi>
                     </small>
                   </span>
                   <span className="end">
@@ -881,6 +1223,13 @@ export function Approvals() {
                           ? 'Held · overrun'
                           : 'Held'}
                     </small>
+                    {r.need === 'approval' && BigInt(r.ceiling_cents) > 0n && (
+                      <small className="afterCost">
+                        {BigInt(r.ceiling_cents) > BigInt(t.available)
+                          ? 'Over budget'
+                          : money(BigInt(t.available) - BigInt(r.ceiling_cents)) + ' left'}
+                      </small>
+                    )}
                   </span>
                   <small>{ago(r.since)}</small>
                   <span className="pillbtn">
@@ -1146,6 +1495,7 @@ export function TaskAction({ m }: { m: Modal }) {
     req = r ? t.history[r.event - 1].action : null
   const [key] = useState(receipts)
   const [choice, choose] = useState('')
+  const [unknown, setUnknown] = useState(false)
   const [amount, setAmount] = useState('')
   const [explanation, setExplanation] = useState<Explanation>()
   const [preview, setPreview] = useState<{ args: string[]; current: Decision } | null>(null)
@@ -1513,6 +1863,7 @@ export function TaskAction({ m }: { m: Modal }) {
       </Overlay>
     )
   }
+  const { waiting, incomplete } = plans(data)(t.spec.id)
   const parked = status(t) === 'Parked',
     shipped = status(t) === 'Shipped',
     finish = choice || 'shipped'
@@ -1528,7 +1879,11 @@ export function TaskAction({ m }: { m: Modal }) {
               [finish, value(d, 'feedback'), value(d, 'revisit')],
               'Task ' + finish,
             )
-          const metrics = [value(d, 'minutes'), value(d, 'stars'), value(d, 'feedback')]
+          const metrics = [
+            unknown ? (shipped ? '?' : '0') : value(d, 'minutes'),
+            value(d, 'stars'),
+            value(d, 'feedback'),
+          ]
           if (shipped)
             return send(
               'observe',
@@ -1588,20 +1943,44 @@ export function TaskAction({ m }: { m: Modal }) {
               </div>
             )}
             {finish === 'shipped' ? (
-              <div className="two">
-                {['Revenue ($)', 'Active minutes', 'Stars (0–5)'].map((v, i) => (
-                  <Field name={v} key={v}>
-                    <input
-                      name={['revenue', 'minutes', 'stars'][i]}
-                      required
-                      type="number"
-                      step={i ? 1 : 0.01}
-                      min="0"
-                      max={i === 2 ? 5 : undefined}
-                    />
-                  </Field>
-                ))}
-              </div>
+              <>
+                {!shipped && (!!waiting.length || !!incomplete) && (
+                  <p className="callout">
+                    This plan has {incomplete} open subtasks and {waiting.length} unfinished
+                    dependencies. Recording shipment leaves those visible in the plan.
+                  </p>
+                )}
+                <label className="timeUnknown">
+                  <input
+                    type="checkbox"
+                    checked={unknown}
+                    onChange={(e) => setUnknown(e.target.checked)}
+                  />{' '}
+                  Time unknown
+                </label>
+                <small>
+                  {unknown
+                    ? 'Exclude this result from hourly earnings.'
+                    : shipped
+                      ? 'Measured zero minutes includes the net result in the hourly total.'
+                      : 'Zero on first shipment means time unknown. Use Update outcome to record a measured zero.'}
+                </small>
+                <div className="two">
+                  {['Revenue ($)', 'Active minutes', 'Stars (0–5)'].map((v, i) => (
+                    <Field name={v} key={v}>
+                      <input
+                        name={['revenue', 'minutes', 'stars'][i]}
+                        disabled={i === 1 && unknown}
+                        required
+                        type="number"
+                        step={i ? 1 : 0.01}
+                        min="0"
+                        max={i === 2 ? 5 : undefined}
+                      />
+                    </Field>
+                  ))}
+                </div>
+              </>
             ) : (
               <Field name="When to revisit">
                 <input required name="revisit" />

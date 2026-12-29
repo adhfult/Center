@@ -50,13 +50,25 @@ The task summary includes the words you enter in a test. Keep them free of sensi
 ## Interpret the numbers
 
 - Assigned skills counts distinct skills on open tasks. Model names are routing labels. Center has no runtime agent processes. The board derives its columns from history, review checks and outcome. Start, approval and outcome controls record the events that move cards.
-- All money inputs use dollars with at most two decimals. Native decisions use integer cents. Spend includes settlements and incident resolutions less refunds. The chart groups events by local calendar day. The cap total sums individual task caps. A shared envelope may further limit an action.
+- All money inputs use dollars with at most two decimals. Native decisions use integer cents. Spend includes settlements and incident resolutions less refunds. The chart groups events by local calendar day. The overview counts independent caps once. Each group contributes the smaller of its shared limit and its combined task caps. Individual grants, holds and caps still constrain an action.
 - Net per hour uses only shipments with measured time. The initial shipment treats zero minutes as unknown. A later observation may record measured zero. Zero total minutes yields a dash.
 - Counts and totals are partial if a scan is incomplete. Check `doctor` and the [recovery procedure](operations.md) before relying on them.
 
+## Local suggestions
+
+**Task guide** works without a model. Choose a task to see its costs, pending decisions, dependencies and missing checks. Select the steps you want and review the list before adding them. The [planning guide](planning.md) explains saved views and templates. In Analytics open **Estimates and shared budgets** to compare costs or permanently group eligible tasks, or **Evaluation lab** to [compare recorded results](insights.md).
+
+To try model suggestions, first start your own trusted llama.cpp server on this machine with a model alias, for example `center-test`. Use that same alias and port at launch.
+
+```sh
+python3 -B dashboard/server.py --demo --local-model center-test --model-port 8080
+```
+
+Open **Task guide → Local model suggestions → Review model input**. Inspect the exact task fields, then choose whether to send them. Center sends the goal, skill names, requirement labels and statuses, and balances to `127.0.0.1` only. A goal or label can itself contain private information. History, proof payloads, expected values and feedback stay out of the request. The server receives those reviewed fields with a fixed system prompt asking for structured suggestions. Use a model that supports JSON responses. If generation is slow or includes thinking text, try launching llama-server with `--reasoning off` if supported. A rejected suggestion changes nothing. Review proposed steps for errors before adding them. Neither the frozen task nor its policies change. Restart Center without the model flag to turn suggestions off.
+
 ## Storage and builds
 
-Task intake in the UI chooses one skill. Tasks created in the CLI can have several. The request dialog lets you select any frozen skill. The library uses saved templates or, absent those, the first matching pack from tasks sorted by latest activity. Template changes apply only to future tasks. Stop the server and preserve `.dashboard/` separately when using CLI backup or migration, which cover native records and envelopes. V1 tasks are read-only here. Migrate to a new directory using the CLI.
+Choose one or more distinct skills when creating a task. Compare saved, archived and task-specific versions before reuse. Each output has its own editable test mapping. Set required tests separately at intake to enforce a test on a requirement. V1 tasks are read-only here. Migrate to a new directory using the CLI. The dashboard [backup workflow](recovery.md) includes settings, plans and skill versions. Preserve `.dashboard/` separately when using native-only backup or migration.
 
 For a source checkout, build the chosen native engine and the web assets once. Node 22+ and npm are recommended for development. Installing dependencies may require registry access. In a prepared kit the generated assets are already under `dashboard/public/`.
 
@@ -67,7 +79,7 @@ npm ci --prefix dashboard
 npm run build --prefix dashboard
 
 # Checks use temporary stores and require both native builds.
-python3 -B dashboard/test_api.py -v
+python3 -B -m unittest discover -s dashboard -p "test_*.py" -v
 npm test --prefix dashboard
 ```
 
@@ -77,4 +89,4 @@ The adapter caps requests at 256 KiB, event fields at 8,192 bytes, and native st
 
 ## Offline kit
 
-After building the assets and both binaries, run `python3 -B dashboard/kit.py x86_64`. For ARM64, first prepare the cross-builds with `bash comparison/emulate.sh` using the compiler, sysroot and QEMU paths described in that script, then use `python3 -B dashboard/kit.py arm64`. The archives in `dist/` contain only named assets, licenses, guides, the adapter and the two architecture-checked executables. Extract into an empty directory, enter `center/` and use the launch command above. ARM64 correctness was tested in emulation. Native hardware performance remains unmeasured.
+After building the assets and both binaries, run `python3 -B dashboard/kit.py x86_64`. For ARM64, first prepare the cross-builds with `bash comparison/emulate.sh` using the compiler, sysroot and QEMU paths described in that script, then use `python3 -B dashboard/kit.py arm64`. The archives in `dist/` contain named assets, licenses, guides, samples, reports, operator scripts, the adapter and the two architecture-checked executables. References to development sources, tests and build tools in these guides apply to the full source checkout. Extract into an empty directory, enter `center/` and use the launch command above. ARM64 correctness was tested in emulation. Native hardware performance remains unmeasured.

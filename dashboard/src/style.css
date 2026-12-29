@@ -2281,3 +2281,81 @@ details p {
     max-width: 104px;
   }
 }
+
+/* Planning and inspection share the existing panel and form rhythm. */
+.guideBody,
+.guideSection,
+.budget-detail[open] {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.guideSection,
+.budget-detail {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--soft);
+}
+.guideSection > summary,
+.budget-detail > summary {
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+.guideBody pre,
+.dialogbody details pre {
+  color: var(--text);
+  background: var(--surface);
+  padding: 12px;
+  max-height: 30vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.guideBody select,
+.guideSearch select {
+  min-width: 0;
+  width: 100%;
+}
+.guideAmounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 12px;
+}
+.guideAmounts strong {
+  display: block;
+  font-size: 16px;
+}
+.guideStep,
+.guideSearch {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 40px;
+}
+.guideStep input {
+  flex: none;
+}
+.guideSearch button {
+  flex: none;
+}
+.attentionGroups {
+  flex-wrap: wrap;
+}
+@media (max-width: 680px) {
+  .guideSearch {
+    flex-wrap: wrap;
+  }
+  .guideBody .actions {
+    flex-wrap: wrap;
+  }
+  .guideSection {
+    padding: 12px;
+  }
+  .checkpoint {
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+}

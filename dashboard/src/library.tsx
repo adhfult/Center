@@ -39,15 +39,199 @@ import {
   ErrorBox,
   TaskSelect,
 } from './core'
-import { RoutesFields, readRoutes } from './tasks'
+import { RoutesFields, readRoutes, signature } from './tasks'
+
+type Revision = {
+  pack: Pack
+  identity: string
+  saved: boolean
+  archived: boolean
+  tasks: string[]
+}
+function versionName(r: Revision) {
+  const version = r.pack.metadata ? 'v' + r.pack.metadata.version : 'Unversioned'
+  return (
+    version + ' · ' + (r.saved ? 'Saved template' : r.archived ? 'Archived' : 'Task ' + r.tasks[0])
+  )
+}
+function SkillVersions({ revisions }: { revisions: Revision[] }) {
+  const { open, skillName, commit, refresh } = useCenter()
+  const [selected, select] = useState('')
+  const [consent, confirm] = useState('')
+  const [saving, busy] = useState(false)
+  const [error, fail] = useState('')
+  const chosen = revisions.find((r) => r.identity === selected) ?? revisions[0]
+  const current = revisions[0]
+  const p = chosen.pack
+  const changed = chosen !== current
+  const before = current.pack
+  const pair = JSON.stringify([current.identity, chosen.identity])
+  const permissions = [
+    ...p.permissions.filter((k) => !before.permissions.includes(k)).map((k) => 'Adds ' + label(k)),
+    ...before.permissions
+      .filter((k) => !p.permissions.includes(k))
+      .map((k) => 'Removes ' + label(k)),
+  ]
+  const maximum = (pack: Pack) => (pack.metadata ? money(pack.metadata.max_cost_cents) : 'No limit')
+  async function restore() {
+    if (saving || consent !== pair) return
+    busy(true)
+    fail('')
+    try {
+      await commit(
+        { op: 'savePack', pack: p, expected: current.saved ? before : null },
+        'Template saved for future tasks',
+      )
+      select('')
+    } catch (e) {
+      fail((e as Error).message)
+      await refresh()
+    } finally {
+      confirm('')
+      busy(false)
+    }
+  }
+  return (
+    <article className="panel pack">
+      <div className="person">
+        <Mark name={p.name} size={41} />
+        <div>
+          <h3>{skillName(p.name)}</h3>
+          <small>{versionName(chosen)}</small>
+        </div>
+      </div>
+      {revisions.length > 1 && (
+        <Field name={'Versions · ' + revisions.length}>
+          <select
+            disabled={saving}
+            value={revisions.indexOf(chosen)}
+            onChange={(e) => {
+              select(revisions[Number(e.target.value)].identity)
+              confirm('')
+              fail('')
+            }}
+          >
+            {revisions.map((r, i) => (
+              <option key={r.identity} value={i}>
+                {i + 1}. {versionName(r)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      <p>{p.purpose}</p>
+      <div className="choices">
+        {p.permissions.map((k, i) => (
+          <span key={i} className="tag">
+            {label(k)}
+          </span>
+        ))}
+      </div>
+      <small>
+        {money(p.cost_estimate_cents)} estimated per request
+        {p.metadata ? ' · Maximum ' + money(p.metadata.max_cost_cents) : ' · No skill limit'}
+      </small>
+      <details>
+        <summary>
+          Tools and checks · {chosen.tasks.length} {chosen.tasks.length === 1 ? 'task' : 'tasks'}
+        </summary>
+        <div className="skill-diff">
+          <p>Tools · {p.tools.join(', ')}</p>
+          <p>Inputs · {p.inputs.join(', ')}</p>
+          <p>Tests · {p.tests.join(', ')}</p>
+          {p.outputs.map((output, i) => (
+            <p key={i}>
+              {output} →{' '}
+              {p.metadata?.output_checks
+                .filter((link) => link.output === output)
+                .map((link) => link.test)
+                .join(', ') || 'No linked test'}
+            </p>
+          ))}
+          {!!chosen.tasks.length && <p>Used in · {chosen.tasks.join(', ')}</p>}
+        </div>
+      </details>
+      {changed && (
+        <div className="skill-diff" aria-live="polite">
+          <strong>Compared with {versionName(current)}</strong>
+          <p>{permissions.join(' · ') || 'Same permissions'}</p>
+          <p>
+            Limit · {maximum(before)} → {maximum(p)}
+          </p>
+          {(['tools', 'tests', 'outputs', 'inputs'] as const).map(
+            (field) =>
+              JSON.stringify(p[field]) !== JSON.stringify(before[field]) && (
+                <p key={field}>
+                  {title(field)} · {before[field].join(', ')} → {p[field].join(', ')}
+                </p>
+              ),
+          )}
+          {consent === pair ? (
+            <>
+              <p>
+                {current.saved
+                  ? 'Your current template will be archived.'
+                  : 'This version will become the saved template.'}{' '}
+                Existing tasks keep their original settings.
+              </p>
+              <button disabled={saving} onClick={restore}>
+                {saving ? 'Saving…' : 'Confirm restore'}
+              </button>
+              <button disabled={saving} onClick={() => confirm('')}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button onClick={() => confirm(pair)}>Restore version</button>
+          )}
+          <ErrorBox error={error} />
+        </div>
+      )}
+      <div className="between">
+        {!changed && (
+          <button className="link" onClick={() => open({ kind: 'pack', pack: p })}>
+            Edit skill
+          </button>
+        )}
+        <button onClick={() => open({ kind: 'create', pack: p })}>
+          Use skill <ArrowRight />
+        </button>
+      </div>
+    </article>
+  )
+}
 
 export function Skills() {
-  const { open, data, skillName } = useCenter(),
-    packs = catalog(data)
+  const { open, data } = useCenter()
   const [search, setSearch] = useState('')
-  const visible = packs.filter((p) =>
-    [p.name, title(p.name), p.purpose, ...p.tools, ...p.permissions, ...p.tests].some((text) =>
-      text.toLowerCase().includes(search.trim().toLowerCase()),
+  // A version label can recur. Fold only identical content.
+  const groups = new Map<string, Map<string, Revision>>()
+  function add(pack: Pack, source: 'saved' | 'archive' | 'task', task?: string) {
+    const versions = groups.get(pack.name) || new Map<string, Revision>()
+    const identity = signature(pack)
+    const r: Revision = versions.get(identity) ?? {
+      pack,
+      identity,
+      saved: false,
+      archived: false,
+      tasks: [],
+    }
+    if (source === 'saved') r.saved = true
+    if (source === 'archive') r.archived = true
+    if (task) r.tasks.push(task)
+    versions.set(identity, r)
+    groups.set(pack.name, versions)
+  }
+  for (const p of data.packs) add(p, 'saved')
+  for (const t of [...data.tasks].sort((a, b) => a.spec.id.localeCompare(b.spec.id)))
+    for (const p of t.skills) add(p, 'task', t.spec.id)
+  for (const p of data.skillsHistory) add(p, 'archive')
+  const packs = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))
+  const visible = packs.filter(([, versions]) =>
+    [...versions.values()].some(({ pack: p }) =>
+      [p.name, title(p.name), p.purpose, ...p.tools, ...p.permissions, ...p.tests].some((text) =>
+        text.toLowerCase().includes(search.trim().toLowerCase()),
+      ),
     ),
   )
   return (
@@ -92,41 +276,8 @@ export function Skills() {
         />
       )}
       <div className="packs">
-        {visible.map((p) => (
-          <article className="panel pack" key={p.name}>
-            <div className="person">
-              <Mark name={p.name} size={41} />
-              <div>
-                <h3>{skillName(p.name)}</h3>
-                <small>
-                  {data.packs.some((item) => item.name === p.name)
-                    ? 'Saved template'
-                    : 'From a task'}
-                  {p.metadata && ' · v' + p.metadata.version}
-                </small>
-              </div>
-            </div>
-            <p>{p.purpose}</p>
-            <div className="choices">
-              {p.permissions.map((k, i) => (
-                <span key={i} className="tag">
-                  {label(k)}
-                </span>
-              ))}
-            </div>
-            <small>
-              {money(p.cost_estimate_cents)} estimated per request
-              {p.metadata ? ' · Maximum ' + money(p.metadata.max_cost_cents) : ' · No skill limit'}
-            </small>
-            <div className="between">
-              <button className="link" onClick={() => open({ kind: 'pack', pack: p })}>
-                Edit skill
-              </button>
-              <button onClick={() => open({ kind: 'create', pack: p })}>
-                Use skill <ArrowRight />
-              </button>
-            </div>
-          </article>
+        {visible.map(([name, versions]) => (
+          <SkillVersions key={name} revisions={[...versions.values()]} />
         ))}
       </div>
       {!packs.length && (
@@ -138,8 +289,8 @@ export function Skills() {
         />
       )}
       <p className="muted">
-        Existing tasks keep their original settings. Choosing a model here saves its name for future
-        tasks. Center never contacts it.
+        Existing tasks keep their original settings. Saving model names here sets defaults for
+        future tasks. It sends no data to a model.
       </p>
     </>
   )
@@ -150,6 +301,31 @@ export function PackEditor({ p }: { p?: Pack }) {
   const [original] = useState(() => data.packs.find((item) => item.name === p?.name) ?? null)
   const [name, set] = useState(p?.name || '')
   const [changes, setChanges] = useState<string[]>([])
+  const [outputs, setOutputs] = useState(p?.outputs || [])
+  const [tests, setTests] = useState(p?.tests || [])
+  const [limited, setLimited] = useState(!p || !!p.metadata)
+  const [mapping, setMapping] = useState(() => {
+    const initial = new Map<string, string[]>()
+    for (const link of p?.metadata?.output_checks || [])
+      initial.set(link.output, [...(initial.get(link.output) || []), link.test])
+    return initial
+  })
+  const targets = [...new Set(outputs)]
+  const methods = [...new Set(tests)]
+  function mapped(output: string) {
+    const explicit = mapping.get(output)
+    if (explicit) return explicit.filter((test) => methods.includes(test))
+    return !p && targets.length === 1 && methods.length === 1 ? methods : []
+  }
+  function bind(output: string, next: string[]) {
+    setMapping((old) => new Map(old).set(output, next))
+  }
+  const unlinked = limited && targets.some((output) => !mapped(output).length)
+  const pairs = targets.flatMap((output) => mapped(output).map((test) => ({ output, test })))
+  const previous = p?.metadata?.output_checks || []
+  const sameMapping =
+    pairs.length === previous.length &&
+    previous.every((a) => pairs.some((b) => a.output === b.output && a.test === b.test))
   const editing = name.trim() === p?.name
   const latest = data.packs.find((item) => item.name === p?.name)
   const changedElsewhere = editing && latest && JSON.stringify(latest) !== JSON.stringify(original)
@@ -180,12 +356,21 @@ export function PackEditor({ p }: { p?: Pack }) {
     <Overlay wide name={p ? 'Edit skill' : 'New skill'}>
       <Form
         button="Save skill"
-        disabled={duplicate || !!changedElsewhere}
+        disabled={duplicate || !!changedElsewhere || unlinked}
         submit={async (d) => {
           const tools = lines(value(d, 'tools')),
             tests = lines(value(d, 'tests')),
             outputs = lines(value(d, 'outputs')),
             max = value(d, 'max')
+          if (
+            max &&
+            (unlinked ||
+              outputs.some(
+                (output) =>
+                  !pairs.some((link) => link.output === output && tests.includes(link.test)),
+              ))
+          )
+            throw Error('Choose a test for every output.')
           if (!d.getAll('permissions').length || !tests.length || !tools.length)
             throw Error('Select a permission and specify a tool and a test.')
           if (new Set(tools).size !== tools.length) throw Error('Use each tool name only once.')
@@ -198,15 +383,7 @@ export function PackEditor({ p }: { p?: Pack }) {
                 audience: p?.metadata?.audience || 'Workspace owner',
                 source_note: p?.metadata?.source_note || 'Local skill library',
                 input_types: p?.metadata?.input_types || ['text/plain'],
-                output_checks:
-                  p?.metadata &&
-                  outputs.join('\n') === p.outputs.join('\n') &&
-                  tests.join('\n') === p.tests.join('\n')
-                    ? p.metadata.output_checks
-                    : outputs.map((output, i) => ({
-                        output,
-                        test: tests[Math.min(i, tests.length - 1)],
-                      })),
+                output_checks: sameMapping ? previous : pairs,
               }
             : undefined
           const pack = {
@@ -265,6 +442,10 @@ export function PackEditor({ p }: { p?: Pack }) {
                   rows={2}
                   placeholder="One per line"
                   defaultValue={p?.[k].join('\n')}
+                  onChange={(e) => {
+                    if (k === 'outputs') setOutputs(lines(e.target.value))
+                    if (k === 'tests') setTests(lines(e.target.value))
+                  }}
                 />
               </Field>
             ))}
@@ -298,6 +479,7 @@ export function PackEditor({ p }: { p?: Pack }) {
               <input
                 inputMode="decimal"
                 name="max"
+                onChange={(e) => setLimited(!!e.target.value.trim())}
                 required={!p || !!p.metadata}
                 placeholder={p && !p.metadata ? 'No skill limit' : 'Enter a maximum'}
                 defaultValue={p?.metadata ? dollars(p.metadata.max_cost_cents) : ''}
@@ -308,9 +490,77 @@ export function PackEditor({ p }: { p?: Pack }) {
             The estimate helps with planning. A limit blocks requests above it.
             {p &&
               !p.metadata &&
-              ' Leave the limit blank to keep this skill without a limit or version.'}{' '}
-            New outputs pair with tests in order, repeating the last test if needed.
+              ' Leave the limit blank to keep this skill without a limit or version.'}
           </small>
+          {limited && targets.length > 0 && (
+            <fieldset className="stack">
+              <legend>Checks for each output</legend>
+              <small>
+                Choose what reviewers should look for. Set an enforced test when you create a task.
+              </small>
+              {targets.map((output, i) => {
+                const selected = mapped(output)
+                return (
+                  <div key={output} className="skill-diff">
+                    <Field name={output}>
+                      <select
+                        name={'output-check-' + i}
+                        required
+                        value={selected[0] || ''}
+                        onChange={(e) =>
+                          bind(output, [
+                            e.target.value,
+                            ...selected.slice(1).filter((v) => v !== e.target.value),
+                          ])
+                        }
+                      >
+                        <option value="" disabled>
+                          Choose a test
+                        </option>
+                        {methods.map((test) => (
+                          <option key={test} value={test}>
+                            {test}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    {methods.length > 1 && selected.length > 0 && (
+                      <details open={selected.length > 1}>
+                        <summary>Additional tests · {selected.length - 1}</summary>
+                        <div className="choices">
+                          {methods
+                            .filter((test) => test !== selected[0])
+                            .map((test) => (
+                              <label key={test}>
+                                <input
+                                  type="checkbox"
+                                  checked={selected.includes(test)}
+                                  onChange={(e) =>
+                                    bind(
+                                      output,
+                                      e.target.checked
+                                        ? [...selected, test]
+                                        : selected.filter((v) => v !== test),
+                                    )
+                                  }
+                                />
+                                {test}
+                              </label>
+                            ))}
+                        </div>
+                      </details>
+                    )}
+                  </div>
+                )
+              })}
+              {unlinked && (
+                <small role="status">Choose at least one test for each output before saving.</small>
+              )}
+              {p?.metadata && !sameMapping && (
+                <small>These links have changed. Review each output before saving.</small>
+              )}
+            </fieldset>
+          )}
           {p && (
             <div className="skill-diff" aria-live="polite">
               <strong>
@@ -457,9 +707,13 @@ const fieldNames: Record<string, string> = {
   'Source ID': 'Short name',
   'Waiver reason': 'Reason for the exception',
 }
+const problemFields: Record<string, string[]> = {
+  flag: ['Criterion', 'Target event', 'Reported by', 'Problem', 'Linked failure'],
+  resolve_flag: ['Problem record', 'Reviewed by', 'Resolution'],
+}
 function EvidenceFields({ a, t }: { a: Action; t: Task }) {
   if (a.op !== 'record') return <p>{describe(a)}</p>
-  const fields = proofFields[kind(a)] ?? []
+  const fields = proofFields[kind(a)] ?? problemFields[kind(a)] ?? []
   return (
     <dl className="proof-fields">
       {a.args.map((v, i) => {
@@ -526,6 +780,200 @@ function testStep(t: Task, rule: RequiredTest, observations: Map<string, string>
     : { targets, source, type: 'source', label: 'Add source' }
 }
 
+type Followup = Check & { problem?: 'flag' | 'link' | 'resolve'; issue?: string }
+
+function ProblemForm({ t, check }: { t: Task; check: Followup }) {
+  const { commit } = useCenter()
+  const [key] = useState(receipts)
+  const resolving = check.problem === 'resolve'
+  const linking = check.problem === 'link'
+  const issue = check.issue && t.history[Number(check.issue) - 1]?.action
+  const [criterion, select] = useState(linking ? '' : check.criterion)
+  const rule = t.spec.required_tests?.tests.find((r) => r.criterion === criterion)
+  const observations = observationMap(t)
+  const targets = t.history
+    .flatMap(({ action: a }, i) => {
+      if (a.op !== 'record') return []
+      const id = String(i + 1)
+      const state = observations.get('#' + id)
+      const suffix = state?.startsWith('stale_')
+        ? ' · older revision'
+        : state === 'corrected'
+          ? ' · withdrawn'
+          : ''
+      if (
+        a.kind === 'proof_artifact' &&
+        (!rule || (rule.method !== 'quote' && a.args[0] === rule.target))
+      )
+        return [{ id, name: a.args[0] + ' · ' + a.args[1] + suffix }]
+      if (a.kind !== 'proof_quote') return []
+      const source = record(t, a.args[0])?.args[0]
+      if (
+        rule &&
+        (rule.method !== 'quote' ||
+          source !== rule.target ||
+          a.args.length !== 3 ||
+          a.args[1] !== rule.expected)
+      )
+        return []
+      return [{ id, name: 'Quote from ' + source + ' · “' + a.args[1].slice(0, 50) + '”' + suffix }]
+    })
+    .reverse()
+  const selected = !linking && targets.some((v) => v.id === check.target) ? check.target : ''
+  return (
+    <Overlay
+      name={resolving ? 'Resolve problem' : linking ? 'Link reported failure' : 'Flag a problem'}
+    >
+      <Form
+        button={resolving ? 'Record resolution' : linking ? 'Link failure' : 'Flag problem'}
+        disabled={!resolving && (!criterion || !targets.length)}
+        submit={(d) => {
+          const author = value(d, 'reporter')
+          const reason = value(d, 'reason')
+          const args = resolving
+            ? ['resolve_flag', check.issue!, author, reason]
+            : [
+                'flag',
+                criterion,
+                value(d, 'revision'),
+                author,
+                reason,
+                ...(linking ? [check.issue!] : []),
+              ]
+          return commit(
+            eventBody(t, 'proof', args, key),
+            resolving ? 'Resolution recorded' : 'Problem flagged for review',
+          )
+        }}
+      >
+        <strong>{t.spec.goal}</strong>
+        {issue && (
+          <p className="callout test-rule">
+            #{check.issue} · {describe(issue)}
+          </p>
+        )}
+        {linking ? (
+          <Field name="Requirement">
+            <select required value={criterion} onChange={(e) => select(e.target.value)}>
+              <option value="">Choose a requirement</option>
+              {t.verify.criteria.map((c) => (
+                <option key={c.criterion} value={c.criterion}>
+                  {c.label} · {criterionName(t, c.criterion)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          !resolving && (
+            <p>
+              {check.label} · {criterionName(t, check.criterion)}
+            </p>
+          )
+        )}
+        {!resolving && criterion && (
+          <Field
+            name="Which revision?"
+            hint={
+              !targets.length
+                ? 'Save a matching draft or quote before linking a problem.'
+                : undefined
+            }
+          >
+            <select key={criterion} required name="revision" defaultValue={selected}>
+              <option value="">Choose a draft or quote</option>
+              {targets.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  #{id} · {name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        <Field name={resolving ? 'Reviewed by' : 'Reported by'} hint="Use a role or a short name.">
+          <input required name="reporter" placeholder="Editor" />
+        </Field>
+        <Field name={resolving ? 'What resolved the problem?' : 'What needs attention?'}>
+          <input required name="reason" />
+        </Field>
+        <small>
+          {resolving
+            ? 'This closes only the selected problem. Existing test results stay unchanged.'
+            : 'Verification stays blocked until someone records a resolution. Your report stays in the local history.'}
+        </small>
+      </Form>
+    </Overlay>
+  )
+}
+
+function Problems({ t, jump }: { t: Task; jump: (id: string) => void }) {
+  const { open } = useCenter()
+  const unresolved = t.verify.objections.filter((o) => !o.resolution)
+  if (!unresolved.length) return null
+  return (
+    <section className="panel criteria">
+      <div className="panelHead">
+        <h2>Open problems · {unresolved.length}</h2>
+      </div>
+      <p className="inset">
+        Verification is paused. Review each report separately from the test results.
+      </p>
+      {unresolved.map((o) => {
+        const report = t.history[Number(o.event) - 1].action
+        const check = t.verify.criteria.find((c) => c.criterion === o.criterion)
+        function follow(problem: 'link' | 'resolve') {
+          const form: Followup = { ...(check || t.verify.criteria[0]), problem, issue: o.event }
+          open({ kind: 'proof', task: t, check: form })
+        }
+        return (
+          <article key={o.event} className="proof-review">
+            <strong>
+              #{o.event} · {check?.label || 'Unlinked failure'}
+            </strong>
+            <p>
+              {report.op === 'record' ? report.args[2] + ' · ' + report.args[3] : describe(report)}
+            </p>
+            <div>
+              <button className="link" onClick={() => jump(o.event)}>
+                Read report
+              </button>
+              {o.source && (
+                <button className="link" onClick={() => jump(o.source)}>
+                  Original failure #{o.source}
+                </button>
+              )}
+              {o.target && (
+                <button className="link" onClick={() => jump(o.target)}>
+                  Revision #{o.target}
+                </button>
+              )}
+            </div>
+            {t.version === 2 ? (
+              <div>
+                {!o.criterion && <button onClick={() => follow('link')}>Link failure</button>}
+                <button onClick={() => follow('resolve')}>Resolve problem</button>
+              </div>
+            ) : (
+              <small>Upgrade a copy of this task to record a resolution.</small>
+            )}
+          </article>
+        )
+      })}
+    </section>
+  )
+}
+
+function Coverage({ t }: { t: Task }) {
+  const checks = t.verify.criteria
+  const checked = checks.filter((c) => c.status === 'checked').length
+  const open = t.verify.objections.filter((o) => !o.resolution).length
+  return (
+    <small>
+      {checked} of {checks.length} checks passed
+      {open > 0 && ' · ' + open + (open === 1 ? ' unresolved problem' : ' unresolved problems')}
+    </small>
+  )
+}
+
 function Criteria({ t, jump }: { t: Task; jump: (id: string) => void }) {
   const { open } = useCenter()
   const observations = observationMap(t)
@@ -535,6 +983,9 @@ function Criteria({ t, jump }: { t: Task; jump: (id: string) => void }) {
         <h2>Acceptance checks</h2>
         {t.verify.readiness !== 'verified' && <Status value={t.verify.readiness} />}
       </div>
+      <p className="inset">
+        <Coverage t={t} />
+      </p>
       {t.verify.readiness === 'verified' && <p className="inset good">Selected checks passed</p>}
       {t.verify.criteria.map((c) => {
         const rule = t.spec.required_tests?.tests.find((r) => r.criterion === c.criterion)
@@ -618,9 +1069,27 @@ function Criteria({ t, jump }: { t: Task; jump: (id: string) => void }) {
                 </p>
               )}
               {t.version === 2 && (
-                <button onClick={() => open({ kind: 'proof', task: t, check: c })}>
-                  {step?.label || (+c.event ? 'Check again' : 'Add check')}
-                </button>
+                <>
+                  <button onClick={() => open({ kind: 'proof', task: t, check: c })}>
+                    {step?.label || (+c.event ? 'Check again' : 'Add check')}
+                  </button>
+                  {(c.target ||
+                    step?.targets.length ||
+                    (!rule &&
+                      t.history.some(({ action }) =>
+                        ['proof_artifact', 'proof_quote'].includes(action.kind || ''),
+                      ))) && (
+                    <button
+                      className="link"
+                      onClick={() => {
+                        const form: Followup = { ...c, problem: 'flag' }
+                        open({ kind: 'proof', task: t, check: form })
+                      }}
+                    >
+                      Flag a problem
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </details>
@@ -735,6 +1204,7 @@ function EvidenceLog({ t }: { t: Task }) {
         )}
       </section>
       <div className="stack">
+        <Problems t={t} jump={jump} />
         <Criteria t={t} jump={jump} />
         <p className="callout">
           Checks cover only the text and tests you chose. Review the method and the revision before
@@ -767,7 +1237,11 @@ const proofFields: Record<string, string[]> = {
   test_fail: ['Test name', 'Report'],
 }
 const methods = ['quote', 'max_words', 'contains', 'heading', 'json_field', 'reported']
-export function ProofForm({ t, check }: { t: Task; check?: Check }) {
+export function ProofForm({ t, check }: { t: Task; check?: Followup }) {
+  if (check?.problem) return <ProblemForm t={t} check={check} />
+  return <EvidenceForm t={t} check={check} />
+}
+function EvidenceForm({ t, check }: { t: Task; check?: Check }) {
   const { commit } = useCenter(),
     [key] = useState(receipts)
   const previous = check && record(t, check.event)
@@ -880,7 +1354,7 @@ export function ProofForm({ t, check }: { t: Task; check?: Check }) {
               choices = prior
                 .filter((e) => {
                   const k = kind(e.action)
-                  if (f === 'Earlier event') return k !== 'correct'
+                  if (f === 'Earlier event') return !['correct', 'flag', 'resolve_flag'].includes(k)
                   if (
                     ['stale_artifact', 'stale_source', 'corrected'].includes(
                       observations.get('#' + e.n) || '',
@@ -988,6 +1462,12 @@ export function ProofForm({ t, check }: { t: Task; check?: Check }) {
               </button>
             )}
           </div>
+        )}
+        {type === 'test_fail' && (
+          <p className="callout">
+            This records an unlinked failure and blocks verification. To name a particular draft or
+            quote, use Flag a problem under Acceptance checks.
+          </p>
         )}
         {type === 'check' && method === 'reported' && (
           <Field name="Summary">
@@ -1112,7 +1592,10 @@ function HandoffPreview({ t }: { t: Task }) {
               : 'Hides source text, paths, task IDs and feedback. Review the amounts and checks before sharing.'}
           </p>
         </div>
-        <Field name="Changes since record" hint="Use 0 for the full history.">
+        <Field
+          name="Changes since record"
+          hint="Use 0 for all records. Compare earlier checks in ACCEPTANCE.md."
+        >
           <input
             type="number"
             min="0"
@@ -1126,6 +1609,23 @@ function HandoffPreview({ t }: { t: Task }) {
         </button>
       </section>
       <section className="panel packet">
+        <div className="panelHead">
+          <strong>Readiness</strong>
+          <Status value={t.verify.readiness} />
+        </div>
+        <p className="inset">
+          <Coverage t={t} />
+        </p>
+        {contents && +since > 0 && (
+          <div className="proof-review">
+            <strong>
+              Changes since #{since} · {t.history.length - +since} new records
+            </strong>
+            <button className="link" onClick={() => select('ACCEPTANCE.md')}>
+              Compare check results <ArrowRight />
+            </button>
+          </div>
+        )}
         <div className="tabs">
           {files.map((f) => (
             <button

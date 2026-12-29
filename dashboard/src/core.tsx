@@ -155,6 +155,13 @@ export type Task = {
     holds: string
     incidents: string
     observations: string[]
+    objections: {
+      event: string
+      criterion: string
+      target: string
+      source: string
+      resolution: string
+    }[]
   }
 }
 export type Row = {
@@ -169,6 +176,10 @@ export type Row = {
   revision: number
 }
 export type Workspace = {
+  skillsHistory: Pack[]
+  planning: import('./Planning').Planning
+  groups: { name: string; cap: string; members: string[]; enrolled_at?: number[] }[]
+  localModel?: string
   version: 1
   backend: string
   demo: boolean
@@ -201,6 +212,8 @@ export type Modal = {
     | 'routes'
     | 'proof'
     | 'search'
+    | 'record'
+    | 'guide'
     | 'settings'
     | 'agents'
     | 'alerts'
@@ -269,6 +282,9 @@ export async function api<T>(body: object): Promise<T> {
   if (op === 'state') {
     if (
       payload.version !== 1 ||
+      !payload.planning ||
+      !Array.isArray(payload.groups) ||
+      !Array.isArray(payload.skillsHistory) ||
       !Array.isArray(payload.tasks) ||
       !Array.isArray(payload.packs) ||
       !Array.isArray(payload.inbox?.rows) ||
@@ -277,7 +293,12 @@ export async function api<T>(body: object): Promise<T> {
       invalid()
     const tasks = new Map<string, Task>()
     for (const task of payload.tasks) {
-      if (!validTask(task, false) || tasks.has(task.spec.id)) invalid()
+      if (
+        !validTask(task, false) ||
+        !Array.isArray(task.verify.objections) ||
+        tasks.has(task.spec.id)
+      )
+        invalid()
       tasks.set(task.spec.id, task)
     }
     for (const row of payload.inbox.rows as Row[]) {
@@ -530,6 +551,8 @@ export function describe(a: Action) {
 }
 const recordNames = new Map(
   Object.entries({
+    flag: 'Problem reported',
+    resolve_flag: 'Problem resolved',
     artifact: 'Draft or file',
     observe: 'Follow-up',
     correct: 'Correction',
@@ -548,7 +571,11 @@ export const recordName = (s: string) => recordNames.get(s) ?? label(s)
 export const kind = (a: Action) => a.kind?.replace(/^proof_/, '') || a.op
 export function catalog(data: Workspace) {
   const map = new Map<string, Pack>()
-  for (const p of data.tasks.flatMap((t) => t.skills)) if (!map.has(p.name)) map.set(p.name, p)
+  for (const p of data.tasks
+    .slice()
+    .sort((a, b) => a.spec.id.localeCompare(b.spec.id))
+    .flatMap((t) => t.skills))
+    if (!map.has(p.name)) map.set(p.name, p)
   for (const p of data.packs) map.set(p.name, p)
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name))
 }

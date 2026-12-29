@@ -37,11 +37,25 @@ import {
   ErrorBox,
   Status,
   status,
+  describe,
+  date,
 } from './core'
-import { Overview, Analytics, agents, activeTasks, checkProblems, RowButton } from './overview'
+import {
+  Overview,
+  Analytics,
+  agents,
+  activeTasks,
+  missingChecks,
+  checkProblems,
+  RowButton,
+} from './overview'
 import { Board, Approvals, Create, TaskAction, TaskDetail } from './tasks'
 import { Skills, Evidence, Handoffs, PackEditor, RouteEditor, ProofForm } from './library'
 import './style.css'
+import { Guide, SearchHistory } from './Guide'
+import { Recovery } from './Recovery'
+import { PlanAlerts, plans } from './Planning'
+import { ListChecks } from 'lucide-react'
 
 function Logo() {
   return (
@@ -93,6 +107,7 @@ function LocalSettings() {
         <button onClick={() => open({ kind: 'routes' })}>
           Choose models for new tasks <ArrowRight />
         </button>
+        <Recovery />
         <small>Ctrl / ⌘ K · Search &nbsp; · &nbsp; Esc · Close dialog</small>
       </div>
     </Overlay>
@@ -128,6 +143,7 @@ function Finder() {
             }}
           />
         </div>
+        <SearchHistory query={q.trim()} key={q.trim()} />
         {names.map((name) => {
           const Icon = pages[name]
           return (
@@ -159,7 +175,7 @@ function Finder() {
             {skillName(p.name)} <small>Skill</small>
           </button>
         ))}
-        {!(tasks.length + names.length + skills.length) && (
+        {!q.trim() && !(tasks.length + names.length + skills.length) && (
           <Empty heading="No matches" detail="Try a different task ID, skill or page name." />
         )}
       </div>
@@ -168,6 +184,10 @@ function Finder() {
 }
 function OtherModal({ m }: { m: Modal }) {
   const { data, open, go, taskName, skillName } = useCenter()
+  const findPlan = plans(data)
+  const planningIssues = activeTasks(data.tasks).some(
+    (t) => findPlan(t.spec.id).date || findPlan(t.spec.id).waiting.length,
+  )
   const rows = data.inbox.rows.filter((r) =>
     ['approval', 'settlement', 'incident'].includes(r.need),
   )
@@ -175,18 +195,23 @@ function OtherModal({ m }: { m: Modal }) {
     return (
       <Overlay name="Needs attention">
         <div className="dialogbody">
+          <PlanAlerts />
           {data.inbox.incomplete && (
             <ErrorBox error="Incomplete workspace. Some requests may be missing." />
           )}
-          {checkProblems(data.tasks).map((t) => (
-            <button key={t.spec.id} onClick={() => go('Evidence', t.spec.id)}>
-              Review checks · {taskName(t)} <ArrowRight />
-            </button>
-          ))}
+          {Array.from(new Set([...checkProblems(data.tasks), ...missingChecks(data.tasks)])).map(
+            (t) => (
+              <button key={t.spec.id} onClick={() => go('Evidence', t.spec.id)}>
+                Review checks · {taskName(t)} <ArrowRight />
+              </button>
+            ),
+          )}
           {rows.length
             ? rows.map((r) => <RowButton key={r.task + ':' + r.event} row={r} />)
-            : !data.inbox.incomplete &&
-              !checkProblems(data.tasks).length && (
+            : !planningIssues &&
+              !data.inbox.incomplete &&
+              !checkProblems(data.tasks).length &&
+              !missingChecks(data.tasks).length && (
                 <Empty
                   heading="You're up to date"
                   detail="Pending decisions and reserved funds will appear here."
@@ -245,6 +270,32 @@ function Dialogs({ m }: { m: Modal }) {
   if (task) m = { ...m, task }
 
   switch (m.kind) {
+    case 'record': {
+      const e = task?.history[Number(m.action) - 1]
+      return (
+        <Overlay name="History record">
+          <div className="dialogbody">
+            {task && e ? (
+              <>
+                <strong>{task.spec.goal}</strong>
+                <small>
+                  Event #{m.action} · {date(e.unix_seconds)}
+                </small>
+                <p>{describe(e.action)}</p>
+                <details>
+                  <summary>View saved data</summary>
+                  <pre>{JSON.stringify(e, null, 2)}</pre>
+                </details>
+              </>
+            ) : (
+              <ErrorBox error="Record unavailable. Refresh your workspace." />
+            )}
+          </div>
+        </Overlay>
+      )
+    }
+    case 'guide':
+      return <Guide />
     case 'settings':
       return <LocalSettings />
     case 'agents':
@@ -414,9 +465,16 @@ function App() {
     if ('op' in body && body.op === 'new') go('Task board')
   }
   const count = data?.inbox.rows.filter((r) => r.need === 'approval').length || 0
+  const planState = data && plans(data)
   const alerts =
+    (planState &&
+      data?.tasks.some(
+        (t) =>
+          t.verify.shipment === 'unreported' &&
+          (planState(t.spec.id).date || planState(t.spec.id).waiting.length),
+      )) ||
     data?.inbox.incomplete ||
-    !!(data && checkProblems(data.tasks).length) ||
+    !!(data && (checkProblems(data.tasks).length || missingChecks(data.tasks).length)) ||
     data?.inbox.rows.some((r) => ['approval', 'incident', 'settlement', 'failed'].includes(r.need))
   const task = data?.tasks.find((t) => t.spec.id === selected)
   const create = () =>
@@ -468,6 +526,10 @@ function App() {
           {nav(['Skill library', 'Evidence', 'Analytics', 'Handoffs'])}
         </nav>
         <div className="sidebottom">
+          <button className="plain" title="Task guide" onClick={() => open({ kind: 'guide' })}>
+            <ListChecks />
+            <span>Task guide</span>
+          </button>
           <button title="Settings" className="plain" onClick={() => open({ kind: 'settings' })}>
             <Settings />
             <span>Settings</span>
@@ -667,6 +729,7 @@ function App() {
               <>
                 <ErrorBox error={err} />
                 <button onClick={() => refresh()}>Try again</button>
+                <Recovery />
               </>
             ) : (
               <div className="skeleton" aria-label="Loading workspace" />

@@ -1,5 +1,7 @@
 """Exercise the actual loopback protocol and both CLIs in disposable stores."""
 import http.client
+import advisor
+from http.server import HTTPServer, BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import tempfile
@@ -64,6 +66,69 @@ class API(unittest.TestCase):
                      balance=t["available"], key=f"test-{rev}", args=list(args))
         event.update(overrides)
         return self.send(event, status)
+
+    def test_read_only_suggestions(self):
+        self.create()
+        self.event("proof","source","notes","Interview","local","private","PRIVATE_SENTINEL")
+        before = (self.store/"brief.json").read_bytes()
+        snapshot = dict(id="brief",revision=1,balance="100")
+        self.send(dict(op="advicePreview",**snapshot),409)
+        calls = []
+        reply = dict(summary="Review the draft.", steps=["Confirm the length"],
+                     requirements=["Include a quote"], skill="briefing")
+
+        class Fixture(BaseHTTPRequestHandler):
+            def log_message(self,*a):
+                pass
+
+            def do_POST(self):
+                calls.append((self.path,json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                raw=json.dumps({"choices":[{"message":{"content":json.dumps(reply)}}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length",str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        with HTTPServer(("127.0.0.1",0),Fixture) as model:
+            thread=threading.Thread(target=model.serve_forever,args=(0.03,),daemon=True)
+            thread.start()
+            try:
+                self.server.center.assistant=advisor.Advisor("fixture",model.server_port)
+                context=self.send(dict(op="advicePreview",**snapshot))
+                self.assertNotIn("PRIVATE_SENTINEL",json.dumps(context))
+                suggestion=dict(op="advise",**snapshot,context=context,confirm=True)
+                self.send(dict(suggestion,confirm=False),409)
+                self.send(dict(suggestion,context={}),409)
+                self.assertEqual(calls,[])
+                self.assertEqual(self.send(suggestion),reply)
+                self.assertEqual(calls[0][0],"/v1/chat/completions")
+                self.assertEqual(json.loads(calls[0][1]["messages"][1]["content"]),context)
+                reply["tool_calls"]=["write"]
+                self.send(suggestion,502)
+                self.assertEqual((self.store/"brief.json").read_bytes(),before)
+                self.event("evidence","decision","scope","Keep local")
+                self.send(suggestion,409)
+                self.assertEqual(len(calls),2)
+            finally:
+                model.shutdown()
+                thread.join(3)
+
+    def test_history_search_and_groups(self):
+        self.create()
+        self.event("evidence","decision","review","No change")
+        self.event("proof","source","notes","Interview","studio","private","PRIVATE_SENTINEL")
+        self.assertEqual(self.send(dict(op="search",query="PRIVATE_SENTINEL"))["rows"],[])
+        self.assertEqual(self.send(dict(op="search",query="No change",kind="decision"))["rows"][0]["event"],1)
+        self.send(dict(op="new",spec=dict(self.spec,id="other"),skills=[self.pack]))
+        group=dict(op="envelope",name="week",cap="50",members=["brief","other"])
+        self.send(group,400)
+        self.send(dict(group,confirm=True))
+        for backend in ("blood","rust"):
+            self.server.center = Center(self.store, backend)
+            report=self.state()
+            self.assertEqual(report["groups"][0]["cap"],"50")
+            self.assertTrue(all(task["available"]=="50" for task in report["tasks"]))
+            self.send(dict(group,confirm=True),409)
 
     def test_loopback_only(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")

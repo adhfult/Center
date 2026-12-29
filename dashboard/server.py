@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Local-only dashboard. The chosen native Center CLI owns every task decision."""
 import argparse
+import planning
+import advisor
 import contextlib
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -120,6 +123,22 @@ def save_default(store, name, item, expected):
             if name == "routes.json":
                 raise Problem("Model choices changed in another window. Refresh and review the latest choices.", 409)
             raise Problem("This skill changed in another window. Save a copy or refresh and review the latest version.", 409)
+        if current is not None and name.startswith("pack-") and current != item:
+            contents = json.dumps(current, sort_keys=True, ensure_ascii=False).encode()
+            require(len(contents) <= 2 * MAX_BODY, "This skill is too large to archive.", 409)
+            key = hashlib.sha256(contents).hexdigest()
+            archived = folder / f"revision-{key}.json"
+            require(not archived.is_symlink(), "Invalid archived skill.", 409)
+            if archived.exists():
+                info = archived.lstat()
+                require(stat.S_ISREG(info.st_mode) and info.st_size == len(contents)
+                        and archived.read_bytes() == contents, "Archived skill changed. Review your backup.", 409)
+            else:
+                with tempfile.NamedTemporaryFile(dir=folder, delete=False) as revision:
+                    revision.write(contents)
+                    revision.flush()
+                    os.fsync(revision.fileno())
+                os.replace(revision.name, archived)
         with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as f:
             try:
                 json.dump(item, f, ensure_ascii=False)
@@ -136,26 +155,33 @@ def save_default(store, name, item, expected):
 
 
 def defaults(store):
-    packs, routes = [], ROUTES
+    packs, routes, history = [], ROUTES, []
     with config_lock(store) as folder:
         for path in sorted(folder.glob("*.json")):
-            if path.name != "routes.json" and not path.name.startswith("pack-"):
+            if path.name != "routes.json" and not path.name.startswith(("pack-", "revision-")):
                 continue
             info = path.lstat()
             require(stat.S_ISREG(info.st_mode) and info.st_size <= 2 * MAX_BODY,
                     "Invalid dashboard configuration.", 409)
-            data = json.loads(path.read_bytes(), object_pairs_hook=unique)
+            raw = path.read_bytes()
+            data = json.loads(raw, object_pairs_hook=unique)
+            if path.name.startswith("revision-"):
+                require(path.stem[9:] == hashlib.sha256(raw).hexdigest(), "An archived skill changed.", 409)
+            elif path.name.startswith("pack-"):
+                require(isinstance(data,dict) and data.get("name") == path.stem[5:],
+                        "The saved skill does not match its filename.", 409)
             if path.name == "routes.json":
                 require(isinstance(data, dict) and data.keys() == ROUTES.keys(),
                         "Invalid saved routes.", 409)
                 routes = data
             else:
-                packs.append(pack_input(data))
-    return packs, routes
+                (history if path.name.startswith("revision-") else packs).append(pack_input(data))
+    return packs, routes, history
 
 
 class Center:
-    def __init__(self, store, backend="blood", demo=False):
+    def __init__(self, store, backend="blood", demo=False, assistant=None):
+        self.assistant = assistant
         self.store = Path(store).absolute()
         self.backend = backend
         self.demo = demo
@@ -163,6 +189,7 @@ class Center:
         require(self.binary.is_file() and os.access(self.binary, os.X_OK),
                 f"Build {self.binary.name} before starting the dashboard.")
         trusted_directory(self.store)
+        self.validated = set()
         self.cached = {}
         self.generation = None
         self.serial = threading.Lock()
@@ -203,6 +230,27 @@ class Center:
                 "This workspace exceeds the dashboard limit. Use the CLI for larger stores.", 413)
         return files
 
+    def validated_defaults(self, store):
+        # Read under the workspace lock, then validate the actual values outside
+        # it. Only cache the identities of files already accepted by this CLI.
+        packs, routes, history = defaults(store)
+        checked = set()
+        for kind, item in [("routes", routes), *(("pack", p) for p in packs + history)]:
+            if kind == "routes" and item == ROUTES:
+                continue
+            key = (kind, hashlib.sha256(json.dumps(item, sort_keys=True).encode()).digest())
+            if key not in self.validated and key not in checked:
+                if kind == "routes":
+                    self.intake("checkRoutes", {"routes":routes})
+                else:
+                    with tempfile.TemporaryDirectory() as folder:
+                        path = Path(folder) / "skill.json"
+                        path.write_text(json.dumps(item))
+                        self.run("pack","diff",path,path)
+            checked.add(key)
+        self.validated = checked
+        return packs, routes, history
+
     def state(self):
         # The CLI builds the entire projection under its native lock. Fingerprints
         # only decide whether a cached projection can be reused between requests.
@@ -218,11 +266,16 @@ class Center:
                             and isinstance(report.get("inbox"), dict)
                             and report["inbox"].get("version") == 1,
                             "This workspace needs a matching version of Center.", 502)
-                packs, routes = defaults(self.store)
+                packs, routes, history = self.validated_defaults(self.store)
+                with config_lock(self.store) as folder:
+                    plans = planning.read(folder)
+                for group in report.get("groups", []):
+                    group["cap"] = str(group["cap"])
                 if before != self.fingerprint():
                     continue
                 self.cached, self.generation = report, before
-                return dict(report, backend=self.backend, demo=self.demo, packs=packs, routes=routes)
+                return dict(report, backend=self.backend, demo=self.demo, packs=packs, routes=routes, planning=plans, skillsHistory=history,
+                            localModel=self.assistant.model if self.assistant else None)
             except (FileNotFoundError, BlockingIOError):
                 continue
         raise Problem("Workspace changed during refresh. Try again.", 409)
@@ -248,7 +301,7 @@ class Center:
                 self.run("pack", "diff", path, path)
                 save_default(self.store, f"pack-{pack['name']}.json", pack, data.get("expected"))
                 return {}
-            if op == "routes":
+            if op in ("routes","checkRoutes"):
                 routes = data.get("routes")
                 require(isinstance(routes, dict) and routes.keys() == ROUTES.keys(),
                         "Supply all four route labels.")
@@ -275,14 +328,60 @@ class Center:
                 self.run("new", task, *paths)
             else:
                 self.run("validate", task, *paths)
-                save_default(self.store, "routes.json", routes, data.get("expected"))
+                if op == "routes":
+                    save_default(self.store, "routes.json", routes, data.get("expected"))
             return {}
+
+    def advice_input(self, data):
+        require(self.assistant, "Local suggestions are off for this session.", 409)
+        view = self.snapshot(identifier(data.get("id")), data)
+        return advisor.context(view, [s["name"] for s in view["skills"]])
+
+    def suggest(self, data):
+        with self.serial:
+            payload = self.advice_input(data)
+            require(data.get("context") == payload and data.get("confirm") is True,
+                    "Review the current model input before asking.", 409)
+        # Network inference holds neither the adapter mutex nor the native lock.
+        result = self.assistant.suggest(payload, Problem)
+        with self.serial:
+            require(self.advice_input(data) == payload, "Task changed. Review it and ask again.", 409)
+        return result
 
     def dispatch(self, data):
         require(isinstance(data, dict), "Expected a JSON object.")
         op = data.get("op")
         if op == "state":
             return self.state()
+        if op == "advicePreview":
+            return self.advice_input(data)
+        if op == "evaluate":
+            import evaluation
+            return evaluation.run(self, data, Problem)
+        if op == "envelope":
+            members = data.get("members")
+            require(isinstance(members, list) and 1 <= len(members) <= 2000 and
+                    data.get("confirm") is True, "Review and confirm all members first.")
+            self.run("envelope", identifier(data.get("name")), str(unsigned(data.get("cap"))),
+                     *(identifier(member) for member in members))
+            return {}
+        if op == "recovery":
+            import recovery
+            return recovery.dispatch(self, data, config_lock, self.validated_defaults, Problem)
+        if op == "search":
+            text = data.get("query")
+            require(isinstance(text,str) and text.strip() and len(text.encode()) <= 512 and
+                    text.isprintable(), "Enter a short phrase on one line.")
+            kind = data.get("kind", "")
+            require(kind in ("", "decision", "approve", "reject", "proof_source", "settle"),
+                    "Select a search category.")
+            filters = ["--kind",kind] if kind else []
+            answer = self.query("search", text, *filters, "--json", accept=(0,1))
+            return dict(answer, total=len(answer["rows"]), rows=answer["rows"][:80])
+        if op == "planning":
+            tasks = self.state()["tasks"]
+            with config_lock(self.store, create=True) as folder:
+                return planning.change(folder, data, tasks, Problem)
         if op in ("new", "savePack", "routes"):
             return self.intake(op, data)
         task = identifier(data.get("id"))
@@ -422,8 +521,11 @@ class Handler(BaseHTTPRequestHandler):
             require(len(body) == size, "Incomplete request.")
             data = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
             center = self.server.center
-            with center.serial:
-                result = center.dispatch(data)
+            if isinstance(data, dict) and data.get("op") == "advise":
+                result = center.suggest(data)
+            else:
+                with center.serial:
+                    result = center.dispatch(data)
             self.response(200, json.dumps(safe_cents(result), allow_nan=False).encode())
         except Problem as problem:
             self.response(problem.status, json.dumps({"error": str(problem)}).encode())
@@ -442,7 +544,12 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--store", type=Path)
     source.add_argument("--demo", action="store_true", help="Use a disposable sample store")
+    parser.add_argument("--local-model", help="Opt in to reviewed, read-only llama.cpp suggestions")
+    parser.add_argument("--model-port", type=int, default=8080)
     args = parser.parse_args()
+    if not 1 <= args.model_port <= 65535 or (args.local_model is not None and
+            not re.fullmatch("[a-zA-Z0-9._/-]{1,128}", args.local_model)):
+        parser.error("Choose a local model alias and a port between 1 and 65535.")
     if not 0 <= args.port < 65536:
         parser.error("Choose a port from 0 to 65535.")
     os.umask(0o077)
@@ -456,7 +563,8 @@ def main():
                 store = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="center-demo-")))
             else:
                 store = args.store or Path(os.environ.get("CENTER_DIR", ".center"))
-            center = Center(store, args.backend, args.demo)
+            assistant = advisor.Advisor(args.local_model,args.model_port) if args.local_model else None
+            center = Center(store, args.backend, args.demo, assistant)
             if args.demo:
                 seed(store, center.binary)
                 save_default(store, "routes.json", demo_routes, ROUTES)
