@@ -31,6 +31,94 @@ fn items(t: &Task) -> Vec<(String, &str)> {
     }
     out
 }
+fn artifact_test(method: &str, expected: &str) -> Result<()> {
+    match method {
+        "max_words" => {
+            number(expected)?;
+        }
+        "contains" | "heading" | "json_field" => {}
+        _ => bail!("unknown built-in check"),
+    }
+    Ok(())
+}
+
+pub fn validate_tests(t: &Task) -> Result<()> {
+    let Some(plan) = &t.spec.required_tests else {
+        return Ok(());
+    };
+    ensure!(
+        t.version == 2 && plan.version == 1,
+        "unsupported required tests version"
+    );
+    ensure!(!plan.tests.is_empty(), "provide at least one required test");
+    let ids = items(t);
+    let mut seen = BTreeSet::new();
+    for rule in &plan.tests {
+        ensure!(
+            ids.iter().any(|(id, _)| id == &rule.criterion),
+            "unknown requirement"
+        );
+        ensure!(seen.insert(&rule.criterion), "duplicate required test");
+        identifier(&rule.target)?;
+        field(&rule.expected)?;
+        if rule.method != "quote" {
+            artifact_test(&rule.method, &rule.expected)?;
+        }
+        // Even the smallest matching single-line draft must fit.
+        match rule.method.as_str() {
+            "max_words" => ensure!(rule.expected != "0", "use a word limit of at least 1"),
+            "heading" => ensure!(rule.expected.len() <= 8190, "heading too long for a draft"),
+            "json_field" => ensure!(
+                serde_json::to_string(&rule.expected)?.len() + 5 <= 8192,
+                "field name too long for a JSON draft"
+            ),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn required<'a>(t: &'a Task, id: &str) -> Option<&'a RequiredTest> {
+    t.spec
+        .required_tests
+        .as_ref()?
+        .tests
+        .iter()
+        .find(|r| r.criterion == id)
+}
+
+// The earlier target and ordinary check fields have already been validated.
+fn enforce_test(t: &Task, args: &[String], waive: bool) -> Result<()> {
+    let Some(rule) = required(t, &args[0]) else {
+        return Ok(());
+    };
+    let quote = rule.method == "quote";
+    let kind = if quote {
+        "proof_source"
+    } else {
+        "proof_artifact"
+    };
+    ensure!(
+        family(t, &args[1]) == (kind, rule.target.as_str()),
+        "use the draft or source required by this test"
+    );
+    if quote {
+        // Context changes the search string and could hide duplicate quotes.
+        ensure!(
+            matches!(&t.history[index(&args[1])-1].action, Op::Record {args: q, ..}
+            if q.len() == 3 && q[1] == rule.expected),
+            "use the exact required quote without surrounding context"
+        );
+    }
+    if !waive {
+        ensure!(
+            args[2] == rule.method && (quote || args[3] == rule.expected),
+            "use the required test and expected value shown by verify"
+        );
+    }
+    Ok(())
+}
+
 fn prior(t: &Task, seq: usize, text: &str, allowed: &[&str]) -> Result<()> {
     let n = usize::try_from(number(text)?)?;
     ensure!(n > 0 && n < seq, "expected earlier event");
@@ -123,14 +211,9 @@ pub fn valid(t: &Task, seq: usize, kind: &str, args: &[String]) -> Result<()> {
                 prior(t, seq, &args[1], &["proof_quote"])?;
             } else {
                 prior(t, seq, &args[1], &["proof_artifact"])?;
-                match args[2].as_str() {
-                    "max_words" => {
-                        number(&args[3])?;
-                    }
-                    "contains" | "heading" | "json_field" => {}
-                    _ => bail!("unknown built-in check"),
-                }
+                artifact_test(&args[2], &args[3])?;
             }
+            enforce_test(t, args, waive)?;
         }
         _ => bail!("invalid proof record"),
     }
@@ -287,6 +370,8 @@ fn states(t: &Task) -> Vec<&'static str> {
 
 #[derive(Serialize)]
 struct Row {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    required_test: Option<RequiredTest>,
     criterion: String,
     label: String,
     status: &'static str,
@@ -401,6 +486,7 @@ fn row(t: &Task, states: &[&'static str], (criterion, label): (String, &str)) ->
         target = args[1].clone();
     }
     Row {
+        required_test: required(t, &criterion).cloned(),
         criterion,
         label: label.to_owned(),
         status,
@@ -514,6 +600,24 @@ fn summary(r: &Review, private: bool) -> String {
             write!(out, " {}", row.label).unwrap();
         }
         out.push('\n');
+        if let Some(rule) = &row.required_test {
+            write!(out, "        Required test {}", rule.method).unwrap();
+            if private {
+                let target = if rule.method == "quote" {
+                    "source"
+                } else {
+                    "draft"
+                };
+                writeln!(
+                    out,
+                    " on {target} {} | expected «{}»",
+                    rule.target, rule.expected
+                )
+                .unwrap();
+            } else {
+                out.push_str(" [removed target and expectation]\n");
+            }
+        }
     }
     out
 }

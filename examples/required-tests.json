@@ -1,0 +1,17 @@
+{
+  "id": "brief",
+  "goal": "Prepare a short launch brief from the supplied interview.",
+  "constraints": ["Keep drafts local"],
+  "budget_cents": 0,
+  "allowed_tools": {},
+  "approval_gates": [],
+  "acceptance": ["Find the quoted words exactly once in the interview"],
+  "required_tests": {
+    "version": 1,
+    "tests": [
+      {"criterion": "task.1", "method": "quote", "expected": "quiet launch", "target": "notes"},
+      {"criterion": "skill.1.1", "method": "max_words", "expected": "49", "target": "draft"}
+    ]
+  },
+  "routes": {"triage": "local", "coding": "local", "red_team": "local", "local": "local"}
+}

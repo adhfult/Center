@@ -6,6 +6,43 @@ order. `task.1` is the first task criterion. `skill.2.1` is the first test of th
 second pack, even if another test has the same text. The original `evidence`
 command still records unverified reports by label.
 
+## Require a specific test
+
+The [sample task](../examples/required-tests.json) requires a particular quote from an interview and a draft under 50 words. Add this field to a new task to freeze those choices.
+
+```json
+{
+  "required_tests": {
+    "version": 1,
+    "tests": [
+      {"criterion": "task.1", "method": "quote", "expected": "quiet launch", "target": "notes"},
+      {"criterion": "skill.1.1", "method": "max_words", "expected": "49", "target": "draft"}
+    ]
+  }
+}
+```
+
+Use the skill order you intend to keep. Both engines check the references against that order. The target is a case-sensitive name for the source or draft, using 1–64 ASCII letters, digits, hyphens or underscores. All expectations are strings. A fixed word limit must be a positive 64-bit unsigned decimal integer without leading zeros. Literal tests preserve spaces and case. A fixed quote specifies the exact words to find once. Leave out surrounding context because it changes what gets counted.
+
+```sh
+export CENTER_DIR="$(mktemp -d)"
+center validate examples/required-tests.json examples/skill.json
+center new examples/required-tests.json examples/skill.json
+center verify brief
+center proof brief source notes Interview Notebook private 'A quiet launch.'
+center proof brief quote 1 'quiet launch' 'Line 1'
+center proof brief check task.1 2 quote unique
+center proof brief artifact draft r1 Brief brief.md 'A quiet launch.'
+center proof brief check skill.1.1 4 max_words 49
+center verify brief --strict --json
+```
+
+Changing 49 to 50 or selecting another draft returns an error and records nothing. A matching test on a draft of 50 words records a failure. After you save a newer draft under the same name, run the same test against the new event. A waiver must refer to the required target and still blocks strict verification. A manual report cannot substitute for the required test.
+
+Each listed requirement takes one built-in method. Use separate requirements for multiple tests on a draft. Unlisted requirements keep the flexible check workflow. Omit the entire field when no tests are fixed. Existing tasks stay unchanged. To change a rule, create a new task. The `repeat` command copies labels and reminds you to define tests again.
+
+The private verification output and **ACCEPTANCE.md** show each rule even before it has evidence. Shareable handoffs show the method and remove the target name and expectation. Keep confidential words out of the definition because local summaries include the task spec. Passing tests only establish the specified conditions on the supplied text.
+
 ## Example from a fresh synthetic store
 
 ```sh

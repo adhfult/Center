@@ -77,4 +77,6 @@ A retry key is checked before revision and balance preconditions so an interrupt
 
 ## Evidence and reports
 
+V2 task specs can include `required_tests` with its own format version 1. Older binaries reject the unknown field. Both current engines accept earlier stores without migration. Each rule names a frozen criterion by position, a built-in method, an exact string expectation and a target. Both engines validate the complete task at creation and replay. Each check or waiver resolves its target through previously validated events before append and during replay. The existing revision projection still determines freshness. A verification row includes `required_test` only when specified. The dashboard uses the task definitions to guide entry.
+
 The proof projection evaluates inert supplied text. A correction withdraws an earlier record without deleting it. Strict verification is computed independently of shipment. The pilot compares versioned synthetic case and result files in memory. Any recommendation remains advisory. Outcome checkpoints are explicit cumulative reports. No provider integration or implicit activity capture is involved.

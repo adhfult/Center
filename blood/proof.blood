@@ -23,6 +23,71 @@ priv fn proof_items(t: Task) -> Vec<(str,str)> {
     items
 }
 
+priv fn artifact_test(method: str, expected: str) fails { Invalid } {
+    match method {
+        "max_words" => { let _ = proof_number(expected)? },
+        "contains" | "heading" | "json_field" => (),
+        _ => fail Invalid { message: "unknown built-in check" }
+    }
+}
+
+pub fn validate_tests(t: Task) fails { Invalid } {
+    if t.spec.required_tests is .Some(plan) {
+        check(t.version == 2 && plan.version == 1, "unsupported required tests version")?
+        check(plan.tests.len() > 0, "provide at least one required test")?
+        let ids: Map<str,bool> = Map.new()
+        for item in proof_items(t) { ids.insert(item.0.clone(),false) }
+        for rule in plan.tests {
+            check(ids.contains(rule.criterion), "unknown requirement")?
+            check(!(ids.get(rule.criterion) ?? false), "duplicate required test")?
+            ids.insert(rule.criterion.clone(),true)
+            identifier(rule.target)?
+            field(rule.expected)?
+            if rule.method != "quote" { artifact_test(rule.method,rule.expected)? }
+            // Even the smallest matching single-line draft must fit.
+            if rule.method == "max_words" {
+                check(rule.expected != "0", "use a word limit of at least 1")?
+            } else if rule.method == "heading" {
+                check(rule.expected.len() <= 8190, "heading too long for a draft")?
+            } else if rule.method == "json_field" {
+                let size = rule.expected.len()+7
+                for c in rule.expected.chars() {
+                    if c == 34 || c == 92 { size = size+1 }
+                }
+                check(size <= 8192, "field name too long for a JSON draft")?
+            }
+        }
+    }
+}
+
+priv fn required_test(t: Task, id: str) -> Option<RequiredTest> {
+    if t.spec.required_tests is .Some(plan) {
+        for rule in plan.tests {
+            if rule.criterion == id { return .Some(rule.clone()) }
+        }
+    }
+    .None
+}
+
+// The earlier target and ordinary check fields have already been validated.
+priv fn enforce_test(t: Task, args: Vec<str>, waive: bool) fails { Invalid } {
+    if required_test(t,args[0]) is .Some(rule) {
+        let quote = rule.method == "quote"
+        let kind = if quote { "proof_source" } else { "proof_artifact" }
+        check(proof_family(t,args[1]) == "$kind/${rule.target}", "use the draft or source required by this test")?
+        if quote {
+            // Extra context changes the search string and can hide duplicates.
+            if t.history[proof_index(args[1])-1].action is .Record { args: q, .. } {
+                check(q.len() == 3 && q[1] == rule.expected, "use the exact required quote without surrounding context")?
+            }
+        }
+        if !waive {
+            check(args[2] == rule.method && (quote || args[3] == rule.expected),
+                "use the required test and expected value shown by verify")?
+        }
+    }
+}
+
 priv fn proof_ref(t: Task, seq: u64, text: str, allowed: Vec<str>) fails { Invalid } {
     let n = proof_number(text)?
     check(n > 0 && n < seq, "expected earlier event")?
@@ -76,12 +141,9 @@ pub fn proof_valid(t: Task, seq: u64, kind: str, args: Vec<str>) fails { Invalid
                 proof_ref(t,seq,args[1],["proof_quote"])?
             } else {
                 proof_ref(t,seq,args[1],["proof_artifact"])?
-                match args[2] {
-                    "max_words" => { let _ = proof_number(args[3])? },
-                    "contains" | "heading" | "json_field" => (),
-                    _ => fail Invalid { message: "unknown built-in check" }
-                }
+                artifact_test(args[2],args[3])?
             }
+            enforce_test(t,args,waive)?
         },
         _ => fail Invalid { message: "invalid proof record" }
     }
@@ -188,7 +250,10 @@ priv fn proof_states(t: Task) -> Vec<str> {
 }
 
 @derive(std.Json)
-priv struct ProofRow { criterion: str, label: str, status: str, event: str, target: str, conflict: str }
+priv struct ProofRow {
+    @std.Json(omit_empty) required_test: Option<RequiredTest>,
+    criterion: str, label: str, status: str, event: str, target: str, conflict: str
+}
 
 @derive(std.Json)
 priv struct ProofReview {
@@ -279,7 +344,7 @@ priv fn proof_row(t: Task, states: Vec<str>, item: (str,str)) -> ProofRow {
     if event > 0 {
         if t.history[event-1].action is .Record { args, .. } { target = args[1].clone() }
     }
-    ProofRow { criterion: item.0.clone(), label: item.1.clone(), status, event: "$event", target, conflict }
+    ProofRow { required_test: required_test(t,item.0), criterion: item.0.clone(), label: item.1.clone(), status, event: "$event", target, conflict }
 }
 
 priv fn proof_failure(state: str) -> bool {
@@ -338,6 +403,15 @@ priv fn proof_summary(r: ProofReview, private: bool) -> str {
         if row.conflict != "" { out.push(" contradicts #${row.conflict}") }
         if private { out.push(" ${row.label}") }
         out.push("\n")
+        if row.required_test is .Some(rule) {
+            out.push("        Required test ${rule.method}")
+            if private {
+                let target = if rule.method == "quote" { "source" } else { "draft" }
+                out.push(" on $target ${rule.target} | expected «${rule.expected}»\n")
+            } else {
+                out.push(" [removed target and expectation]\n")
+            }
+        }
     }
     out
 }

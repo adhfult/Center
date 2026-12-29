@@ -100,6 +100,7 @@ fn template(a: Answers) -> Result<Task> {
         allowed_tools: BTreeMap::from([("supplied".into(), vec![Permission::Read])]),
         approval_gates: vec![Permission::Read],
         acceptance: vec!["Identify unresolved questions".into()],
+        required_tests: None,
         routes: Routes {
             triage: "local".into(),
             coding: "local".into(),
@@ -245,7 +246,11 @@ fn repeat(t: Task, id: &str, dir: &str) -> Result<(u8, String)> {
             metadata: None,
         })
         .collect();
-    draft(proposal, dir)
+    let (code, mut message) = draft(proposal, dir)?;
+    if t.spec.required_tests.is_some() {
+        message.push_str("Only requirement labels were copied. Set up required tests again before creating the task.\n");
+    }
+    Ok((code, message))
 }
 
 fn capabilities(skill: &Skill) -> Result<BTreeSet<String>> {
@@ -475,7 +480,7 @@ fn import(file: &str, dir: &str) -> Result<(u8, String)> {
 pub fn run(args: &[String], store: &Store) -> Result<(u8, String)> {
     match args {
         [cmd, spec, files @ ..] if cmd == "validate" && !files.is_empty() => validate(Task {
-            version: 1,
+            version: 2,
             spec: intake_json(spec)?,
             skills: files
                 .iter()

@@ -4,8 +4,13 @@ namespace center
 pub struct Spec {
     id: str, goal: str, constraints: Vec<str>, budget_cents: u64,
     allowed_tools: Map<str, Vec<str>>, approval_gates: Vec<str>,
-    acceptance: Vec<str>, routes: Routes
+    acceptance: Vec<str>, routes: Routes,
+    @std.Json(omit_empty) required_tests: Option<RequiredTests> = .None
 }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct RequiredTests { version: u64, tests: Vec<RequiredTest> }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct RequiredTest { criterion: str, method: str, expected: str, target: str }
 @derive(std.Json) @std.Json(deny_unknown_fields)
 pub struct Routes { triage: str, coding: str, red_team: str, local: str }
 
@@ -118,6 +123,7 @@ pub fn validate(t: Task) fails { Invalid } {
         for s in pack.outputs { field(s)? }
         for s in pack.tests { field(s)? }
     }
+    validate_tests(t)?
 }
 
 pub struct State {

@@ -24,6 +24,8 @@ center init --template research notes brief-draft
 center init --json schemas/v1/init.valid.json review-draft
 ```
 
+To lock a requirement to a particular draft or source, method and expected value, add [required tests](proof.md#require-a-specific-test) to the task draft. Finalize skill and requirement order first. If you use `repeat`, define tests again before creating the new task. Only requirement labels carry over.
+
 ## Review before opening
 
 ```sh

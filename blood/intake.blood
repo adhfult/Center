@@ -110,7 +110,11 @@ priv fn repeat_draft(t: Task, id: str, dir: str) -> (u8,str) needs { std.sys.Fs 
             tools: ["supplied"], permissions: ["read"], tests: old.tests.clone(), cost_estimate_cents: 0
         })
     }
-    draft(fresh,dir)?
+    let (code,message) = draft(fresh,dir)?
+    if t.spec.required_tests is .Some(_) {
+        message.push("Only requirement labels were copied. Set up required tests again before creating the task.\n")
+    }
+    (code,message)
 }
 
 priv fn capabilities(pack: Skill) -> Vec<str> fails { Invalid } {
@@ -266,7 +270,7 @@ pub fn intake(a: Vec<str>, dir: str) -> (u8,str) needs { std.sys.Fs } fails { In
         let spec = strict_decode<Spec>(raw)?
         let skills: Vec<Skill> = []
         for i in 2..a.len() { skills.push(strict_decode<Skill>(std.sys.Fs.read(a[i])?)?) }
-        return validation_report(Task { version: 1, spec, skills, history: [] })?
+        return validation_report(Task { version: 2, spec, skills, history: [] })?
     }
     if a.len() == 4 && a[0] == "pack" {
         if a[1] == "diff" {

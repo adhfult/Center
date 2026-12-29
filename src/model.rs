@@ -54,8 +54,31 @@ pub struct Spec {
     pub allowed_tools: Grants,
     pub approval_gates: Vec<Permission>,
     pub acceptance: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::object::optional"
+    )]
+    pub required_tests: Option<RequiredTests>,
     #[serde(deserialize_with = "crate::object::one")]
     pub routes: Routes,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequiredTests {
+    pub version: u64,
+    #[serde(deserialize_with = "crate::object::many")]
+    pub tests: Vec<RequiredTest>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequiredTest {
+    pub criterion: String,
+    pub method: String,
+    pub expected: String,
+    pub target: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -303,6 +326,7 @@ impl Task {
                 field(text)?;
             }
         }
+        crate::proof::validate_tests(self)?;
         let mut state = State::default();
         let mut keys = std::collections::BTreeSet::new();
         for (i, entry) in self.history.iter().enumerate() {

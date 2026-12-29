@@ -14,6 +14,8 @@ The server checks the numeric Host, browser Origin, JSON content type, custom re
 
 Only the operator chooses the store and native backend at launch. The browser has no generic command, file, URL, restore or export-path API. The server passes structured arguments to a fixed local binary with no shell. Event writes require a unique operation key, expected revision and expected available cents. No browser lock can protect a store replaced by an outside process. Stop the server before recovery, migration or changing store contents outside Center.
 
+Required tests are part of the task definition. Their targets and expected values, including exact quotes, appear in local summaries and verification rows even before a source is saved. Keep secrets out of them. Shareable handoffs remove these values. The operator can still modify files outside Center, so rule validation relies on the same trusted local storage as grants and budgets.
+
 The overview omits evidence payloads. It still includes sensitive task goals, requests, costs, decisions and feedback. Opening an individual task or its evidence can load its complete plaintext history. The browser remains a trusted interface. Private ZIPs and screenshots remain sensitive after the session ends. Treat the entire interface as private even when previewing a shareable file. A shareable archive still exposes amounts, checks and operational details. Review all three files before disclosure.
 
 ## Policy

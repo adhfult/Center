@@ -69,6 +69,7 @@ examples/sample/packet/ACCEPTANCE.md
 examples/sample/packet/EVIDENCE.md
 examples/sample/packet/SPEC.md
 examples/sample/state/brief.json
+examples/required-tests.json
 examples/skill.json
 examples/task.json
 schemas/v1/init.invalid.json

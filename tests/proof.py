@@ -200,6 +200,129 @@ def revisions(root, writers):
     expect("checked", "ready", 23)
 
 
+def bindings(root, writers):
+    task = json.loads((ROOT / "examples/required-tests.json").read_text())
+    rules = task["required_tests"]["tests"]
+    path = root / "data/brief.json"
+    spec = root / "input"
+    pack = ROOT / "examples/skill.json"
+
+    def call(binary, *args, code=0):
+        result = subprocess.run([binary, *args], env={"CENTER_DIR": str(path.parent)},
+                                cwd=root, text=True, capture_output=True, timeout=15)
+        assert result.returncode == code, (binary, args, result)
+        return result.stdout
+
+    def both(*args, code=0):
+        before = path.read_bytes() if path.exists() else None
+        outputs = [call(b, *args, code=code) for b in BINS]
+        assert before == (path.read_bytes() if path.exists() else None)
+        if code != 1:
+            assert len(set(outputs)) == 1, outputs
+        return outputs[0]
+
+    for invalid in [
+        dict(version=2, tests=rules), dict(version=1, tests=[]),
+        dict(version=1, tests=rules * 2), dict(version=1, tests=rules, extra=True),
+        *[dict(version=1, tests=[dict(rules[1], **bad)]) for bad in (
+            dict(criterion="task.2"), dict(criterion="skill.2.1"), dict(target="../draft"),
+            dict(method="reported", expected="pass"), dict(method="shell"), dict(expected=" "),
+            dict(expected="01"), dict(expected="18446744073709551616"), dict(extra=True),
+            dict(expected="0"), dict(method="heading", expected="é" * 4096),
+            dict(method="json_field", expected='"' * 4093))],
+        dict(version=1, tests=[list(rules[0].values())]), [1, rules],
+    ]:
+        spec.write_text(json.dumps(dict(task, required_tests=invalid)))
+        both("validate", spec, pack, code=1)
+        both("new", spec, pack, code=1)
+    task["acceptance"] += ["Title", "Title", "Metadata"]
+    rules.extend([
+        dict(criterion="task.2", method="heading", expected="Release", target="draft"),
+        dict(criterion="task.3", method="contains", expected=" é ", target="draft"),
+        dict(criterion="task.4", method="json_field", expected=PRIVATE, target="metadata"),
+    ])
+    spec.write_text(json.dumps(task))
+    both("validate", spec, pack)
+    call(writers[0], "new", spec, pack)
+    event = 0
+
+    def proof(*args):
+        nonlocal event
+        call(writers[event % len(writers)], "proof", "brief", *args)
+        event += 1
+
+    def verify(status):
+        report = json.loads(both("verify", "brief", "--strict", "--json",
+                                 code=0 if status == "verified" else 3))
+        assert report["readiness"] == status, report
+        assert {r["criterion"]: r["required_test"] for r in report["criteria"]} == {
+            r["criterion"]: r for r in rules}
+        return report["criteria"]
+
+    verify("blocked")
+    proof("source", "notes", "Interview", "Local", "private", "A quiet launch today.")
+    proof("quote", "1", "quiet launch", "first")
+    proof("quote", "1", "today", "first")
+    proof("quote", "1", "quiet launch", "first", "A ", " today")
+    proof("source", "other", "Interview", "Local", "private", "A quiet launch.")
+    proof("quote", "5", "quiet launch", "first")
+    proof("artifact", "draft", "r1", "Brief", "draft.md", "# Release é details")
+    proof("artifact", "other", "r1", "Brief", "other.md", "Short")
+    proof("artifact", "metadata", "r1", "Info", "data", json.dumps({PRIVATE: "x"}))
+    for args in [
+        ("check", "task.1", "3", "quote", "unique"),
+        ("check", "task.1", "4", "quote", "unique"),
+        ("check", "task.1", "6", "quote", "unique"),
+        ("check", "skill.1.1", "7", "max_words", "50"),
+        ("check", "skill.1.1", "7", "contains", "Release"),
+        ("check", "skill.1.1", "8", "max_words", "49"),
+        ("check", "task.3", "7", "contains", "é"),
+        ("check", "skill.1.1", "7", "reported", "pass", "Reviewed"),
+        ("waive", "task.1", "7", "wrong type"),
+        ("waive", "skill.1.1", "8", "wrong draft"),
+    ]:
+        both("proof", "brief", *args, code=1)
+    proof("check", "task.1", "2", "quote", "unique")
+    proof("check", "task.2", "7", "heading", "Release")
+    proof("check", "task.3", "7", "contains", " é ")
+    proof("check", "task.4", "9", "json_field", PRIVATE)
+    proof("waive", "skill.1.1", "7", "Awaiting copy")
+    verify("waived")
+    proof("check", "skill.1.1", "7", "max_words", "49")
+    verify("verified")
+    for profile in ["--private", "--shareable"]:
+        output = both("handoff", "brief", "--preview", profile)
+        assert (PRIVATE in output) == (profile == "--private")
+        assert ("metadata" in output) == (profile == "--private")
+        assert "Required test json_field" in output
+    proof("artifact", "draft", "r2", "Revised", "draft.md", "# Release é" + " word" * 47)
+    assert verify("blocked")[-1]["status"] == "stale_artifact"
+    proof("check", "skill.1.1", "16", "max_words", "49")
+    assert verify("blocked")[-1]["status"] == "failed"
+    proof("artifact", "draft", "r3", "Revised", "draft.md", "# Release é" + " word" * 46)
+    proof("check", "skill.1.1", "18", "max_words", "49")
+    proof("check", "task.2", "18", "heading", "Release")
+    proof("check", "task.3", "18", "contains", " é ")
+    verify("verified")
+    proof("source", "notes", "Update", "Local", "private", "quiet launch quiet launch")
+    assert verify("blocked")[0]["status"] == "stale_source"
+    proof("quote", "22", "quiet launch", "first")
+    proof("check", "task.1", "23", "quote", "unique")
+    assert verify("blocked")[0]["status"] == "ambiguous_quote"
+    # An incompatible stored action must fail replay even on a superseded draft.
+    saved = json.loads(path.read_text())
+    saved["history"][14]["action"]["args"][3] = "50"
+    path.write_text(json.dumps(saved))
+    both("verify", "brief", code=1)
+
+
+for order in (BINS, BINS[::-1]):
+    with tempfile.TemporaryDirectory() as stage:
+        bindings(Path(stage), order)
+print("Required tests, mixed writers, matching targets, replay and redaction passed.")
+
+
+
 for writer in BINS:
     with tempfile.TemporaryDirectory() as stage:
         scenario(Path(stage), writer)
