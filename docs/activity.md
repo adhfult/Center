@@ -1,5 +1,7 @@
 # Activity under load
 
+This is the earlier 9.45 assessment. See the [subsequent four-round qualification](response.md) for the current build.
+
 **The original Blood regression improved in the paired four-worker test. Center still misses its 500 ms target under heavier contention.** The previous [9.50 score](navigation.md) covers a narrower workload. Across all four heavy rounds the stricter software score is **9.45/10** with performance at 9.0 and the other nine areas at 9.5. These equally weighted judgments cover supervised local use. Physical ARM64 timing and human trials remain separate.
 
 With Activity open and four workers, Blood's driver p95 fell **14.4%**, from 204.9 to 175.4 ms. Frame p95 fell from 88.5 to 62 ms. Median layout work fell from 4.45 to 2.90 ms and median renderer CPU from 56.75 to 48.55 ms. The earlier release recorded 228.7 ms on another run. The 204.9 ms paired result provides the more useful comparison because it used the same host session and adjacent blocks. Rust also improved with Activity open. Blood with Activity closed took 13.4 ms longer at frame p95.

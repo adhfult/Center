@@ -49,6 +49,8 @@ comparison/results/software.json
 comparison/results/navigation.json
 comparison/results/navigation-first.json
 comparison/results/navigation-routing.json
+comparison/results/response.json
+comparison/results/candidate-response.json
 comparison/results/activity-1.json
 comparison/results/activity-2.json
 comparison/results/activity-repeat-1.json
@@ -82,6 +84,7 @@ docs/security.md
 docs/software-qualification.md
 docs/navigation.md
 docs/activity.md
+docs/response.md
 docs/upgrade.md
 docs/workspace.md
 examples/demo.sh
