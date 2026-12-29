@@ -99,7 +99,7 @@
                     "review-30"
                 ]
             },
-            "reason": "eligible"
+            "reason": "human review outstanding"
         },
         {
             "id": "candidate",
@@ -196,11 +196,9 @@
                     "review-30"
                 ]
             },
-            "reason": "eligible"
+            "reason": "human review outstanding"
         }
     ],
-    "recommended": [
-        "candidate"
-    ],
-    "advisory": "Pilot only. Need two eligible variants. Compare held-out verification, then first pass, then lower cost. Review failures before any promotion."
+    "recommended": [],
+    "advisory": "Recommendation withheld. Both skill and role vary. Hold one constant and complete human reviews before comparing."
 }

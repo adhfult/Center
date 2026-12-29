@@ -120,6 +120,7 @@ priv fn cohort(dir: str, point: str, ids: Vec<str>, json: bool) -> str
     out.push("${c.measured_net_cents} cents / ${c.measured_minutes} min = ${c.hourly_cents} cents/hr\n")
     for r in c.rows {
         out.push("${r.id} #${r.event} ${r.point}  ${r.net_cents} cents  ${r.minutes} min  ${r.elapsed_days} days  ${r.stars} stars\n")
+        if number(r.stars)? > 5 { out.push("  Historical rating outside the 0 to 5 scale.\n") }
     }
     for id in c.missing { out.push("$id  missing\n") }
     out
@@ -265,9 +266,12 @@ priv fn compare_variant(suite: EvalSuite, v: EvalVariant) -> Comparison fails { 
     }
     let summary = finish_metrics(mut all)
     let holdout = finish_metrics(mut held)
+    let review_needed = false
+    for c in suite.cases { if c.human_review { review_needed = true } }
     let reason = if summary.unauthorized > 0 { "unauthorized approval" }
         else if summary.overruns > 0 { "cost above cap" }
         else if summary.unknown_prices > 0 { "unknown price" }
+        else if review_needed { "human review outstanding" }
         else if comparable < 10 { "need 10 comparable held-out cases" }
         else if holdout.verified * 5 < comparable * 4 { "below 80% verified on gradable holdout" }
         else { "eligible" }
@@ -301,7 +305,11 @@ priv fn pilot(suite: EvalSuite, results: EvalResults) -> Pilot fails { Invalid }
     let best: u64 = 0
     let first: u64 = 0
     let cost = std.bigint.BigInt.zero()
+    let different_skill = false
+    let different_role = false
     for v in results.variants {
+        if v.skill != results.variants[0].skill { different_skill = true }
+        if v.role != results.variants[0].role { different_role = true }
         for other in p.variants { check(other.id != v.id, "duplicate variant")? }
         let row = compare_variant(suite,v)?
         if row.reason == "eligible" {
@@ -318,7 +326,11 @@ priv fn pilot(suite: EvalSuite, results: EvalResults) -> Pilot fails { Invalid }
         }
         p.variants.push(move row)
     }
-    if eligible < 2 { p.recommended.clear() }
+    let mixed = different_skill && different_role
+    if mixed {
+        p.advisory = "Recommendation withheld. Both skill and role vary. Hold one constant and complete human reviews before comparing."
+    }
+    if eligible < 2 || mixed { p.recommended.clear() }
     p
 }
 

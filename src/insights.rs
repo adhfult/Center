@@ -234,6 +234,9 @@ fn cohort(store: &Store, point: &str, ids: &[String], json: bool) -> Result<Stri
             "{} #{} {}  {} cents  {} min  {} days  {} stars",
             r.id, r.event, r.point, r.net_cents, r.minutes, r.elapsed_days, r.stars
         )?;
+        if r.stars.parse::<u64>()? > 5 {
+            writeln!(out, "  Historical rating outside the 0 to 5 scale.")?;
+        }
     }
     for id in c.missing {
         writeln!(out, "{id}  missing")?;
@@ -496,6 +499,8 @@ fn compare_variant(suite: &mut Suite, v: Variant) -> Result<Comparison> {
         "cost above cap"
     } else if all.unknown_prices > 0 {
         "unknown price"
+    } else if suite.cases.iter().any(|c| c.human_review) {
+        "human review outstanding"
     } else if comparable < 10 {
         "need 10 comparable held-out cases"
     } else if holdout.verified * 5 < comparable * 4 {
@@ -562,6 +567,9 @@ fn pilot(mut suite: Suite, results: Results) -> Result<Pilot> {
     };
     let mut best = None;
     let mut eligible = 0;
+    let first = &results.variants[0];
+    let mixed = results.variants.iter().any(|v| v.skill != first.skill)
+        && results.variants.iter().any(|v| v.role != first.role);
     for v in results.variants {
         ensure!(
             !p.variants.iter().any(|r| r.id == v.id),
@@ -586,7 +594,10 @@ fn pilot(mut suite: Suite, results: Results) -> Result<Pilot> {
         }
         p.variants.push(row);
     }
-    if eligible < 2 {
+    if mixed {
+        p.advisory = "Recommendation withheld. Both skill and role vary. Hold one constant and complete human reviews before comparing.";
+    }
+    if eligible < 2 || mixed {
         p.recommended.clear();
     }
     Ok(p)

@@ -25,6 +25,7 @@ use store::Store;
 const HELP: &str = "center — offline task control
   center list
   center new TASK.json SKILL.json [SKILL.json ...]
+  center summary --json
   center show|log|inspect ID
   center route ID ROLE
   center request ID SKILL ROLE TOOL PERMISSION TARGET [MAX_CENTS]
@@ -39,6 +40,7 @@ ROLE         triage, coding, red_team, local
 PERMISSION   read, write, delete, send, spend, publish
 KIND         source, quote, file, test_pass, test_fail, decision
 STATUS       shipped, killed, parked
+STARS        0 to 5
 CENTER_DIR defaults to .center in the current directory.
 Exit 0 recorded/success, 2 pending, 3 denied, 1 error. No tool is executed.";
 
@@ -85,7 +87,11 @@ fn action(task: &Task, cmd: &str, args: &[String]) -> Result<Op> {
             status: word(status)?,
             revenue_cents: revenue.parse()?,
             minutes: minutes.parse()?,
-            stars: stars.parse()?,
+            stars: {
+                let rating = stars.parse()?;
+                ensure!(rating <= 5, "rating must be 0 to 5 stars");
+                rating
+            },
             feedback: feedback.clone(),
         }),
         ("resume", []) => Op::Resume {},
@@ -181,7 +187,7 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
         Store::open()?
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let json = matches!(verb, "inbox" | "search" | "explain" | "preview")
+    let json = matches!(verb, "summary" | "inbox" | "search" | "explain" | "preview")
         && a.last().is_some_and(|v| v == "--json");
     if json {
         a = &a[..a.len() - 1];
@@ -215,6 +221,8 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
             }
             return Ok((0, format!("{}\n", rows.join("\n"))));
         }
+        "summary" if json && a.len() == 1 => return review::inbox(&store, a, true, now),
+        "summary" => bail!("use summary --json"),
         "inbox" | "search" => return review::inbox(&store, a, json, now),
         "envelope" => return Ok((0, budget::envelope(&store, a)?)),
         "doctor" | "backup" | "restore" | "migrate" => return recovery::run(&store, a, now),

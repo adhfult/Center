@@ -4,6 +4,7 @@ priv fn help() -> str {
     r#"center — offline task control
   center list
   center new TASK.json SKILL.json [SKILL.json ...]
+  center summary --json
   center show|log|inspect ID
   center route ID ROLE
   center request ID SKILL ROLE TOOL PERMISSION TARGET [MAX_CENTS]
@@ -18,6 +19,7 @@ ROLE         triage, coding, red_team, local
 PERMISSION   read, write, delete, send, spend, publish
 KIND         source, quote, file, test_pass, test_fail, decision
 STATUS       shipped, killed, parked
+STARS        0 to 5
 CENTER_DIR defaults to .center in the current directory.
 Exit 0 recorded/success, 2 pending, 3 denied, 1 error. No tool is executed.
 "#
@@ -43,8 +45,12 @@ pub fn parse(t: Task, a: Vec<str>) -> Action fails { Invalid } {
         "reject" if a.len() == 4 => .Reject { id: number(a[2])?, reason: a[3].clone() },
         "settle" if a.len() == 4 => .Settle { id: number(a[2])?, actual_cents: number(a[3])? },
         "evidence" if a.len() == 5 => .Evidence { kind: a[2].clone(), reference: a[3].clone(), detail: a[4].clone() },
-        "outcome" if a.len() == 7 => .Outcome { status: a[2].clone(), revenue_cents: number(a[3])?,
-            minutes: number(a[4])?, stars: number(a[5])?, feedback: a[6].clone() },
+        "outcome" if a.len() == 7 => {
+            let stars = number(a[5])?
+            check(stars <= 5, "rating must be 0 to 5 stars")?
+            .Outcome { status: a[2].clone(), revenue_cents: number(a[3])?,
+                minutes: number(a[4])?, stars, feedback: a[6].clone() }
+        },
         "resume" if a.len() == 2 => .Resume,
         _ => fail Invalid { message: help() }
     }
@@ -117,11 +123,13 @@ pub fn run(raw: Vec<str>, default_dir: str) -> (u8, str)
     std.sys.Fs.lock(lock,.Exclusive)?
     let now = std.sys.Clock.wall().ns.to_u64()/1000000000
     let verb = a[0].clone()
-    let json = a[a.len()-1] == "--json" && (verb == "inbox" || verb == "search" || verb == "preview" || verb == "explain")
+    let json = a[a.len()-1] == "--json" && (verb == "summary" || verb == "inbox" || verb == "search" || verb == "preview" || verb == "explain")
     if json { let _ = a.pop() ?? "" }
     match verb {
         "new" => return (0,create_task(dir,a)?),
         "list" if a.len() == 1 => return (0,dashboard(dir)?),
+        "summary" if json && a.len() == 1 => return inbox(dir,a,true)?,
+        "summary" => fail Invalid { message: "use summary --json" },
         "inbox" | "search" => return inbox(dir,a,json)?,
         "envelope" => return (0,envelope(dir,a)?),
         "doctor" | "backup" | "restore" | "migrate" => return recovery(a,dir,now)?,

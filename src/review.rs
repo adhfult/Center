@@ -210,18 +210,33 @@ struct Row {
     last_decision: usize,
 }
 
-fn rows(
-    store: &Store,
-    id: &str,
-    now: u64,
-    query: &str,
-    kind: &str,
-    label: &str,
-) -> Result<Vec<Row>> {
-    let t = store.load(id)?;
-    let mut s = t.replay()?;
-    s.limit = budget::group_limit(store, &t)?;
-    let (missing, failed) = proof::counts(&t);
+// Preserve event numbers and dates for charts. Evidence and proof payloads
+// are loaded only when the operator opens a specific task.
+fn dashboard_task(t: &Task, s: &State) -> serde_json::Value {
+    let history: Vec<_> = t
+        .history
+        .iter()
+        .map(|event| {
+            let action = match &event.action {
+                Op::Evidence { .. } => json!({"op":"omitted"}),
+                Op::Record { kind, .. }
+                    if !matches!(kind.as_str(), "observe" | "resolve" | "refund" | "incident") =>
+                {
+                    json!({"op":"omitted"})
+                }
+                action => json!(action),
+            };
+            json!({"unix_seconds":event.unix_seconds,"action":action,"verdict":event.verdict})
+        })
+        .collect();
+    json!({"version":t.version,"spec":t.spec,"skills":t.skills,"history":history,
+           "spent":s.spent.to_string(),"held":s.held.to_string(),"available":s.available(t).to_string(),
+           "verify":proof::projection(t,s)})
+}
+
+fn rows(t: &Task, s: &State, now: u64, query: &str, kind: &str, label: &str) -> Result<Vec<Row>> {
+    let id = t.spec.id.as_str();
+    let (missing, failed) = proof::counts(t);
     let mut rows = vec![];
     let last = t
         .history
@@ -251,7 +266,7 @@ fn rows(
         },
         permission: permission.into(),
         ceiling_cents: cost.to_string(),
-        available_cents: s.available(&t).to_string(),
+        available_cents: s.available(t).to_string(),
         rule: rule.into(),
         missing,
         failed,
@@ -289,7 +304,7 @@ fn rows(
             let v = serde_json::to_value(&e.action)?;
             let tag = v.get("kind").unwrap_or(&v["op"]).as_str().unwrap();
             if (kind.is_empty() || tag == kind)
-                && (id.contains(query) || report::describe(&t, &e.action).contains(query))
+                && (id.contains(query) || report::describe(t, &e.action).contains(query))
             {
                 rows.push(row("match", n, e.unix_seconds, "-", 0, tag));
             }
@@ -301,7 +316,7 @@ fn rows(
                 e.unix_seconds,
                 p.as_str().unwrap(),
                 r.ceiling_cents,
-                assess(&t, &s, r, false)?.rule,
+                assess(t, s, r, false)?.rule,
             ));
         } else if let Some(hold) = s.holds.get(&n) {
             rows.push(row(
@@ -373,13 +388,24 @@ pub fn inbox(store: &Store, args: &[String], json: bool, now: u64) -> Result<(u8
         }
     }
     ensure!(minimum <= maximum, "invalid amount range");
+    let mut tasks = vec![];
     let mut result = vec![];
     let mut errors = vec![];
     for id in store.list()? {
         if !task.is_empty() && task != id {
             continue;
         }
-        match rows(store, &id, now, query, kind, label) {
+        let found = (|| -> Result<_> {
+            let t = store.load(&id)?;
+            let mut s = t.replay()?;
+            s.limit = budget::group_limit(store, &t)?;
+            let items = rows(&t, &s, now, query, kind, label)?;
+            if args[0] == "summary" {
+                tasks.push(dashboard_task(&t, &s));
+            }
+            Ok(items)
+        })();
+        match found {
             Ok(found) => result.extend(found.into_iter().filter(|r| {
                 let cost = r.ceiling_cents.parse::<u64>().expect("generated amount");
                 (minimum..=maximum).contains(&cost)
@@ -396,6 +422,10 @@ pub fn inbox(store: &Store, args: &[String], json: bool, now: u64) -> Result<(u8
             .then_with(|| (&x.task, x.event, &x.need).cmp(&(&y.task, y.event, &y.need)))
     });
     let incomplete = !errors.is_empty();
+    if args[0] == "summary" {
+        let reply = json!({"version":1,"tasks":tasks,"inbox":{"version":1,"incomplete":incomplete,"errors":errors,"rows":result}});
+        return Ok((u8::from(incomplete), format!("{reply}\n")));
+    }
     if json {
         return Ok((
             u8::from(incomplete),

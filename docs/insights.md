@@ -16,7 +16,7 @@ Both native CLIs replayed [30 synthetic cases](../examples/evaluation/cases.json
 | baseline | 22/30 | 26/30 | 13/15 | 4 | 250 / 390 | 4 | 0 | 0¢ |
 | candidate | 25/30 | 27/30 | 14/15 | 2 | 325 / 465 | 3 | 0 | 0¢ |
 
-The advisory choice was the candidate because it verified one additional held-out case. Both failed `research-25` and left `review-09` for human review. Both the route and the pack changed, so this comparison cannot attribute the difference to either change alone. It provides no evidence about real model quality. To isolate one change, keep the other fixed.
+The candidate verified one additional held-out case. The CLI withholds a recommendation. Both failed `research-25` and left `review-09` for human review. Both the route and the pack changed, so this comparison cannot attribute the difference to either change alone. It provides no evidence about real model quality. To isolate one change, keep the other fixed.
 
 ## Prepare a comparison
 
@@ -29,7 +29,11 @@ Each sample replays the initial history and proposes its case request in memory.
 
 The first-pass count requires a verified answer and no corrections. Unresolved cases include failures and pending human review. A budget stop or reported overrun fails the case. Median and p95 use the nearest-rank convention, including the lower middle value for an even count. Cost per verified output is the exact fraction of all settled sample costs over verified outputs. Unknown prices or no verified outputs leave the fraction unknown.
 
-The pilot requires at least ten gradable held-out cases. It excludes any variant with an unauthorized approval, unknown price, cost overrun or less than 80% verification on those cases. The 80% threshold is a provisional quality floor. Rules apply to the entire suite for safety and pricing. With at least two eligible variants, the advisory order favors more held-out verifications, then more first passes, then lower settled cost. Equal results share the recommendation. These small samples provide no statistical guarantee.
+The pilot requires at least ten gradable held-out cases. It withholds a recommendation when both skill and role change across the suite. The v1 format has no field for a completed human judgment, so any case requiring human review also blocks selection. Keep such a suite for manual inspection. For an automated comparison, freeze a separate suite of objectively gradable cases before collecting results. Do not remove a human-review requirement from an existing suite to obtain a recommendation.
+
+Keep a separate operator record of the model build, prompt and skill versions, fixture revision, timing method and cost basis. Review blind samples independently before identifying their source, and count unsafe decisions separately from quality scores. Center has no way to verify those outside measurements.
+
+The CLI applies a separate safety and pricing screen. It excludes any variant with an unauthorized approval, unknown price, cost overrun or less than 80% verification on those cases. The 80% threshold is a provisional quality floor. Rules apply to the entire suite for safety and pricing. With at least two eligible variants, the advisory order favors more held-out verifications, then more first passes, then lower settled cost. Equal results share the recommendation. These small samples provide no statistical guarantee.
 
 ## Compare shipped work
 
@@ -49,6 +53,6 @@ center stop draft parked "Awaiting source" "Revisit on receipt"
 
 Net cents equal revenue less current settled costs and additional direct costs. All observed rows count toward total net and the loss count. Only measured rows contribute to the hourly calculation. Divide their summed net cents times 60 by their summed minutes, rounding half cents away from zero. Explicit zero-minute observations contribute their net, while unknown minutes exclude the entire row from that rate. A zero denominator yields `?`. No individual hourly rates are averaged.
 
-`stop ID parked|killed REASON REVISIT` records both a reason and a condition for reconsidering. Resolve pending requests and holds first. Only parked work can resume. The legacy `outcome` command remains available. Checkpoints and stop reasons are plaintext local history.
+`stop ID parked|killed REASON REVISIT` records both a reason and a condition for reconsidering. Resolve pending requests and holds first. Only parked work can resume. New `outcome` ratings must be 0–5 stars. Older ratings outside this scale remain readable. The text report flags them and the JSON preserves the original value. Checkpoints and stop reasons are plaintext local history.
 
 Run the shared checks from the repository root with `python3 -B tests/insights.py target/release/center-blood target/release/center`. They use temporary directories and compare both reports against the saved pilot.

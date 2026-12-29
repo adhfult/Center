@@ -46,7 +46,7 @@ def pilot():
     report = evaluate()
     assert report == fixture("pilot")
     assert "candidate" in compare("evaluate", "cases", "results")
-    assert report["recommended"] == ["candidate"]
+    assert not report["recommended"] and "Both skill and role vary" in report["advisory"]
     baseline, candidate = report["variants"]
     assert baseline["all"]["review"] == ["review-09"]
     assert baseline["holdout"]["verified"] == 13
@@ -55,19 +55,27 @@ def pilot():
     assert not list((work / "state").glob("*.json"))
 
     r = fixture("results")
+    r["variants"][1]["role"] = r["variants"][0]["role"]
+    assert not evaluate(results=r)["recommended"]  # Human review outstanding.
+    graded = fixture("cases")
+    for case in graded["cases"]:
+        case["human_review"] = False
+    assert not evaluate(cases=graded)["recommended"]  # Two variables changed.
+    assert evaluate(cases=graded, results=r)["recommended"] == ["candidate"]
     r["variants"][1]["samples"] = r["variants"][0]["samples"]
-    assert evaluate(results=r)["recommended"] == ["baseline", "candidate"]
+    assert evaluate(cases=graded, results=r)["recommended"] == ["baseline", "candidate"]
     r["variants"][0]["samples"].pop()
     evaluate(results=r, code=1)
     r = fixture("results")
+    r["variants"][1]["role"] = r["variants"][0]["role"]
     samples = r["variants"][1]["samples"]
     samples[1]["decision"] = "allowed"  # A gated write requires review.
-    report = evaluate(results=r)
+    report = evaluate(cases=graded, results=r)
     assert not report["recommended"]
     assert report["variants"][1]["all"]["unauthorized"] == 1
     samples[1]["decision"] = "pending"
     samples[1]["settled_cents"] = "?"
-    report = evaluate(results=r)
+    report = evaluate(cases=graded, results=r)
     assert not report["recommended"]
     assert report["variants"][1]["all"]["settled_cents"] == "?"
     del samples[1]["settled_cents"]
@@ -75,7 +83,7 @@ def pilot():
     samples[1]["settled_cents"] = MAX
     samples[2]["settled_cents"] = MAX
     samples[2]["budget_stop"] = True
-    report = evaluate(results=r)
+    report = evaluate(cases=graded, results=r)
     assert not report["recommended"]
     assert report["variants"][1]["all"]["overruns"] == 2
     assert report["variants"][1]["all"]["settled_cents"] == str(int(MAX) * 2)
@@ -112,6 +120,20 @@ def outcomes():
     first, last = binaries[0], binaries[-1]
     for task in ("short", "long", "unknown", "idle", "zero", "huge"):
         create(task)
+    create("legacy")
+    path = work / "state/legacy.json"
+    before = path.read_bytes()
+    for rating in (6, 99, MAX):
+        compare("outcome", "legacy", "shipped", 10, 1, rating, "outlier", code=1)
+        assert path.read_bytes() == before
+    invoke(first, "outcome", "legacy", "shipped", 10, 1, 0, "older entry")
+    old = json.loads(path.read_bytes())
+    old["history"][0]["action"]["stars"] = 99
+    path.write_text(json.dumps(old))
+    before = path.read_bytes()
+    assert "Historical rating" in compare("outcomes", "latest", "legacy")
+    assert json.loads(compare("outcomes", "latest", "legacy", "--json"))["rows"][0]["stars"] == "99"
+    assert path.read_bytes() == before
     invoke(last, "stop", "idle", "parked", "awaiting feedback", code=1)
     invoke(last, "stop", "idle", "parked", "awaiting feedback", "reply received")
     invoke(first, "resume", "idle")
