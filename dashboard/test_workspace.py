@@ -29,6 +29,33 @@ class WorkspaceTests(unittest.TestCase):
         c.dispatch(dict(op="planning", kind="plan", name=name, value=plan,
                         revision=c.state()["planning"]["revision"]))
 
+    def test_conditional_display_rechecks_workspace_inputs(self):
+        for engine, writer in (("blood", "rust"), ("rust", "blood")):
+            c = self.seed(engine)
+            peer = Center(c.store, writer)
+            def read(previous=""):
+                return c.dispatch(dict(op="state", ifCurrent=previous))
+
+            marker = read()["snapshotId"]
+            self.assertEqual(read(marker), {"unchanged": True})
+            self.plan(peer, "brief", workflow(steps=[dict(title="New step", done=False)]))
+            after = read(marker)
+            self.assertEqual(after["tasks"][0]["work"]["incomplete"], 1)
+            marker = after["snapshotId"]
+            peer.run("envelope", "shared", "100", "brief", "next")
+            after = read(marker)
+            self.assertEqual(after["groups"][0]["name"], "shared")
+            marker = after["snapshotId"]
+            save_default(c.store, "routes.json", dict(after["routes"], local="new"), after["routes"])
+            after = read(marker)
+            self.assertEqual(after["routes"]["local"], "new")
+            marker = after["snapshotId"]
+            peer.run("evidence", "brief", "decision", "Sample", "Changed")
+            self.assertNotEqual(read(marker)["snapshotId"], marker)
+            marker = read()["snapshotId"]
+            (c.store / "brief.json").rename(c.store / ".missing")
+            self.assertTrue(read(marker)["inbox"]["incomplete"])
+
     def test_unfinished_and_withdrawn(self):
         for engine in ("blood", "rust"):
             c = self.seed(engine)

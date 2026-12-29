@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import checkpoints
 import subprocess
 import tempfile
 import threading
@@ -251,7 +252,7 @@ class Center:
         self.validated = checked
         return packs, routes, history
 
-    def state(self):
+    def state(self, if_current=None):
         # The CLI builds the entire projection under its native lock. Fingerprints
         # only decide whether a cached projection can be reused between requests.
         for _ in range(3):
@@ -274,10 +275,20 @@ class Center:
                 if before != self.fingerprint():
                     continue
                 self.cached, self.generation = report, before
+                # Conditional reads are only for display. Always check settings and
+                # plans too, even on a native cache hit.
+                markers = {}
+                if if_current is not None:
+                    inputs = [before, plans, packs, routes, history, self.backend, self.demo,
+                              self.assistant.model if self.assistant else None]
+                    key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+                    if if_current == key:
+                        return {"unchanged": True}
+                    markers["snapshotId"] = key
                 indexed = {t["spec"]["id"]: t for t in planning.coordinate(
                     plans, report["tasks"], report["inbox"]["incomplete"])}
                 projected = [indexed[t["spec"]["id"]] for t in report["tasks"]]
-                return dict(report, tasks=projected, usage=dict(size=sum(x[-1] for x in before.values()),
+                return dict(report, **markers, tasks=projected, usage=dict(size=sum(x[-1] for x in before.values()),
                             limit=MAX_STORE, tasks=len(projected)), backend=self.backend, demo=self.demo, packs=packs, routes=routes, planning=plans, skillsHistory=history,
                             localModel=self.assistant.model if self.assistant else None)
             except (FileNotFoundError, BlockingIOError):
@@ -362,7 +373,7 @@ class Center:
         require(isinstance(data, dict), "Expected a JSON object.")
         op = data.get("op")
         if op == "state":
-            return self.state()
+            return self.state(data.get("ifCurrent"))
         if op == "advicePreview":
             return self.advice_input(data)
         if op == "simulate":
@@ -540,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             self.check_host()
-            require(self.path == "/api", "Unknown endpoint.", 404)
+            require(self.path in ("/api", "/checkpoint"), "Unknown endpoint.", 404)
             require(self.headers.get_all("Origin") == [self.server.origin]
                     and self.headers.get_all("X-Center") == ["1"], "Use this dashboard's origin.", 403)
             require(self.headers.get_all("X-Center-Instance") == [self.server.instance],
@@ -550,10 +561,17 @@ class Handler(BaseHTTPRequestHandler):
             require(not self.headers.get_all("Transfer-Encoding") and len(lengths) == 1
                     and re.fullmatch("[0-9]{1,9}", lengths[0]), "Invalid body length.")
             size = int(lengths[0])
-            require(0 < size <= MAX_BODY, "Request body must fit within 256 KiB.", 413)
+            # This endpoint accepts only a canonical raw file. Never interpret its
+            # contents as commands or raise the cap for ordinary requests.
+            comparison = self.path == "/checkpoint"
+            limit = checkpoints.LIMIT if comparison else MAX_BODY
+            require(0 < size <= limit, f"Request must fit within {limit // 1024} KiB.", 413)
             body = self.rfile.read(size)
             require(len(body) == size, "Incomplete request.")
-            data = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
+            if comparison:
+                data = dict(op="recovery", action="compare", checkpoint=body.decode("ascii"))
+            else:
+                data = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
             center = self.server.center
             if isinstance(data, dict) and data.get("op") == "advise":
                 result = center.suggest(data)

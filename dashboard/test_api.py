@@ -67,6 +67,16 @@ class API(unittest.TestCase):
         event.update(overrides)
         return self.send(event, status)
 
+    def test_checkpoint_route_accepts_only_comparisons(self):
+        self.create()
+        raw = self.send(dict(op="recovery", action="checkpoint"))["checkpoint"]
+        self.assertFalse(self.send(raw, path="/checkpoint")["changes"])
+        self.send(raw, 403, {"Origin":"null"}, "/checkpoint")
+        self.send(raw, 409, {"X-Center-Instance":"previous"}, "/checkpoint")
+        self.send(dict(op="recovery", action="backup", confirm=True), 409, path="/checkpoint")
+        self.send("", 413, {"Content-Length": str(1024 * 1024 + 1)}, "/checkpoint")
+        self.assertFalse((self.store / ".snapshots").exists())
+
     def test_read_only_suggestions(self):
         self.create()
         self.event("proof","source","notes","Interview","local","private","PRIVATE_SENTINEL")

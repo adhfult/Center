@@ -12,6 +12,7 @@ import uuid
 import planning
 import knowledge
 import evaluation
+import checkpoints
 
 
 SNAPSHOT = re.compile(r"[0-9]{8}T[0-9]{12}Z-[0-9a-f]{64}")
@@ -295,7 +296,8 @@ def dispatch(center, data, lock, defaults, problem):
     snapshots = center.store / ".snapshots"
     try:
         fields = {"op", "action"}
-        require(data.get("op") == "recovery" and command in ("status", "backup", "verify", "restore"),
+        require(data.get("op") == "recovery" and command in (
+            "status", "backup", "verify", "restore", "checkpoint", "compare"),
                 "Choose an available recovery action.")
         if command in ("backup", "restore"):
             fields.add("confirm")
@@ -304,7 +306,13 @@ def dispatch(center, data, lock, defaults, problem):
             fields.add("id")
         if command == "restore" and data.get("inspection") is True:
             fields.add("inspection")
+        if command == "compare":
+            fields.add("checkpoint")
         require(data.keys() == fields, "Unexpected recovery fields.")
+        if command == "checkpoint":
+            return checkpoints.download(center, lock)
+        if command == "compare":
+            return checkpoints.compare(center, lock, data["checkpoint"])
         if command == "status":
             return status(center, lock, defaults, snapshots, problem)
         if command == "backup":

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import checkpoints
 from server import Center, HERE, Problem, ROUTES, save_default
 
 
@@ -69,6 +70,103 @@ class Recovery(unittest.TestCase):
                     for item in state["tasks"]:
                         self.assertEqual(item["available"], "0")
                 self.assertEqual(len(identities), 2)
+
+    def test_checkpoint_across_restores_and_whole_store_rollback(self):
+        for writer, reader in [("blood", "rust"), ("rust", "blood")]:
+            with self.subTest(writer=writer):
+                c = self.seed(writer)
+                c.dispatch(dict(op="new", spec=dict(self.spec, id="solo"), skills=[self.pack]))
+                c.run("request", "solo", "briefing", "local", "draft", "write", "note", "80", accept=(2,))
+                c.run("approve", "solo", "1", "Confirmed")
+                backup = self.backup(c)
+                checkpoint = self.action(c, "checkpoint")
+                path = self.action(c, "restore", id=backup["id"], confirm=True)["path"]
+                restored = Center(path, reader)
+                initial = restored.fingerprint()
+                self.assertEqual(self.action(restored, "compare", **checkpoint)["changes"], [])
+                self.assertEqual(initial, restored.fingerprint())
+                c.run("incident", "solo", "1", "130", "Disputed")
+                c.run("loss", "solo", "1", "130", "PRIVATE_BILL", "Reviewed")
+                c.run("evidence", "a", "decision", "Review", "PRIVATE_TEXT")
+                later = self.action(c, "checkpoint")
+                for private in ("PRIVATE_BILL", "PRIVATE_TEXT", "Synthetic", self.spec["goal"], path):
+                    self.assertNotIn(private, later["checkpoint"])
+                changes = " ".join(self.action(restored, "compare", **later)["changes"])
+                for expected in ("Possible rollback", "80¢ authorized spend", "50¢ loss", "80¢ held",
+                                 "Shared funding changed", "Shared budget ledger changed"):
+                    self.assertIn(expected, changes)
+                self.assertEqual(initial, restored.fingerprint())
+                (restored.store / "solo.json").unlink()
+                self.assertIn("solo is missing", str(self.action(restored, "compare", **later)))
+                (restored.store / "a.json").unlink()
+                with self.assertRaises(Problem):
+                    self.action(restored, "compare", **later)
+                with self.assertRaises(Problem):
+                    self.action(restored, "checkpoint")
+
+    def test_checkpoint_changes_without_a_revision_change(self):
+        for backend in ("blood", "rust"):
+            c = Center(self.root / backend, backend)
+            c.dispatch(dict(op="new", spec=self.spec, skills=[self.pack]))
+            saved = self.action(c, "checkpoint")
+            path = c.store / "brief.json"
+            original = path.read_bytes()
+            path.write_bytes(original.replace(b"brief from", b"brief with"))
+            self.assertIn("same revision", str(self.action(c, "compare", **saved)))
+            path.write_bytes(original)
+            c.run("envelope", "same_cap", "100", "brief")
+            result = self.action(c, "compare", **saved)
+            self.assertIn("Shared funding changed", str(result))
+            self.assertIn("shared same_cap cap 100", str(result))
+
+    def test_strict_checkpoint_file_and_concurrent_change(self):
+        c = self.seed()
+        raw = self.action(c, "checkpoint")["checkpoint"]
+        record = checkpoints.parse(raw)
+        malformed = [None, [], {}, "", raw[:-2], raw.replace('"spent":"50"', '"spent":"51"'),
+                     raw.replace('{"captured"', '{"checksum":0,"captured"'), " " * (checkpoints.LIMIT + 1)]
+        for bad in [dict(spent=50), dict(loss="-1"), dict(held=str(2**64)), dict(revision=True),
+                    dict(path="/tmp"), dict(group="../bad"), dict(funding="0" * 63)]:
+            tasks = dict(record["tasks"], a=dict(record["tasks"]["a"], **bad))
+            malformed.append(checkpoints.encode_record(dict(record, tasks=tasks)))
+        for value in malformed:
+            with self.assertRaises(Problem):
+                self.action(c, "compare", checkpoint=value)
+        with self.assertRaises(Problem):
+            self.action(c, "checkpoint", path="/tmp")
+        with self.assertRaises(Problem):
+            self.action(c, "compare", checkpoint=raw, id="extra")
+        query = Center.query
+
+        def concurrent(staged, *args):
+            result = query(staged, *args)
+            c.run("evidence", "a", "decision", "Concurrent", "Wait")
+            return result
+
+        with patch.object(Center, "query", concurrent):
+            with self.assertRaisesRegex(Problem, "workspace changed"):
+                self.action(c, "compare", checkpoint=raw)
+
+    def test_checkpoint_refuses_redo_without_installing_it(self):
+        for backend in ("blood", "rust"):
+            c = self.seed(backend)
+            checkpoint = self.action(c, "checkpoint")
+            member = c.store / "a.json"
+            previous = member.read_bytes()
+            c.run("evidence", "a", "decision", "Review", "Wait")
+            ledger = c.store / ".envelopes"
+            groups = json.loads(ledger.read_bytes())
+            groups[0]["pending"] = [dict(index=0, before=checkpoints.digest(previous),
+                                         body=member.read_text())]
+            ledger.write_text(json.dumps(groups))
+            member.write_bytes(previous)
+            before = c.fingerprint()
+            with self.assertRaisesRegex(Problem, "need recovery"):
+                self.action(c, "compare", **checkpoint)
+            self.assertEqual(before, c.fingerprint())
+            # The pending transaction is valid and a normal native read finishes it.
+            c.query("summary", "--json")
+            self.assertNotEqual(previous, member.read_bytes())
 
     def test_modified_same_size_and_missing_component_rejected(self):
         c = self.seed()

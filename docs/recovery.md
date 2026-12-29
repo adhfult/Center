@@ -14,7 +14,17 @@ Each copy includes task histories, their frozen rules and skill packs, shared bu
 
 Check workspace distinguishes unreadable native records, shared member mismatches and legacy groups needing migration. For a discrepancy use the native `envelope-status` report to compare expected and actual member revisions. Pause paid work until reconciled. A complete rollback that also replaces the ledger cannot be detected from local files alone.
 
-All four operations check references from plans, dependencies, templates and saved facts. Verification compares the backup with live task histories, balances, group definitions and dashboard files. The comparison can be unavailable when live files are damaged. A byte-perfect snapshot can still contain dangling references. Such a copy is labeled incomplete. Restoring it requires explicit inspection confirmation and always uses a fresh directory. A corrupt native ledger cannot be captured this way. Preserve the original separately and check a known good copy.
+Workspace checks, backup, verification and restore check references from plans, dependencies, templates and saved facts. Verification compares the backup with live task histories, balances, group definitions and dashboard files. The comparison can be unavailable when live files are damaged. A byte-perfect snapshot can still contain dangling references. Such a copy is labeled incomplete. Restoring it requires explicit inspection confirmation and always uses a fresh directory. A corrupt native ledger cannot be captured this way. Preserve the original separately and check a known good copy.
+
+## Keep an independent checkpoint
+
+1. While the original workspace is known to be correct, choose **Download checkpoint**. Keep this small JSON file private on a separate trusted device. Record which workspace it belongs to. Refresh it after important decisions, settlements, excess costs and credits. Keep earlier versions until the latest is reconciled.
+2. For recovery, launch the restored directory separately with `--store`. Open **Backups and recovery**, select the latest trusted checkpoint and choose **Compare checkpoint**. The selected file goes only to the local dashboard. Comparison reads the workspace open in that window, regardless of the local backup selected above.
+3. Pause approvals if tasks are missing, revisions went backwards, the same revision has different contents or shared funding changed. Review both sets of figures against independent receipts. More events cannot establish that the earlier history survived. A match covers the two recorded moments only. Compare again after edits and account for all charges since capture.
+
+Checkpoints contain a UTC timestamp, task and shared budget IDs, revisions, exact cents, funding fingerprints and SHA-256 hashes of native files. Authorized spend and confirmed net excess loss are separate. The file omits goals, evidence text, dashboard settings and paths. Byte changes such as reformatting can produce differences. A checksum detects accidental edits. Anyone able to replace this file can also recompute it. A stale or replaced checkpoint can hide a rollback. Keep a complete backup as well.
+
+Center copies the native files under the workspace lock, replays them in a temporary private directory, and checks the live file identities again under lock. Missing shared members, unfinished writes, unreadable tasks and concurrent changes block a match. Only the original, unedited JSON is accepted. Downloads require at least one task and a complete checkpoint within 1 MiB. The separate comparison endpoint accepts only the raw checkpoint. An empty workspace can still be compared with a previously saved file.
 
 ## Restore without overwriting
 
@@ -31,3 +41,5 @@ To recover a copy from another trusted device, place its complete, originally na
 - CLI `backup` and `restore` cover native records. For complete dashboard recovery, use this workflow. Do not restore an individual task or split a shared budget from its member histories.
 
 Run `python3 -B dashboard/test_recovery.py -v` with both local engines built. The tests use disposable workspaces, including mixed-engine recovery after damage.
+
+After building the dashboard, run `node dashboard/checkpoint.browser.mjs` to check downloads and comparisons in a temporary workspace with each engine.

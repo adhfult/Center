@@ -1,5 +1,6 @@
+import { Rows } from './WorkspaceTools'
 import { useState } from 'react'
-import { Archive, RefreshCw, ShieldCheck, FolderOpen } from 'lucide-react'
+import { Archive, Download, RefreshCw, ShieldCheck, FolderOpen } from 'lucide-react'
 import { api, ErrorBox, Field } from './core'
 import './recovery.css'
 
@@ -46,7 +47,17 @@ const bytes = (n: number) =>
   n >= 1048576 ? (n / 1048576).toFixed(1) + ' MiB' : Math.ceil(n / 1024).toLocaleString() + ' KiB'
 const taskCount = (n: number) => n + ' task' + (n === 1 ? '' : 's')
 
+type Comparison = {
+  previous: number
+  current: number
+  captured: string
+  checked: string
+  changes: string[]
+}
+
 export function Recovery() {
+  const [file, choose] = useState<File>()
+  const [comparison, showComparison] = useState<Comparison>()
   const [health, setHealth] = useState<Health>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -54,15 +65,36 @@ export function Recovery() {
   const [confirming, confirm] = useState<Action>()
   const [done, setDone] = useState<Result & { action: Action }>()
   const [verified, verifiedId] = useState('')
-  async function run(action: 'status' | Action) {
+  async function run(action: 'status' | 'checkpoint' | 'compare' | Action) {
     if (busy) return
     setBusy(true)
+    showComparison(undefined)
     setError('')
     setDone(undefined)
     confirm(undefined)
     verifiedId('')
     try {
-      if (action === 'status') {
+      if (action === 'checkpoint') {
+        const result = await api<{ checkpoint: string }>({ op: 'recovery', action })
+        const link = document.createElement('a')
+        const blob = new Blob([result.checkpoint], { type: 'application/json' })
+        link.href = URL.createObjectURL(blob)
+        link.download =
+          'center-checkpoint-' + new Date().toISOString().replaceAll(':', '-') + '.json'
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+      } else if (action === 'compare') {
+        if (!file || !file.size || file.size > 1024 * 1024)
+          throw Error('Choose a Center checkpoint up to 1 MiB.')
+        const checkpoint = await file.text()
+        if (
+          checkpoint.length !== file.size ||
+          !/^[ -~]+$/.test(checkpoint) ||
+          !checkpoint.startsWith('{"captured":"')
+        )
+          throw Error('Choose an original Center checkpoint from trusted storage.')
+        showComparison(await api<Comparison>({ op: 'recovery', action, checkpoint }))
+      } else if (action === 'status') {
         const report = await api<Health>({ op: 'recovery', action })
         setHealth(report)
         select(report.copies[0] || '')
@@ -92,7 +124,8 @@ export function Recovery() {
     <details
       className="recoveryTools"
       onToggle={(e) => {
-        if (e.currentTarget.open && !health && !busy) run('status')
+        if (!e.currentTarget.open) showComparison(undefined)
+        else if (!busy) run('status')
       }}
     >
       <summary>Backups and recovery</summary>
@@ -265,6 +298,66 @@ export function Recovery() {
             </small>
           </div>
         )}
+        <section className="checkpoint">
+          <strong>Independent checkpoint</strong>
+          <small>
+            Save task IDs, revisions, balances and fingerprints separately on a trusted device. Keep
+            the latest file private. It cannot restore a backup or verify its own origin.
+          </small>
+          <div className="actions">
+            <button disabled={busy} onClick={() => run('checkpoint')}>
+              <Download />
+              Download checkpoint
+            </button>
+          </div>
+          <label>
+            Trusted checkpoint · JSON
+            <input
+              type="file"
+              accept=".json,application/json"
+              disabled={busy}
+              onChange={(event) => {
+                showComparison(undefined)
+                setError('')
+                choose(event.target.files?.[0])
+              }}
+            />
+          </label>
+          <div className="actions">
+            <button disabled={busy || !file} onClick={() => run('compare')}>
+              Compare checkpoint
+            </button>
+          </div>
+          <small>
+            Compare with the open workspace. For a restored copy, launch it separately first.
+            Dashboard settings and activity after the checkpoint are outside its coverage.
+          </small>
+          <div role="status" aria-atomic="true">
+            {comparison && (
+              <strong className={comparison.changes.length ? 'difference' : ''}>
+                {comparison.changes.length
+                  ? 'Differences found (' +
+                    comparison.changes.length +
+                    ') · pause approvals and reconcile charges'
+                  : 'Task records and funding matched at comparison time'}
+              </strong>
+            )}
+          </div>
+          {comparison && (
+            <div className="checkpointReport">
+              <small>
+                Checkpoint · {comparison.captured} · {taskCount(comparison.previous)}
+              </small>
+              <small>
+                Workspace · {comparison.checked} · {taskCount(comparison.current)}
+              </small>
+              <Rows items={comparison.changes}>{(change) => <p key={change}>{change}</p>}</Rows>
+              <small>
+                Check later charges against independent records. Compare again after any edits.
+              </small>
+            </div>
+          )}
+        </section>
         <ErrorBox error={error} />
       </div>
     </details>

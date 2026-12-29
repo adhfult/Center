@@ -37,3 +37,29 @@
     flex-basis: 100%;
   }
 }
+.checkpoint,
+.checkpointReport,
+.checkpoint label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.checkpoint {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.checkpoint input {
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.checkpointReport {
+  padding: 12px;
+  background: var(--soft);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.checkpoint .difference {
+  color: var(--amber);
+}

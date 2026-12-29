@@ -289,14 +289,23 @@ const instance = document.querySelector<HTMLMetaElement>('meta[name="center-inst
 export async function api<T>(body: object): Promise<T> {
   let response: Response
   try {
-    response = await fetch('/api', {
+    const compare =
+      'op' in body &&
+      body.op === 'recovery' &&
+      'action' in body &&
+      body.action === 'compare' &&
+      'checkpoint' in body &&
+      typeof body.checkpoint === 'string'
+        ? body.checkpoint
+        : undefined
+    response = await fetch(compare === undefined ? '/api' : '/checkpoint', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Center': '1',
         'X-Center-Instance': instance,
       },
-      body: JSON.stringify(body),
+      body: compare ?? JSON.stringify(body),
       signal: AbortSignal.timeout('op' in body && body.op === 'advise' ? 135000 : 40000),
     })
   } catch {
@@ -310,6 +319,18 @@ export async function api<T>(body: object): Promise<T> {
   }
   if (!payload || typeof payload !== 'object') invalid()
   if (op === 'state') {
+    if (
+      payload.unchanged === true &&
+      'ifCurrent' in body &&
+      body.ifCurrent &&
+      Object.keys(payload).length === 1
+    )
+      return payload
+    if (
+      'unchanged' in payload ||
+      ('ifCurrent' in body && !/^[0-9a-f]{64}$/.test(payload.snapshotId))
+    )
+      invalid()
     if (
       payload.version !== 1 ||
       !payload.usage ||
@@ -421,7 +442,9 @@ export function useTaskDetail(t: Task | undefined) {
   const source =
     t &&
     [t.spec.id, t.history.length, t.available, t.funding, JSON.stringify(t.work), attempt].join('/')
-  const [view, set] = useState<{ source?: string; task?: Task; error: string }>({ error: '' })
+  const [view, set] = useState<{ summary?: Task; source?: string; task?: Task; error: string }>({
+    error: '',
+  })
   useEffect(() => {
     if (!t) return
     let current = true
@@ -440,16 +463,17 @@ export function useTaskDetail(t: Task | undefined) {
           task.available !== t.available
         )
           throw Error('This task changed. Refresh to see the latest version.')
-        if (current) set({ source, task, error: '' })
+        if (current) set({ summary: t, source, task, error: '' })
       })
       .catch((e) => {
-        if (current) set({ source, error: e.message })
+        if (current) set({ summary: t, source, error: e.message })
       })
     return () => {
       current = false
     }
-  }, [source])
-  const result = view.source === source ? view : { task: undefined, error: '' }
+  }, [source, t])
+  const result =
+    view.summary === t && view.source === source ? view : { task: undefined, error: '' }
   return { ...result, retry: () => setAttempt((n) => n + 1) }
 }
 export const eventBody = (t: Task, verb: string, args: string[], key: string) => ({
