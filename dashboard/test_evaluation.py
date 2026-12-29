@@ -11,6 +11,61 @@ from evaluation import EXAMPLES, LIMIT
 from server import Center, Problem, config_lock
 
 
+# Unrelated synthetic questions for a positive control. Ten decisive pairs
+# can coexist with the native 80% verification floor on fifty holdouts.
+QUESTIONS = """What day follows Sunday?|Monday
+How many sides form a hexagon?|six
+Which gas do plants absorb during photosynthesis?|carbon dioxide
+Name the capital of Japan.|Tokyo
+What color is a ripe banana?|yellow
+The opposite of east is what?|west
+Give the cube of three.|27
+Which animal makes honey?|bee
+Spell apple backwards.|elppa
+Translate bonjour into English.|hello
+Identify the first month of the year.|January
+How many wheels on a typical bicycle?|two
+What is frozen water called?|ice
+A kitten grows into what?|cat
+Which planet has the Great Red Spot?|Jupiter
+Name the metal with symbol Au.|gold
+What shape is a soccer ball?|sphere
+Which ocean lies between Africa and Australia?|Indian
+Return the longest word in 'red oak tree'.|tree
+What currency is used in the UK?|pound
+Pluralize mouse.|mice
+What instrument has pedals and eighty-eight keys?|piano
+Identify the largest living bird.|ostrich
+Whose play features the Prince of Denmark?|Shakespeare
+Where is the Eiffel Tower?|Paris
+Which season precedes winter?|autumn
+Write ten in binary.|1010
+What does a thermometer measure?|temperature
+When does a sundial need light?|daytime
+Name the main ingredient in tofu.|soybeans
+Finish the sequence A B C.|D
+Which organ pumps blood?|heart
+How many seconds in a minute?|60
+Which tree produces acorns?|oak
+Give the square root of 81.|9
+What language is spoken in Brazil?|Portuguese
+Which chess piece moves in an L?|knight
+What is another word for fast?|quick
+Who painted the Mona Lisa?|Leonardo da Vinci
+What does RAM stand for?|random access memory
+Identify the verb in 'birds fly'.|fly
+A school of what swims?|fish
+Which continent contains Nepal?|Asia
+What object points to magnetic north?|compass
+Who wrote Pride and Prejudice?|Jane Austen
+How many cards in a deck without jokers?|52
+Which star is closest to Earth?|Sun
+Name a primary additive color.|blue
+Which sport uses a shuttlecock?|badminton
+What is the chemical formula for table salt?|NaCl
+How many bytes in a kibibyte?|1024""".splitlines()
+
+
 def payload():
     return dict(op="evaluate", cases=(EXAMPLES / "quality-cases.json").read_text(),
                 results=(EXAMPLES / "quality-results.json").read_text())
@@ -34,6 +89,7 @@ class Evaluation(unittest.TestCase):
             self.assertFalse(report["recommended"])
             self.assertIn("Unbound", report["provenance"])
             self.assertEqual(report["pairs"][0]["wins"], 1)
+            self.assertIsNone(report["pairs"][0]["challenger_win_wilson95_excluding_ties"])
             self.assertEqual(report, center.dispatch(payload()))
             policy = center.dispatch(dict(op="evaluate", sample="policy"))
             self.assertEqual(policy["recommended"], [])
@@ -135,7 +191,7 @@ class Evaluation(unittest.TestCase):
                       holdout=dict(samples=["hold"])) for name in ("a","b")],
                       pairs=[dict(decisive=10, wins=10, losses=0, ties=90, difference_points=10, baseline="a", challenger="b",
                                   challenger_win_wilson95_excluding_ties=lab.interval(10, 10))])
-        report["study"] = dict(families_reviewed=True, minimum_gain=5, clusters=[],
+        report["study"] = dict(version=2, sources={"hold": {}}, excluded=[], families_reviewed=True, minimum_gain=5, clusters=[],
                                effective_holdouts=50, objective="raw")
         items, blank, votes = {}, [], []
         for name, held, dev in (("a", 4, 0), ("b", 3, 4)):
@@ -149,20 +205,35 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(result["recommended"], [])
 
     def study(self, *, assisted=False, edited=False, critical=False, numbered=False,
-              reviewed=True, minimum_gain=5, caps=None, engine=0, cents=0):
+              reviewed=True, minimum_gain=5, caps=None, engine=0, cents=0, mode="clean"):
         suite = json.loads(payload()["cases"])
         suite["cases"] = [dict(suite["cases"][0], id=f"q{i}", family=f"f{i}",
                                input=(f"Entry {i}: what day follows Sunday?" if numbered
-                                      else f"Convert {i} meters to centimeters"),
-                               expected="Monday" if numbered else str(i*100),
+                                      else question),
+                               expected="Monday" if numbered else answer,
                                safety_critical=(critical and i == 1), cap_cents=cents,
-                               split="holdout" if i else "development") for i in range(51)]
+                               split="holdout" if i else "development")
+                          for i, (question, answer) in enumerate(q.split("|") for q in QUESTIONS)]
+        sources = {c["id"]: dict(origins=[f"book-{i}"], exposed=False)
+                   for i, c in enumerate(suite["cases"])}
+        if mode == "paraphrases":
+            suite["cases"][41].update(input="What weekday starts a standard work week?", expected="Monday")
+            sources["q41"]["origins"] = ["BOOK-0", "archive"]
+            sources["q42"]["origins"].append("archive")
+        elif mode == "same-source":
+            sources["q41"]["origins"] = ["book-42"]
+        elif mode == "exposed":
+            sources["q41"]["exposed"] = True
+        elif mode == "numeric":
+            for i, case in enumerate(suite["cases"]):
+                case.update(input=f"Convert {i} meters to centimeters", expected=str(i * 100))
         limits = dict(p95_ms=5000, operator_ms=51000, corrections=51,
                       peak_ram_mib=32, context_tokens=100, settled_cents=0)
         key = self.request("freeze", engine, cases=json.dumps(suite), version="study1",
                            metrics=list(lab.METRICS), families_reviewed=reviewed,
                            objective="assisted" if assisted else "raw", minimum_gain=minimum_gain,
-                           limits=dict(limits, **(caps or {})) if assisted else None)["active"]["id"]
+                           limits=dict(limits, **(caps or {})) if assisted else None,
+                           **({} if mode == "missing" else dict(sources=json.dumps(sources))))["active"]["id"]
         samples = json.loads(self.request("download", id=key, file="template")["text"])
         for i, case in enumerate(suite["cases"]):
             for j, variant in enumerate(samples["variants"]):
@@ -221,6 +292,68 @@ class Evaluation(unittest.TestCase):
                          expected="result", split="holdout") for i in range(5)]
         self.assertEqual(lab.family_check(examples)["effective_holdouts"], 1)
 
+    def test_numbered_labels_are_not_holdouts(self):
+        for label in ("Entry {}", "Example #{}.", "Question #{}:"):
+            cases = [dict(id=str(i), input=label.format(i), expected="A",
+                          split="holdout" if i else "development") for i in range(11)]
+            result = lab.family_check(cases)
+            self.assertEqual(result["effective_holdouts"], 0)
+            self.assertEqual(len(result["excluded"]), 10)
+
+    def test_source_groups_and_exposure(self):
+        for engine in (0, 1):
+            for mode, groups, decisive in (("paraphrases", 48, 8), ("same-source", 49, 9),
+                                           ("exposed", 49, 9), ("numeric", 0, 0),
+                                           ("missing", 50, 10), ("clean", 50, 10)):
+                with self.subTest(engine=engine, mode=mode):
+                    report, review, _ = self.study(mode=mode, engine=engine)
+                    self.assertEqual(report["study"]["effective_holdouts"], groups)
+                    self.assertEqual(report["pairs"][0]["decisive"], decisive)
+                    self.assertEqual(review["recommended"], ["candidate"] if mode == "clean" else [])
+                    if mode != "clean":
+                        self.assertIsNone(report["pairs"][0]["challenger_win_wilson95_excluding_ties"])
+                        self.assertIsNone(report["variants"][1]["automatic_holdout_wilson95"])
+                    if mode == "paraphrases":
+                        self.assertEqual(report["study"]["excluded"], ["q41", "q42"])
+                        repeat = self.request("repeat", engine, id=report["run_id"])
+                        self.assertEqual(repeat["active"]["study"], report["study"])
+
+    def test_rewording_and_changed_key_do_not_create_independence(self):
+        cases = [
+            dict(id="a", input="What day follows Sunday?", expected="Monday", split="development"),
+            dict(id="b", input="Which day follows Sunday?", expected="MONDAY", split="holdout"),
+            dict(id="c", input="Trial 7: What day follows Sunday?", expected="Tuesday", split="holdout"),
+        ]
+        self.assertEqual(lab.family_check(cases)["excluded"], ["b", "c"])
+
+    def test_source_map_validation_and_binding(self):
+        suite = lab.freeze(json.loads(payload()["cases"]), "v1", [])
+        sources = {c["id"]: dict(origins=[c["family"]], exposed=False) for c in suite["cases"]}
+        for bad in ({}, dict(sources, extra={}), dict(sources, **{"case-1": dict(origins=[], exposed=False)}),
+                    dict(sources, **{"case-1": dict(origins=["a"], exposed=0)}),
+                    dict(sources, **{"case-1": dict(origins=["A", "a"], exposed=False)})):
+            with self.assertRaises(lab.Invalid):
+                lab.bind(suite, sources=bad)
+        design = lab.bind(suite, sources=sources)
+        design["study"]["sources"]["case-1"]["origins"] = ["other"]
+        with self.assertRaises(lab.Invalid):
+            lab.check_design(suite, design)
+
+    def test_old_review_is_descriptive_without_rewriting(self):
+        suite = lab.freeze(json.loads(payload()["cases"]), "v1", [])
+        design = lab.bind(suite, families_reviewed=True)
+        study = design["study"]
+        study["version"] = 1
+        del study["sources"], study["excluded"]
+        key = suite["run_id"] = lab.digest(design)[:32]
+        lab.check_design(suite, design)
+        review = dict(recommended=["candidate"], reason="Old advice")
+        record = dict(created="yesterday", practice=False, suite=suite, design=design, review=review)
+        active = evaluation.summary({key: record}, key)["active"]
+        self.assertFalse(active["review"]["recommended"])
+        self.assertEqual(review["recommended"], ["candidate"])
+        self.assertFalse(lab.decision(dict(study=study), {}, {}, [])[0])
+
     def test_assisted_workflow_limits_and_distinct_histories(self):
         _, review, history = self.study(assisted=True, edited=True)
         self.assertEqual(review["recommended"], ["candidate"])
@@ -262,7 +395,7 @@ class Evaluation(unittest.TestCase):
         def choose(a=3, b=4, unsupported=0):
             return lab.decision(verdict, dict(a=a,b=b), dict(a=0,b=unsupported), [])[0]
         self.assertFalse(choose())  # Historical report without a frozen objective
-        verdict["study"] = dict(families_reviewed=True, minimum_gain=5, clusters=[],
+        verdict["study"] = dict(version=2, sources={"hold": {}}, excluded=[], families_reviewed=True, minimum_gain=5, clusters=[],
                                 effective_holdouts=50, objective="raw")
         self.assertEqual(choose(), ["b"])
         self.assertFalse(choose(b=3))

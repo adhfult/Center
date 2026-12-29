@@ -39,17 +39,22 @@ def compare(suite, samples):
         return reports[0]
 
 
-def freeze(cases, run, dataset_version, metric, objective, families_reviewed, minimum_gain, **caps):
+def freeze(cases, run, dataset_version, metric, objective, families_reviewed, minimum_gain, sources=None, **caps):
     if objective == "assisted":
         metric = list(lab.METRICS)
     suite = lab.freeze(load(cases), dataset_version, metric)
     limits = {k: n for k, n in caps.items() if n is not None}
-    design = lab.bind(suite, objective, families_reviewed, limits or None, minimum_gain)
-    if design["study"]["clusters"]:
-        print("Similar cases detected. No suggestion until deduplicated in a new run.",
-              design["study"]["clusters"])
-    if not families_reviewed:
-        print("Source families unchecked. Descriptive results only.")
+    origins = load(sources) if sources is not None else None
+    lab.require(sources is None or isinstance(origins, dict), "Supply a JSON source map.")
+    design = lab.bind(suite, objective, families_reviewed, limits or None, minimum_gain, origins)
+    study = design["study"]
+    if warning := lab.source_warning(study):
+        print("Descriptive only.", warning)
+    print("Held-out groups:", study["effective_holdouts"])
+    if study["excluded"]:
+        print("Excluded holdouts:", study["excluded"])
+    if study["clusters"]:
+        print("Related cases:", study["clusters"])
     compare(suite, lab.template(suite, probe=True))
     run.mkdir(mode=0o700)
     save(run / "cases.json", suite)
@@ -130,6 +135,8 @@ def main():
         if name == "freeze":
             sub.add_argument("--dataset-version", default="v1")
             sub.add_argument("--objective", choices=("raw", "assisted"), default="raw")
+            sub.add_argument("--sources", type=Path,
+                             help="JSON map of case IDs to origins and prior exposure. Required for suggestions.")
             sub.add_argument("--families-reviewed", action="store_true",
                              help="Attest that independent source families were checked.")
             sub.add_argument("--minimum-gain", type=int, default=5,

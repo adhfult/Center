@@ -36,7 +36,7 @@
   border-radius: 10px;
   overflow-wrap: anywhere;
 }
-.experiment .studyCriteria [role='alert'] {
+.experiment .studyCriteria .sourceWarning {
   border-inline-start: 3px solid currentColor;
   padding-inline-start: 12px;
 }

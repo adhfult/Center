@@ -61,14 +61,57 @@ export async function testExperiment(page) {
   const assisted = await file('Download template')
   assert.equal(assisted.variants[0].samples[0].operator_ms, null)
   await click('Score practice answers')
-  await page.getByText(/Limits exceeded or unmeasured · Operator time/).first().waitFor()
+  await page
+    .getByText(/Limits exceeded or unmeasured · Operator time/)
+    .first()
+    .waitFor()
   const report = await file('Download score report')
   assert.equal(report.study.objective, 'assisted')
   assert.equal(report.study.limits.operator_ms, 1199)
   assert.equal(report.variants[0].operator_ms, 1200)
   await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth)
+  const cases = await file('Download cases')
+  for (const key of ['run_id', 'dataset_version', 'metrics']) delete cases[key]
+  await field('Compare answers').selectOption('raw')
+  await field('Dataset').selectOption('local')
+  await page.getByLabel(/Version 2 cases/).setInputFiles({
+    name: 'cases.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(cases)),
+  })
+  const sources = await file('Download blank source map')
+  assert.equal(Object.keys(sources).length, 12)
+  for (const [id, value] of Object.entries(sources)) {
+    assert.deepEqual(value, { origins: [], exposed: null })
+    Object.assign(value, { origins: ['document-' + id], exposed: false })
+  }
+  sources['case-4'].origins.push('document-case-1')
+  const mapField = page.getByLabel(/Source map/)
+  const reviewed = page.getByLabel(/I checked the origins/)
+  const mapFile = {
+    name: 'sources.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(sources)),
+  }
+  await mapField.setInputFiles(mapFile)
+  await reviewed.check()
+  await page.getByLabel(/Version 2 cases/).setInputFiles({
+    name: 'revised.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(cases)),
+  })
+  assert.equal(await mapField.inputValue(), '')
+  assert.equal(await reviewed.isChecked(), false)
+  await reviewed.check()
+  await mapField.setInputFiles(mapFile)
+  assert.equal(await reviewed.isChecked(), false)
+  await reviewed.check()
+  await click('Freeze new run')
+  await page.getByText('Excluded from pairs · case-4').waitFor()
+  await page.getByText(/Holdouts overlap development/).waitFor()
+  await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth)
   await page.setViewportSize(start)
   // Leave the old quick-comparison test independent of the selected saved report.
   await field('Saved runs').selectOption('')
-  await page.getByText(/Scored · 12 cases/).waitFor({ state: 'hidden' })
+  await page.getByText(/Collecting · 12 cases/).waitFor({ state: 'hidden' })
 }

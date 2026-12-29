@@ -340,6 +340,24 @@ def lab():
     row = json.loads(compare("evaluate", "first/cases.json", "results", "--json"))["variants"][1]
     assert row["all"]["workflow_completed"] == 11 and row["reason"] == "workflow incomplete"
     report = json.loads((work / "first/report.json").read_text())
+    assert report["variants"][1]["automatic_holdout_wilson95"] is None
+    assert report["pairs"][0]["challenger_win_wilson95_excluding_ties"] is None
+    # Positive control using independent synthetic origins. Changing only one
+    # exposure flag must suppress both intervals in an otherwise identical run.
+    sources = {c["id"]: dict(origins=[c["family"]], exposed=False)
+               for c in fixture("quality-cases")["cases"]}
+    for run, exposed in (("leaked", True), ("reviewed", False)):
+        sources["case-2"]["exposed"] = exposed
+        (work / "sources").write_text(json.dumps(sources))
+        script("lab", "freeze", DEMO / "quality-cases.json", run,
+               "--sources", "sources", "--families-reviewed")
+        (work / "results").write_text(json.dumps(collect(run)))
+        script("lab", "score", run, "results")
+        report = json.loads((work / run / "report.json").read_text())
+        if exposed:
+            assert report["study"]["excluded"] == ["case-2"]
+            assert report["variants"][1]["automatic_holdout_wilson95"] is None
+            assert report["pairs"][0]["challenger_win_wilson95_excluding_ties"] is None
     assert 0 < report["variants"][1]["automatic_holdout_wilson95"][0] < 1
     assert report["pairs"][0]["challenger_win_wilson95_excluding_ties"][0] < 0.5
     votes = json.loads((work / "first/ballot.json").read_text())

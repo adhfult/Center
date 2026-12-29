@@ -45,6 +45,9 @@ const exampleCaps = {
   peak_ram_mib: 128,
 }
 type Study = {
+  version: number
+  sources?: Record<string, { origins: string[]; exposed: boolean }> | null
+  excluded?: string[]
   objective: 'raw' | 'assisted'
   limits: Record<Cap, number> | null
   minimum_gain: number
@@ -52,7 +55,7 @@ type Study = {
   clusters: string[][]
   effective_holdouts: number
 }
-function Criteria({ study }: { study: Study }) {
+function Criteria({ study, warning }: { study: Study; warning: string | null }) {
   return (
     <div className="studyCriteria stack">
       <strong>
@@ -60,19 +63,28 @@ function Criteria({ study }: { study: Study }) {
         {study.minimum_gain} percentage points
       </strong>
       <p>
-        {study.effective_holdouts} held-out groups after checking for similar questions.{' '}
-        {study.families_reviewed
-          ? 'Source families checked by the operator.'
-          : 'Source families unchecked. This run cannot suggest a choice.'}
+        {study.effective_holdouts} held-out groups after exclusions.{' '}
+        {study.sources && study.families_reviewed && 'Source map reviewed by the operator.'}
       </p>
-      {study.clusters.length > 0 && (
-        <div role="alert">
-          <b>Similar questions found. This run is descriptive only.</b>
-          <p>Check these case IDs. Keep one example per source family, then freeze a new run.</p>
+      {warning && (
+        <div role="status" className="sourceWarning">
+          <b>Descriptive only</b>
+          <p>{warning}</p>
+          {!!study.excluded?.length && <p>Excluded from pairs · {study.excluded.join(', ')}</p>}
           {study.clusters.map((ids) => (
-            <p key={ids[0]}>{ids.join(', ')}</p>
+            <p key={ids[0]}>Related cases · {ids.join(', ')}</p>
           ))}
         </div>
+      )}
+      {study.sources && (
+        <details>
+          <summary>Frozen origins for {Object.keys(study.sources).length} cases</summary>
+          {Object.entries(study.sources).map(([id, row]) => (
+            <p key={id}>
+              {id} · {row.origins.join(', ')} · {row.exposed ? 'Previously exposed' : 'Unseen'}
+            </p>
+          ))}
+        </details>
       )}
       {study.limits && (
         <details>
@@ -163,8 +175,16 @@ type Review = {
 }
 const interval = (bounds: number[]) => bounds.map((n) => (100 * n).toFixed(1) + '%').join(' to ')
 
-function Results({ result, review }: { result: Report; review?: Review }) {
-  const picks = result.study ? review?.recommended || [] : []
+function Results({
+  result,
+  review,
+  independent = false,
+}: {
+  result: Report
+  review?: Review
+  independent?: boolean
+}) {
+  const picks = independent ? review?.recommended || [] : []
   const raw = result.study?.objective === 'raw'
   const measure = raw ? 'first answers' : 'final answers'
   return (
@@ -181,7 +201,7 @@ function Results({ result, review }: { result: Report; review?: Review }) {
           <p>{review?.reason || result.advisory}</p>
           <p>
             {result.suite} · {result.unique_inputs} unique inputs · {result.holdout_families}{' '}
-            held-out groups
+            declared holdout families
           </p>
         </div>
       </div>
@@ -191,8 +211,7 @@ function Results({ result, review }: { result: Report; review?: Review }) {
             {pair.challenger} compared with {pair.baseline} · {measure}
           </strong>
           <p>
-            {pair.wins} won · {pair.losses} lost · {pair.ties} tied · {pair.unscored} awaiting
-            review
+            {pair.wins} won · {pair.losses} lost · {pair.ties} tied · {pair.unscored} unscored
           </p>
           <p>
             {pair.decisive} decisive {pair.decisive === 1 ? 'pair' : 'pairs'} ·{' '}
@@ -201,11 +220,11 @@ function Results({ result, review }: { result: Report; review?: Review }) {
               : pair.difference_points + ' percentage points in verified answers'}
           </p>
           <small>
-            {pair.challenger_win_wilson95_excluding_ties
+            {independent && pair.challenger_win_wilson95_excluding_ties
               ? 'Challenger win rate among decisive pairs, 95% interval · ' +
                 interval(pair.challenger_win_wilson95_excluding_ties)
-              : result.study?.clusters.length
-                ? 'Interval withheld because some cases may share a source.'
+              : !independent
+                ? 'Intervals require independent, reviewed sources.'
                 : 'No decisive pairs to estimate a win rate.'}
           </small>
         </div>
@@ -287,7 +306,7 @@ function Results({ result, review }: { result: Report; review?: Review }) {
                 )}
               </div>
             )}
-            {v.automatic_holdout_wilson95 && (
+            {independent && v.automatic_holdout_wilson95 && (
               <small>
                 Automatic verification of held-out {measure}, 95% interval ·{' '}
                 {interval(v.automatic_holdout_wilson95)}
@@ -468,6 +487,7 @@ type Workspace = {
     cases: number
     metrics: string[]
     study?: Study
+    source_warning: string | null
     configurations: (Report['configurations'][number] & { id: string; skill: string })[]
     report?: Report
     review?: Review
@@ -653,6 +673,8 @@ function Ballot() {
 export function Lab() {
   const [workspace, show] = useState<Workspace>({ runs: [], history: [] })
   const [practice, choose] = useState(true)
+  const [caseRevision, replaceCases] = useState(0)
+  const [reviewed, attest] = useState(false)
   const [assisted, setAssisted] = useState(false)
   const [error, fail] = useState('')
   const [busy, wait] = useState(true)
@@ -681,6 +703,8 @@ export function Lab() {
       if (file)
         fields[file.has('votes') ? 'votes' : file.has('results') ? 'results' : 'cases'] =
           await read(file.get('votes') ?? file.get('results') ?? file.get('cases'))
+      const sources = file?.get('sources')
+      if (sources instanceof File && sources.name) fields.sources = await read(sources)
       const body = { op: 'experiment', action, ...fields }
       if (new TextEncoder().encode(JSON.stringify(body)).length > limit) throw Error(tooLarge)
       if (action === 'download') {
@@ -691,6 +715,16 @@ export function Lab() {
       fail((err as Error).message)
     } finally {
       wait(false)
+    }
+  }
+  async function sourceTemplate(form: HTMLFormElement) {
+    fail('')
+    try {
+      const { cases } = JSON.parse(await read(new FormData(form).get('cases')))
+      const rows = cases.map(({ id }: { id: string }) => [id, { origins: [], exposed: null }])
+      download('sources.json', JSON.stringify(Object.fromEntries(rows), null, 2))
+    } catch {
+      fail('Choose a valid version 2 cases file to create the source map.')
     }
   }
   const save = (file: string) => submit('download', { id: active?.id, file })
@@ -733,7 +767,10 @@ export function Lab() {
                 aria-label="Dataset"
                 disabled={busy}
                 value={practice ? 'practice' : 'local'}
-                onChange={(e) => choose(e.target.value === 'practice')}
+                onChange={(e) => {
+                  choose(e.target.value === 'practice')
+                  attest(false)
+                }}
               >
                 <option value="practice">Practice with invented results</option>
                 <option value="local">Import my own cases</option>
@@ -755,7 +792,17 @@ export function Lab() {
               name="Version 2 cases"
               hint="Include the exact model build, prompt revision, skill revision, settings and price basis. Keep one source family per held-out case."
             >
-              <input type="file" name="cases" accept=".json" required disabled={busy} />
+              <input
+                type="file"
+                name="cases"
+                accept=".json"
+                required
+                disabled={busy}
+                onChange={() => {
+                  replaceCases((n) => n + 1)
+                  attest(false)
+                }}
+              />
             </Field>
           )}
           <div className="two">
@@ -824,11 +871,48 @@ export function Lab() {
             </div>
           )}
           {!practice && (
-            <label>
-              <input type="checkbox" name="families" disabled={busy} /> I checked that held-out
-              questions come from independent sources and share no examples or paraphrases with
-              development. Leave unchecked for a descriptive comparison.
-            </label>
+            <div className="studyCriteria stack">
+              <strong>Check source independence</strong>
+              <p>
+                For a suggestion, choose your cases above and download a blank map. Give each case
+                one or more short origin IDs. Reuse IDs for shared documents, paraphrases and
+                templates. Set exposed to true for examples seen during tuning, otherwise false.
+              </p>
+              <code>{'{"case-1": {"origins": ["book-a", "topic-b"], "exposed": false}}'}</code>
+              <div className="actions">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={(e) => sourceTemplate(e.currentTarget.form!)}
+                >
+                  Download blank source map
+                </button>
+              </div>
+              <Field name="Source map" hint="Omit for descriptive results only.">
+                <input
+                  key={caseRevision}
+                  type="file"
+                  name="sources"
+                  accept=".json"
+                  disabled={busy}
+                  onChange={() => attest(false)}
+                />
+              </Field>
+              <label>
+                <input
+                  type="checkbox"
+                  name="families"
+                  disabled={busy}
+                  checked={reviewed}
+                  onChange={(e) => attest(e.target.checked)}
+                />{' '}
+                I checked the origins and confirmed the holdouts were kept separate from tuning.
+              </label>
+              <small>
+                Text checks can miss paraphrases. Related or exposed holdouts block suggestions,
+                even if the reviewer rates every answer highly.
+              </small>
+            </div>
           )}
           <small>
             Saving a run keeps plaintext inputs, submitted answers and ratings in this workspace and
@@ -887,7 +971,7 @@ export function Lab() {
                   </button>
                 </div>
                 {active.study ? (
-                  <Criteria study={active.study} />
+                  <Criteria study={active.study} warning={active.source_warning} />
                 ) : (
                   <p>Historical comparison only. Freeze a new run to choose an objective.</p>
                 )}
@@ -997,7 +1081,11 @@ export function Lab() {
                 )}
                 {active.report && (
                   <>
-                    <Results result={active.report} review={active.review} />
+                    <Results
+                      result={active.report}
+                      review={active.review}
+                      independent={active.source_warning === null}
+                    />
                     <div className="actions">
                       <button disabled={busy} onClick={() => save('report')}>
                         Download score report

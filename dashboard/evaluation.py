@@ -127,11 +127,14 @@ def summary(runs, active):
     if selection:
         suite = selection["suite"]
         review = selection.get("review")
-        if review and "design" not in selection:
-            review = dict(review, recommended=[], reason="Historical comparison only. Freeze a new objective.")
+        study = selection.get("design", {}).get("study")
+        warning = ("Practice uses invented answers and cannot suggest a choice."
+                   if selection["practice"] else lab.source_warning(study))
+        if review and warning and review.get("recommended"):
+            review = dict(review, recommended=[], reason=warning)
         response["active"] = dict(id=active, sha256=lab.digest(suite), cases=len(suite["cases"]),
                                   configurations=suite["configurations"], metrics=suite["metrics"],
-                                  study=selection.get("design", {}).get("study"),
+                                  study=study, source_warning=warning,
                                   report=selection.get("report"), review=review)
     return response
 
@@ -162,7 +165,7 @@ def handle(center, data, lock, problem):
               "repeat": ["id"], "download": ["id", "file"], "practice": ["id"],
               "score": ["id", "results"], "review": ["id", "votes", "reviewer"]}
     if action == "freeze":
-        fields[action] += [k for k in ("objective", "families_reviewed", "limits", "minimum_gain")
+        fields[action] += [k for k in ("objective", "families_reviewed", "limits", "minimum_gain", "sources")
                            if k in data]
     mutate = action in ("freeze", "repeat", "practice", "score", "review")
     lab.require(action in fields and set(data) == {"op", "action", *fields[action],
@@ -191,8 +194,11 @@ def handle(center, data, lock, problem):
             practice = data["cases"] == "practice"
             source = ((EXAMPLES / "quality-cases.json").read_bytes() if practice else data["cases"])
             suite = lab.freeze(lab.parse(source), data["version"], data["metrics"])
+            sources = lab.parse(data["sources"]) if "sources" in data else None
+            lab.require("sources" not in data or (not practice and isinstance(sources, dict)),
+                        "Supply a source map for imported cases only.")
             design = lab.bind(suite, data.get("objective", "raw"), data.get("families_reviewed", False),
-                              data.get("limits"), data.get("minimum_gain", 5))
+                              data.get("limits"), data.get("minimum_gain", 5), sources)
         else:
             source = previous["suite"]
             practice = previous["practice"]
@@ -201,7 +207,7 @@ def handle(center, data, lock, problem):
                                source["dataset_version"], source["metrics"])
             old = previous.get("design", {}).get("study", {})
             design = lab.bind(suite, **{k: old[k] for k in
-                              ("objective", "families_reviewed", "limits", "minimum_gain") if k in old})
+                              ("objective", "families_reviewed", "limits", "minimum_gain", "sources") if k in old})
         evaluate(suite, lab.template(suite, probe=True))
         key = suite["run_id"]
         previous = None

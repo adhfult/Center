@@ -48,7 +48,26 @@ def design_id(suite, design=None):
     return digest(dict(suite=source, study=design["study"]))
 
 
-def family_check(cases):
+def source_map(cases, sources):
+    if sources is None:
+        return None
+    require(isinstance(sources, dict) and set(sources) == {c["id"] for c in cases},
+            "Supply source records for every case ID exactly once, with no extra IDs.")
+    result = {}
+    for key, row in sources.items():
+        require(isinstance(row, dict) and set(row) == {"origins", "exposed"}
+                and type(row["exposed"]) is bool and isinstance(row["origins"], list)
+                and 1 <= len(row["origins"]) <= 16 and all(
+                    isinstance(tag, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", tag)
+                    for tag in row["origins"]),
+                "Each source record needs 1–16 short origin IDs and true or false for exposed.")
+        tags = sorted({tag.lower() for tag in row["origins"]})
+        require(len(tags) == len(row["origins"]), "List each origin once per case.")
+        result[key] = dict(origins=tags, exposed=row["exposed"])
+    return result
+
+
+def family_check(cases, sources=None):
     """Flag repeated templates and high word overlap. Never infer independence."""
     groups = list(range(len(cases)))
 
@@ -58,45 +77,73 @@ def family_check(cases):
             i = groups[i]
         return i
 
-    seen, index = {}, {}
+    seen, previous, empty = {}, [], set()
+
+    def connect(i, key):
+        if key in seen:
+            groups[root(i)] = root(seen[key])
+        seen[key] = i
+
     for i, case in enumerate(cases):
         raw = " ".join(unicodedata.normalize("NFKC", case["input"]).casefold().split())
         tag = r"(?:entry|case|item|example|question|prompt|sample|trial|row|id)"
         text = re.sub(rf"^(?:{tag} *#? *\d+\b|#?\d+ *[:.)](?= )) *[:.)-]? *", "", raw)
         text = re.sub(rf" (?:{tag} *#?|#) *\d+\W*$", "", text)
         text = re.sub(r"(?<=[?!.]) +[\[(]?\d+[\])]?[\.:;]?$", "", text)
-        words = re.findall(r"\w+", text)
-        # A changing number may be part of the problem. Preserve it for
-        # arithmetic and different references, even in otherwise similar tasks.
-        template = (tuple(words), case["expected"])
-        if words:
-            if template in seen:
-                groups[root(i)] = root(seen[template])
-            seen[template] = i
+        # Changing a number or answer key cannot establish independence.
+        words = tuple(re.findall(r"[^\W_]+", re.sub(r"\d+", "0", text)))
+        if not words:
+            # Numbered labels alone are not distinct questions.
+            empty.add(case["id"])
+        connect(i, ("template", words))
+        if "family" in case:
+            family = unicodedata.normalize("NFKC", case["family"]).casefold().strip()
+            connect(i, ("family", family))
+        if sources:
+            for tag in sources[case["id"]]["origins"]:
+                connect(i, ("origin", tag))
         terms = frozenset(words)
         if len(terms) >= 4:
-            key = (case["expected"], tuple(re.findall(r"\d+", text)))
-            previous = index.setdefault(key, [])
-            for j, other in previous:
-                if 10 * min(len(terms), len(other)) < 8 * max(len(terms), len(other)):
+            reference = " ".join(unicodedata.normalize("NFKC", case["expected"]).casefold().split())
+            for j, other, answer in previous:
+                threshold = 6 if answer == reference else 8
+                if 10 * min(len(terms), len(other)) < threshold * max(len(terms), len(other)):
                     continue
-                if 10 * len(terms & other) >= 8 * len(terms | other):
+                if 10 * len(terms & other) >= threshold * len(terms | other):
                     groups[root(i)] = root(j)
-            previous.append((i, terms))
+            previous.append((i, terms, reference))
 
     members = {}
     for i, case in enumerate(cases):
         members.setdefault(root(i), []).append(case)
-    clusters, effective = [], 0
+    clusters, excluded, effective = [], [], 0
     for group in members.values():
-        if any(c["split"] == "holdout" for c in group):
-            effective += int(all(c["split"] == "holdout" for c in group))
-            if len(group) > 1:
-                clusters.append([c["id"] for c in group])
-    return dict(clusters=clusters, effective_holdouts=effective)
+        held = [c["id"] for c in group if c["split"] == "holdout"]
+        if not held:
+            continue
+        if len(group) > 1:
+            clusters.append([c["id"] for c in group])
+        if (len(held) < len(group) or empty.intersection(held)
+                or (sources and any(sources[k]["exposed"] for k in held))):
+            excluded.extend(held)
+        else:
+            effective += 1
+    return dict(clusters=clusters, excluded=excluded, effective_holdouts=effective)
 
 
-def bind(suite, objective="raw", families_reviewed=False, limits=None, minimum_gain=5):
+def source_warning(study):
+    if not study or study.get("version") != 2:
+        return "Historical comparison only. Freeze a new run with source records."
+    if study["excluded"]:
+        return "Holdouts overlap development, were exposed or lack usable question text. Use fresh, unseen sources."
+    if study["clusters"]:
+        return "Related cases found. Keep one holdout per source group and freeze a new run."
+    if not study["sources"] or not study["families_reviewed"]:
+        return "Freeze a complete source map and confirm independent holdouts before collection."
+    return None
+
+
+def bind(suite, objective="raw", families_reviewed=False, limits=None, minimum_gain=5, sources=None):
     require(objective in ("raw", "assisted") and type(families_reviewed) is bool,
             "Choose a comparison objective and check source families.")
     require(type(minimum_gain) is int and 5 <= minimum_gain <= 100,
@@ -108,8 +155,9 @@ def bind(suite, objective="raw", families_reviewed=False, limits=None, minimum_g
                 "Set all six workflow limits as whole numbers from 0 to 1 trillion.")
     else:
         require(limits is None, "Choose assisted workflows to set workflow limits.")
-    study = dict(version=1, objective=objective, families_reviewed=families_reviewed,
-                 minimum_gain=minimum_gain, limits=limits, **family_check(suite["cases"]))
+    sources = source_map(suite["cases"], sources)
+    study = dict(version=2, objective=objective, families_reviewed=families_reviewed, sources=sources,
+                 minimum_gain=minimum_gain, limits=limits, **family_check(suite["cases"], sources))
     design = dict(study=study, nonce=secrets.token_hex(16))
     # Commit to the separate measurement design without changing native v2.
     suite["run_id"] = digest(design)[:32]
@@ -118,7 +166,7 @@ def bind(suite, objective="raw", families_reviewed=False, limits=None, minimum_g
 
 def check_design(suite, design):
     if design is not None:
-        require(design["study"]["version"] == 1 and suite["run_id"] == digest(design)[:32],
+        require(design["study"]["version"] in (1, 2) and suite["run_id"] == digest(design)[:32],
                 "Frozen objective or limits changed. Start a new run.")
 
 
@@ -195,21 +243,22 @@ def interval(successes, n):
 
 
 def enrich(report, samples):
+    independent = source_warning(report.get("study")) is None
     for pair in report["pairs"]:
         decisive = pair["wins"] + pair["losses"]
         graded = decisive + pair["ties"]
         pair["decisive"] = decisive
         pair["difference_points"] = round(100 * (pair["wins"] - pair["losses"]) / graded, 2) if graded else None
-        pair["challenger_win_wilson95_excluding_ties"] = interval(pair["wins"], decisive)
+        pair["challenger_win_wilson95_excluding_ties"] = interval(pair["wins"], decisive) if independent else None
     for row, variant in zip(report["variants"], samples["variants"], strict=True):
         row["peak"] = {name: str(max(s[name] for s in variant["samples"])) for name in METRICS
                        if all(s.get(name) is not None for s in variant["samples"])}
     return report
 
 
-def grouped_pairs(suite, report, clusters):
+def grouped_pairs(suite, report, clusters, excluded):
     """Show at most one vote per flagged group. Mixed outcomes stay unresolved."""
-    holdout = {c["id"] for c in suite["cases"] if c["split"] == "holdout"}
+    holdout = {c["id"] for c in suite["cases"] if c["split"] == "holdout"} - set(excluded)
     manual = {c["id"] for c in suite["cases"] if c["human_review"]}
     groups = [set(group) for group in clusters if set(group) <= holdout]
     groups.extend({k} for k in holdout.difference(*clusters))
@@ -256,14 +305,11 @@ def scored(suite, samples, evaluate, design=None):
                 "Use matching Center releases to verify first answers.")
         report["study"] = study
         selected = first if raw else report
-        if study["clusters"]:
-            grouped_pairs(suite, selected, study["clusters"])
+        if study["clusters"] or study.get("excluded"):
+            grouped_pairs(suite, selected, study["clusters"], study.get("excluded", []))
         report["pairs"] = selected["pairs"]
     enrich(report, samples)
     if design:
-        if study["clusters"]:
-            for pair in report["pairs"]:
-                pair["challenger_win_wilson95_excluding_ties"] = None
         for row, initial, measured in zip(report["variants"], first["variants"],
                                            samples["variants"], strict=True):
             row.update(first_verified=initial["holdout"]["verified"],
@@ -284,7 +330,7 @@ def scored(suite, samples, evaluate, design=None):
     gradable = sum(c["split"] == "holdout" and not c["human_review"] for c in suite["cases"])
     for row in report["variants"]:
         verified = row["first_verified"] if raw else row["holdout"]["verified"]
-        row["automatic_holdout_wilson95"] = (None if design and study["clusters"]
+        row["automatic_holdout_wilson95"] = (None if source_warning(study)
                                                else interval(verified, gradable))
     ballot, items = [], {}
     for variant in samples["variants"]:
@@ -314,12 +360,11 @@ def decision(report, means, unsupported, invalid):
     if invalid:
         return [], "Disputed answer key. Correct the cases and start a new run."
     study = report.get("study")
-    if not study:
-        return [], "Historical comparison only. Freeze a new objective before collection."
-    if study["clusters"]:
-        return [], "Similar questions may share a source. Remove repetitions and freeze a new run."
-    if not study["families_reviewed"] or study["effective_holdouts"] < 10:
-        return [], "Require ten independent held-out families reviewed before collection."
+    warning = source_warning(study)
+    if warning:
+        return [], warning
+    if study["effective_holdouts"] < 10:
+        return [], "Require ten independent held-out groups reviewed before collection."
     if report["kind"] != "quality" or len(report["variants"]) != 2:
         return [], "Descriptive comparison only. Use two configurations for a quality trial."
     if any(v["reason"] != "review required" for v in report["variants"]):
