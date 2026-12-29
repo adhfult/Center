@@ -58,7 +58,7 @@
   align-self: start;
   min-width: 0;
 }
-.landingView[aria-hidden="true"] {
+.landingView[aria-hidden='true'] {
   visibility: hidden;
   max-height: 0;
   overflow: clip;
@@ -106,8 +106,22 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(240px, 22vw);
 }
+/* The grid owns both column widths. Do not measure the entire timeline
+   and every task option to find a new intrinsic width on each switch. */
+.withInspector > .inspector,
+.withInspector > main {
+  contain: inline-size layout style;
+}
+/* Keep the bounded sticky history on its own layer while the timeline
+   repaints. On small screens the inspector scrolls with the page. */
+@media (min-width: 1351px) {
+  .withInspector > .inspector {
+    transform: translateZ(0);
+  }
+}
 .withInspector main {
   min-width: 0;
+  width: 100%;
 }
 @media (max-width: 1350px) {
   .withInspector {
@@ -119,9 +133,6 @@
     max-height: 36vh;
     width: calc(100% - 32px);
     margin: 16px;
-  }
-  .withInspector main {
-    width: 100%;
   }
 }
 @media (prefers-reduced-motion: reduce) {

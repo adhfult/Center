@@ -363,7 +363,18 @@ try {
         results.push(Date.now() - t0)
       }
       assert.equal(await page.getByLabel('Follow task').inputValue(), 'east')
-      await click('Close activity')
+      const follow = page.getByRole('combobox', { name: 'Follow task' })
+      const panel = page.getByRole('region', { name: 'Activity inspector' })
+      assert.equal(await follow.locator('option').count(), 500)
+      await follow.press('End')
+      assert.equal(
+        await follow.inputValue(),
+        await follow.locator('option').last().getAttribute('value'),
+      )
+      await follow.selectOption('test1')
+      await panel.getByText('No records yet.').waitFor()
+      const panelWidth = await panel.evaluate((el) => el.offsetWidth)
+      const timelineWidth = await page.locator('main').evaluate((el) => el.offsetWidth)
       // Both landing views have been visited. The inactive view must never be
       // actionable, or serve an old summary once the workspace changes.
       const heading = async (name) => {
@@ -391,6 +402,9 @@ try {
       await timeline.waitFor()
       await page.goForward()
       await heading('Overview')
+      assert.equal(await panel.evaluate((el) => el.offsetWidth), panelWidth)
+      assert.equal(await page.locator('main').evaluate((el) => el.offsetWidth), timelineWidth)
+      assert.equal(await follow.inputValue(), 'test1')
       const update = await json(dir + '/test1.json')
       update.spec.goal = 'Updated while away'
       await writeFile(dir + '/test1.json', JSON.stringify(update))
@@ -405,6 +419,8 @@ try {
         await page.locator('.refresh:disabled').waitFor({ state: 'detached' })
       }
       await reload()
+      assert.equal(await follow.inputValue(), 'test1')
+      assert.equal(await follow.locator('option:checked').textContent(), 'Updated while away')
       await projects.click()
       await heading('Projects')
       await page.locator('.workNode').getByText('Updated while away', { exact: true }).waitFor()
@@ -428,15 +444,21 @@ try {
           .getByRole('combobox', { name: 'Go to page' })
           .evaluate((el) => parseFloat(getComputedStyle(el).paddingRight) >= 28),
       )
+      assert.equal(await follow.inputValue(), 'test1')
+      assert(
+        await panel.evaluate((el) => el.clientWidth >= 270 && el.scrollWidth <= el.clientWidth),
+      )
       if (backend === 'blood')
-        await page.screenshot({ path: base + '/target/dashboard-projects-large-mobile.png' })
+        await page.screenshot({ path: base + '/target/activity-large-mobile.png' })
       await writeFile(dir + '/test1.json', '{}')
       await reload()
       await page.getByRole('heading', { name: 'Workspace needs attention' }).waitFor()
-      assert.equal(await page.locator('.landingView,.workNode,.attention').count(), 0)
+      assert.equal(await page.locator('.landingView,.workNode,.attention,.inspector').count(), 0)
       await writeFile(dir + '/test1.json', JSON.stringify(update))
       await reload()
       await page.locator('.workNode').nth(23).waitFor()
+      await click('Close activity')
+      assert.equal(await panel.count(), 0)
       assert.deepEqual(errors, [])
       console.log(backend, 'warm project navigation ms', results)
     } finally {

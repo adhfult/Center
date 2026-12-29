@@ -405,6 +405,38 @@ function LandingView({ active, View }: { active: boolean; View: typeof ProjectTi
   )
 }
 
+// Only the old and new routes need to update their icons and active states.
+const PageLink = memo(function PageLink({
+  name,
+  active,
+  count,
+  go,
+}: {
+  name: Page
+  active: boolean
+  count: number
+  go: (page: Page) => void
+}) {
+  const Icon = pages[name]
+  return (
+    <a
+      title={name}
+      aria-label={name}
+      aria-current={active ? 'page' : undefined}
+      href={'#' + slugs[name]}
+      onClick={(e) => {
+        if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+        e.preventDefault()
+        go(name)
+      }}
+    >
+      <Icon />
+      <span>{name}</span>
+      {!!count && <b>{count}</b>}
+    </a>
+  )
+})
+
 function App() {
   const [page, setPage] = useState<Page>(currentPage)
   const [data, setData] = useState<Workspace>(),
@@ -614,27 +646,15 @@ function App() {
         ? 'Add evidence'
         : 'New task'
   const nav = (names: Page[]) =>
-    names.map((name) => {
-      const Icon = pages[name]
-      return (
-        <a
-          key={name}
-          title={name}
-          aria-label={name}
-          aria-current={page === name ? 'page' : undefined}
-          href={'#' + slugs[name]}
-          onClick={(e) => {
-            if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-            e.preventDefault()
-            go(name)
-          }}
-        >
-          <Icon />
-          <span>{name}</span>
-          {name === 'Approvals' && !!count && <b>{count}</b>}
-        </a>
-      )
-    })
+    names.map((name) => (
+      <PageLink
+        key={name}
+        name={name}
+        active={page === name}
+        count={name === 'Approvals' ? count : 0}
+        go={go}
+      />
+    ))
   return (
     <div className={'app' + (mobile ? ' menuOpen' : '') + (compact ? ' compactNav' : '')}>
       {mobile && <div className="scrim" onClick={() => mob(false)} />}
