@@ -27,6 +27,22 @@ def main():
                      "reviews.py", "advisor.py", "countercheck.py"):
             shutil.copyfile(dashboard / file, stage / file)
         (stage / "node_modules").symlink_to(dashboard / "node_modules", target_is_directory=True)
+        # Recover the shipped 0.3.1 bundle before applying its older patches.
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
+                        ROOT / "comparison/v031-baseline.patch"], cwd=stage, check=True, timeout=12)
+        subprocess.run(["node", "build.mjs"], cwd=stage, check=True, timeout=90)
+        report = json.loads((ROOT / "comparison/results/v031.json").read_bytes())
+        for name in ("app.js", "app.css", "advisor.py", "countercheck.py", "reviews.py"):
+            browser = not name.endswith(".py")
+            path = (stage / "public" if browser else stage) / name
+            digest = report["hashes"]["current/" + name] if browser else report["release_pins"][name]
+            if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                raise ValueError("0.3.1 reference mismatch for " + name)
+            dest = TARGET / ("baseline-v031" if browser else "baseline-v031-release")
+            dest.mkdir(exist_ok=True)
+            if not (dest / name).exists() or (dest / name).read_bytes() != path.read_bytes():
+                shutil.copyfile(path, dest / name)
+        print("Verified shipped reviewer and browser assets for v031.")
         latest = json.loads((ROOT / "comparison/results/v021.json").read_bytes())["hashes"]
         expected = {
             "public/app.js": latest["current/app.js"],

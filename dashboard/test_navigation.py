@@ -143,6 +143,10 @@ class NavigationReport(unittest.TestCase):
         for rows in self.logs.values():
             rows[0]['release'] = 'v03'
         self.assertEqual(self.report()['baseline'], 'v03')
+        (results / 'v031.json').write_bytes((results / 'navigation.json').read_bytes())
+        for rows in self.logs.values():
+            rows[0]['release'] = 'v031'
+        self.assertEqual(self.report()['baseline'], 'v031')
         self.open_rust['traces'].pop()
         with self.assertRaisesRegex(ValueError, 'traces'):
             self.report()

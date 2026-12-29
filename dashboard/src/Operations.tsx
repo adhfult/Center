@@ -536,7 +536,7 @@ export function Projects() {
           milestones.get(key)!.push(t)
         }
         return (
-          <section className="panel workStack" key={p}>
+          <section className="panel workStack projectGroup" key={p}>
             <div className="toolbar">
               <h2>{p || 'No project assigned'}</h2>
               <span className="tag">

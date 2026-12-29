@@ -395,8 +395,9 @@ document.documentElement.dataset.theme = initialTheme()
 window.history.scrollRestoration = 'manual'
 
 function focusHeading() {
+  // Avoid a synchronous scroll-position read after changing route layout.
+  window.scrollTo(0, 0)
   document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
-  if (window.scrollX || window.scrollY) window.scrollTo(0, 0)
 }
 
 // Keep at most the two read-only landing views while switching between them.

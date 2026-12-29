@@ -13,7 +13,7 @@ const round = Number(process.env.CENTER_STRESS_ROUND || 0)
 assert([0, 1, 2].includes(round))
 const qualify = process.env.CENTER_QUALIFY === '1'
 const reference = process.env.CENTER_BASELINE
-const paired = ['v02', 'v021', 'v022', 'v03'].includes(reference)
+const paired = ['v02', 'v021', 'v022', 'v03', 'v031'].includes(reference)
 const workers = Number(process.env.CENTER_WORKERS || 8)
 if (paired) assert(qualify && [8, 12].includes(workers))
 const refreshOnly = process.env.CENTER_MEASURE_REFRESH === '1'

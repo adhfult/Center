@@ -10,11 +10,15 @@ import review_holdout as trial
 import server
 
 
-def load_reference(initial=False):
-    root = ROOT / ("target/baseline-v031" if initial else "target/baseline-v03")
+def load_reference(initial=False, release=False):
+    if release:
+        root, pins = ROOT / "target/baseline-v031-release", trial.V031_RELEASE
+    else:
+        root = ROOT / ("target/baseline-v031" if initial else "target/baseline-v03")
+        pins = trial.V031 if initial else trial.V031_REFERENCE
     for name in ("countercheck", "advisor", "reviews"):
         path = root / (name + ".py")
-        raw = trial.pinned(path, trial.V031 if initial else trial.V031_REFERENCE)
+        raw = trial.pinned(path, pins)
         spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module

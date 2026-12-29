@@ -45,9 +45,9 @@ def summarize(logs):
     prior = "activity-1" if qualify else "navigation" if activity_build else "software"
     previous = json.loads((ROOT / f"comparison/results/{prior}.json").read_text())
     if header.get("release") is not None:
-        if not qualify or header["release"] not in ("521d490", "v02", "v021", "v022", "v03"):
+        if not qualify or header["release"] not in ("521d490", "v02", "v021", "v022", "v03", "v031"):
             raise ValueError("Unknown comparison release")
-        if header["release"] in ("v02", "v021", "v022", "v03"):
+        if header["release"] in ("v02", "v021", "v022", "v03", "v031"):
             if header.get("workers") not in (8, 12):
                 raise ValueError("Unknown worker count")
             for row in blocks.values():

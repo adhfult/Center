@@ -64,9 +64,16 @@
   block-size: 0;
   overflow: clip;
 }
+/* These are single-column lists. Avoid sizing nested grid tracks for all
+   24 cards when a retained timeline becomes visible again. */
+.workStack.projectGroup,
+.projectGroup > .milestone {
+  display: flex;
+  flex-direction: column;
+}
 .workNode {
   content-visibility: auto;
-  contain-intrinsic-size: auto 240px;
+  contain-intrinsic-block-size: auto 240px;
 }
 .path {
   padding: 12px 16px;
