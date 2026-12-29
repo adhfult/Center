@@ -2086,6 +2086,10 @@ details p {
     font-size: 13px;
     max-width: 45%;
   }
+  .toolbar > .field,
+  .toolbar > .field select {
+    max-width: 100%;
+  }
   .toolbar select.task-select {
     max-width: 100%;
     width: 100%;

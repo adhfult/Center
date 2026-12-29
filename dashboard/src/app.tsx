@@ -369,6 +369,9 @@ function initialTheme() {
   }
 }
 document.documentElement.dataset.theme = initialTheme()
+// Route changes focus the heading. A later browser scroll restore could
+// leave that keyboard focus outside the viewport after Back or Forward.
+window.history.scrollRestoration = 'manual'
 
 function focusHeading() {
   document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
@@ -455,10 +458,11 @@ function App() {
     }
     const timer = setInterval(check, 30000)
     const hash = () => {
-      setPage(currentPage())
+      const next = currentPage()
+      if (next === lastPage.current) window.scrollTo(0, 0)
+      setPage(next)
       show(null)
       mob(false)
-      window.scrollTo(0, 0)
     }
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -522,11 +526,18 @@ function App() {
   }, [])
   const go = useCallback((p: Page, id?: string) => {
     if (id) setSelected(id)
+    // React already handles this change. Avoid a second navigation and
+    // layout flush via hashchange. History traversal still changes the hash.
+    if (currentPage() !== p) {
+      window.history.pushState(null, '', '#' + slugs[p])
+    } else {
+      // Same-page fragment changes also drive the approval tabs.
+      location.hash = slugs[p]
+      window.scrollTo(0, 0)
+    }
     setPage(p)
-    location.hash = slugs[p]
     show(null)
     mob(false)
-    window.scrollTo(0, 0)
   }, [])
   const commit = useCallback(
     async (body: object, note: string) => {

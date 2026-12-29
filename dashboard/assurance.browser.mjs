@@ -368,6 +368,8 @@ try {
       // actionable, or serve an old summary once the workspace changes.
       const heading = async (name) => {
         await page.locator('main h1:focus').filter({ hasText: name }).waitFor()
+        assert.equal(new URL(page.url()).hash, '#' + name.toLowerCase())
+        assert.equal(await page.evaluate(() => window.scrollY), 0)
         assert.equal(
           await page.locator('nav a[aria-current=page]').getAttribute('aria-label'),
           name,
@@ -378,6 +380,7 @@ try {
       const timeline = page.getByRole('combobox', { name: 'Project timeline' })
       await page.locator('.bell i').waitFor()
       assert.equal(await page.locator('.workNode:visible').count(), 24)
+      await page.evaluate(() => window.scrollTo(0, 450))
       await overview.focus()
       await page.keyboard.press('Enter')
       await heading('Overview')
@@ -419,6 +422,14 @@ try {
       await projects.click()
       await heading('Projects')
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      assert(await timeline.evaluate((el) => el.clientWidth >= 120))
+      assert(
+        await page
+          .getByRole('combobox', { name: 'Go to page' })
+          .evaluate((el) => parseFloat(getComputedStyle(el).paddingRight) >= 28),
+      )
+      if (backend === 'blood')
+        await page.screenshot({ path: base + '/target/dashboard-projects-large-mobile.png' })
       await writeFile(dir + '/test1.json', '{}')
       await reload()
       await page.getByRole('heading', { name: 'Workspace needs attention' }).waitFor()
