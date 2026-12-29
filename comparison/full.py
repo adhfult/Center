@@ -39,6 +39,26 @@ FLOW = [
     (0, "log", "brief"), (0, "list"), (0, "inspect", "brief"),
     (0, "handoff", "brief", "packet"),
 ]
+REVIEW = [
+    NEW, (0, "envelope", "trial", "90", "brief"),
+    (0, "preview", *WRITE[1:], "brief.md", "75", "--json"),
+    (2, *WRITE, "brief.md", "75"), (0, "explain", "brief", "1", "--json"),
+    (0, "--op", "hold", "--at", "1", "approve", "brief", "1", "Reviewed"),
+    (0, "--op", "hold", "--at", "1", "approve", "brief", "1", "Reviewed"),
+    (3, *WRITE, "extra.md", "16"), (0, "usage", "brief", "1", "10", "5", "23", "p1", "41500000"),
+    (0, "settle", "brief", "1", "42"), (0, "receipt", "brief", "1", "42", "invoice"),
+    (0, "proof", "brief", "source", "notes", "Interview", "local", "private", "Quiet launch"),
+    (0, "proof", "brief", "quote", "7", "Quiet", "line 1"),
+    (0, "proof", "brief", "artifact", "draft", "r1", "Draft", "brief.md", "Quiet launch"),
+    (0, "proof", "brief", "check", "task.1", "8", "quote", "unique"),
+    (0, "proof", "brief", "check", "skill.1.1", "9", "max_words", "49"),
+    (0, "verify", "brief", "--strict", "--json"),
+    (0, "outcome", "brief", "shipped", "250", "30", "4", "Synthetic"),
+    (0, "observe", "brief", "ship", "250", "10", "30", "2", "4", "Synthetic"),
+    (0, "outcomes", "latest", "brief", "--json"),
+    (0, "handoff", "brief", "packet", "--shareable", "--deterministic"),
+    (0, "backup", "backup"), (0, "restore", "backup", "copy"), (0, "doctor")
+]
 SCALE = [
     (0, "show", "brief"),
     (0, "evidence", "brief", "decision", "review", "Append one more event"),
@@ -97,6 +117,8 @@ def call(binary, root, case):
             f"{binary.name} {args}: expected {expected}, got {result.returncode}: {result.stderr} {result.stdout[:300]}")
     if args[0] == "inspect":
         return history(result.stdout)
+    if args[-1] == "--json":
+        return json.loads(result.stdout)
     return normalized(result.stdout)
 
 def snapshot(root):
@@ -147,6 +169,7 @@ def malformed():
     changes = [
         ('"goal": "Prepare', r'"goal": "\udfffPrepare'),
         ('"version": 1', '"version": 2'),
+        ('"version": 1', '"version": 3'),
         ('"version": 1', '"version": 1, "version": 1'),
         ('"op": "request"', '"op": "request", "rogue": true'),
         ('"op": "request"', '"op": "request", "op": "request"'),
@@ -171,19 +194,20 @@ def malformed():
     return len(changes)
 
 def verify():
+    parity(REVIEW)
     parity(FLOW)
     parity(EDGE)
     parity(SCALE, 2000)
-    print("Parity passed for lifecycle, rejection/resume and 2,000-event cases in four writer orders")
+    print("Parity passed for v2 review, lifecycle, rejection/resume and 2,000-event cases in four writer orders")
     races()
     print("12 mixed lock races passed")
     print(malformed(), "malformed histories rejected by each CLI")
 
 
-def measure(binary, events):
+def measure(binary, events, cases):
     with workspace(events) as root:
         steps = []
-        for expected, *args in (SCALE if events else FLOW):
+        for expected, *args in cases:
             report = subprocess.check_output([METER, binary, *args], **settings(root),
                                              text=True, timeout=7)
             ns, rss, code = map(int, report.split())
@@ -191,8 +215,13 @@ def measure(binary, events):
             steps.append([args[0], ns, rss])
         task, packet = snapshot(root)
         require(len(task["history"]) == (events + 1 if events else 13), "incomplete run")
-        require("PASS #12" in packet["ACCEPTANCE.md"] if not events else
-                "Append one more event" in packet["EVIDENCE.md"], "incomplete export")
+        if cases == REVIEW:
+            require("Readiness verified" in packet["ACCEPTANCE.md"] and
+                    "free 48" in packet["SPEC.md"] and
+                    history((root / "copy/brief.json").read_text()) == task, "review or restore mismatch")
+        else:
+            require("PASS #12" in packet["ACCEPTANCE.md"] if not events else
+                    "Append one more event" in packet["EVIDENCE.md"], "incomplete export")
         return {"steps": steps, "state_bytes": (root / "data/brief.json").stat().st_size}
 
 def summary(rows):
@@ -203,24 +232,23 @@ def summary(rows):
             "median_peak_kib": median(peaks), "max_peak_kib": max(peaks),
             "state_bytes": median(r["state_bytes"] for r in rows)}
 
-def bench():
+def bench(dest):
     subprocess.run(["cc", "-O2", "-Wall", "-Werror", ROOT / "comparison/measure.c",
                     "-o", METER], check=True, timeout=15)
     result = {"bytes": {name: exe.stat().st_size for name, exe in BINS.items()},
               "step_units": ["command", "nanoseconds", "peak_kib"], "runs": {}, "summary": {}}
     print("Executable bytes", result["bytes"])
-    for scenario, size in [("lifecycle", 0), ("history2000", 2000)]:
+    for scenario, size, cases in [("lifecycle", 0, FLOW), ("review", 0, REVIEW), ("history2000", 2000, SCALE)]:
         samples = {key: [] for key in BINS}
         for i in range(34):
             for name in (list(BINS) if i % 2 == 0 else list(reversed(BINS))):
-                row = measure(BINS[name], size)
+                row = measure(BINS[name], size, cases)
                 if i >= 2:
                     samples[name].append(row)
         stats = {k: summary(v) for k, v in samples.items()}
         result["runs"][scenario] = samples
         result["summary"][scenario] = stats
         print(scenario, stats)
-    dest = ROOT / "comparison/results/full.json"
     dest.parent.mkdir(exist_ok=True)
     dest.write_text(json.dumps(result, indent=1) + "\n")
 
@@ -228,8 +256,9 @@ if __name__ == "__main__":
     signal.alarm(590)
     p = argparse.ArgumentParser()
     p.add_argument("--bench", action="store_true", help="also time verified release binaries")
+    p.add_argument("--results", type=Path, default=ROOT / "comparison/results/v2.json")
     options = p.parse_args()
     verify()
     if options.bench:
-        bench()
+        bench(options.results)
 

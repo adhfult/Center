@@ -1,0 +1,10 @@
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.25s
+blood 20 decision scenarios and 5 handoffs checked. No human scores.
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+rust 20 decision scenarios and 5 handoffs checked. No human scores.
+Intake checks passed in both directions
+Evidence replay, readiness and three-file handoff checks passed.
+Offline pilot and outcome checks passed.
+blood decisions, recovery, privacy, sibling race, desk, 8 interruptions passed
+rust decisions, recovery, privacy, sibling race, desk, 8 interruptions passed
+Emulated ARM64 correctness checks passed. No native qualification or timing.

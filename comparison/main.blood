@@ -37,7 +37,12 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
                     for approved in flags {
                         for ceiling in cents {
                             for available in cents {
-                                out.push(decide(Gate { permission, permitted, spend_permitted, gated, approved, ceiling, available }))
+                                for incident in flags {
+                                    for max_cost in [1u64, std.u64.MAX] {
+                                        if (incident && ceiling > 0) || ceiling > max_cost { out.push("F") }
+                                        else { out.push(decide(Gate { permission, permitted, spend_permitted, gated, approved, ceiling, available })) }
+                                    }
+                                }
                             }
                         }
                     }

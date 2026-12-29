@@ -16,7 +16,7 @@ for round_id in range(32):
         elapsed = perf_counter_ns() - start
         if expected is None:
             expected = result
-        if len(result) != 1536 or result != expected or set(result) != set(b"FBPA"):
+        if len(result) != 6144 or result != expected or set(result) != set(b"FBPA"):
             raise SystemExit(f"policy mismatch or malformed output from {name}")
         if round_id:
             samples[name].append(elapsed / 1e6)
