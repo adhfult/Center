@@ -40,7 +40,16 @@ function reasons(t: Task, summary: ReturnType<ReturnType<typeof plans>>) {
     flags.push('20% or less available')
   return flags
 }
+// Task summaries are immutable and replaced on any workspace change.
+const derived = new WeakMap<Task, ReturnType<typeof calculateReturns>>()
 function returns(t: Task) {
+  const value = derived.get(t)
+  if (value) return value
+  const result = calculateReturns(t)
+  derived.set(t, result)
+  return result
+}
+function calculateReturns(t: Task) {
   const entry = isActive(t)
     ? undefined
     : t.history.findLast((e) => e.action.op === 'outcome' || e.action.kind === 'observe')
@@ -402,6 +411,32 @@ export function Cohorts() {
     </section>
   )
 }
+function ProjectDetails({ task: t }: { task: Task }) {
+  const [expanded, set] = useState(false)
+  return (
+    <details onToggle={(e) => set(e.currentTarget.open)}>
+      <summary>Routes, permissions and outcomes</summary>
+      {expanded && (
+        <>
+          {Object.entries(t.spec.routes).map(([role, model]) => (
+            <p key={role}>
+              {role.replace('_', ' ')} → {model}
+            </p>
+          ))}
+          {Object.entries(t.spec.allowed_tools).map(([tool, grants]) => (
+            <p key={tool}>
+              {tool} · {grants.join(', ')}
+            </p>
+          ))}
+          <p>
+            {money(returns(t).revenue)} revenue · {money(returns(t).net)} net · {rate([t])}
+          </p>
+        </>
+      )}
+    </details>
+  )
+}
+
 export function Projects() {
   const { data, open, go, taskName } = useCenter()
   const [filter, set] = useState('')
@@ -499,23 +534,7 @@ export function Projects() {
                         · {decisions.length} requests · {money(actual(t))} spent of{' '}
                         {money(t.spec.budget_cents)} · {money(t.held)} held
                       </small>
-                      <details>
-                        <summary>Routes, permissions and outcomes</summary>
-                        {Object.entries(t.spec.routes).map(([role, model]) => (
-                          <p key={role}>
-                            {role.replace('_', ' ')} → {model}
-                          </p>
-                        ))}
-                        {Object.entries(t.spec.allowed_tools).map(([tool, grants]) => (
-                          <p key={tool}>
-                            {tool} · {grants.join(', ')}
-                          </p>
-                        ))}
-                        <p>
-                          {money(returns(t).revenue)} revenue · {money(returns(t).net)} net ·{' '}
-                          {rate([t])}
-                        </p>
-                      </details>
+                      <ProjectDetails task={t} />
                       <div className="actions">
                         <button className="link" onClick={() => go('Evidence', key)}>
                           Evidence ·{' '}

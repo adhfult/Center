@@ -90,7 +90,10 @@ function SpendChart() {
   const { data } = useCenter()
   const [days, setDays] = useState(30),
     [hover, setHover] = useState<number | null>(null)
-  const values = useMemo(() => spendSeries(data.tasks, days), [data.tasks, days])
+  const values = useMemo(
+    () => spendSeries(data.tasks, days),
+    [data.tasks, days, new Date().toDateString()],
+  )
   const amounts = values.map((v) => Number(v.amount) / 100)
   const span = Math.max(1, Math.max(...amounts) - Math.min(0, ...amounts))
   const unit = 10 ** Math.floor(Math.log10(span / 4))
@@ -380,6 +383,7 @@ function Spark({ values, color }: { values: number[]; color: string }) {
     </svg>
   )
 }
+import { Rows } from './WorkspaceTools'
 import { PlanAlerts } from './Planning'
 
 import { BudgetPlanner } from './BudgetPlanner'
@@ -448,8 +452,9 @@ function Attention() {
         </div>
       </div>
       {active &&
-        (selected === 'check' || selected === 'missing'
-          ? (selected === 'missing' ? missing : issues).map((t) => (
+        (selected === 'check' || selected === 'missing' ? (
+          <Rows identity={selected} items={selected === 'missing' ? missing : issues}>
+            {(t) => (
               <button
                 key={t.spec.id}
                 className="plain queueitem"
@@ -471,8 +476,13 @@ function Attention() {
                 <b>See evidence</b>
                 <ChevronRight size={16} />
               </button>
-            ))
-          : active.rows.map((r) => <RowButton key={r.task + ':' + r.event} row={r} />))}
+            )}
+          </Rows>
+        ) : (
+          <Rows identity={selected} items={active.rows}>
+            {(r) => <RowButton key={r.task + ':' + r.event} row={r} />}
+          </Rows>
+        ))}
     </section>
   )
 }
@@ -519,7 +529,7 @@ export function Overview() {
         bucket.amount += cash(e.action)
       }
     return Array.from(buckets.values())
-  }, [data.tasks])
+  }, [data.tasks, new Date().toDateString()])
   const cards = [
     {
       name: 'Active tasks',

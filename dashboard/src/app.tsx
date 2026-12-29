@@ -134,6 +134,8 @@ function Finder() {
   )
   const skills = catalog(data).filter((p) => matches(p.name + ' ' + p.purpose))
   const names = (Object.keys(pages) as Page[]).filter(matches)
+  const count = names.length + tasks.length + skills.length
+  const shown = names.length + Math.min(20, tasks.length) + Math.min(20, skills.length)
   return (
     <Overlay name="Search workspace">
       <div className="dialogbody">
@@ -155,6 +157,15 @@ function Finder() {
             }}
           />
         </div>
+        <small role="status" aria-atomic="true">
+          {q.trim() &&
+            (count
+              ? (shown < count ? 'Showing ' + shown + ' of ' : '') +
+                count +
+                (count === 1 ? ' match' : ' matches') +
+                ' in tasks, skills and pages'
+              : 'No matches in tasks, skills or pages. Try searching history.')}
+        </small>
         <SearchHistory query={q.trim()} key={q.trim()} />
         {names.map((name) => {
           const Icon = pages[name]
@@ -187,9 +198,6 @@ function Finder() {
             {skillName(p.name)} <small>Skill</small>
           </button>
         ))}
-        {!q.trim() && !(tasks.length + names.length + skills.length) && (
-          <Empty heading="No matches" detail="Try a different task ID, skill or page name." />
-        )}
       </div>
     </Overlay>
   )
@@ -362,6 +370,11 @@ function initialTheme() {
 }
 document.documentElement.dataset.theme = initialTheme()
 
+function focusHeading() {
+  document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
+  window.scrollTo(0, 0)
+}
+
 function App() {
   const [page, setPage] = useState<Page>(currentPage)
   const [data, setData] = useState<Workspace>(),
@@ -375,14 +388,26 @@ function App() {
     [selected, setSelected] = useState('')
   const [inspect, inspectActivity] = useState(false)
   const [clock, tick] = useState(Date.now())
-  const names = useMemo(() => displayNames(data), [data])
+  const names = useMemo(() => displayNames(data), [data?.tasks])
+  const lastPage = useRef(page)
+  const snapshot = useRef('')
   const sequence = useRef(0)
   const refresh = useCallback(async (silent = false) => {
     const n = ++sequence.current
     if (!silent) loading(true)
     try {
-      const v = await api<Workspace>({ op: 'state' })
+      const v = await api<(Workspace & { snapshotId: string }) | { unchanged: true }>({
+        op: 'state',
+        ifCurrent: silent ? snapshot.current : '',
+      })
       if (n !== sequence.current) return
+      if ('unchanged' in v) {
+        // Independent notebook and clock views still need a refresh.
+        setData((old) => old && { ...old })
+        error('')
+        return
+      }
+      snapshot.current = v.snapshotId
       v.tasks.sort((a, b) => latest(b) - latest(a))
       setData(v)
       setSelected((id) => id || v.tasks[0]?.spec.id || '')
@@ -441,6 +466,10 @@ function App() {
   }, [theme])
   useEffect(() => {
     document.title = page + ' · Center'
+    if (lastPage.current !== page) {
+      lastPage.current = page
+      focusHeading()
+    }
   }, [page])
   useEffect(() => {
     if (!mobile) return
@@ -453,7 +482,8 @@ function App() {
     wide.addEventListener('change', reset)
     return () => {
       wide.removeEventListener('change', reset)
-      trigger?.focus()
+      if (!document.querySelector('dialog[open]') && document.activeElement?.tagName !== 'H1')
+        trigger?.focus()
     }
   }, [mobile])
   const toggle = () => mode(theme === 'light' ? 'dark' : 'light')
@@ -536,7 +566,30 @@ function App() {
   return (
     <div className={'app' + (mobile ? ' menuOpen' : '') + (compact ? ' compactNav' : '')}>
       {mobile && <div className="scrim" onClick={() => mob(false)} />}
-      <aside>
+      {data && !mobile && (
+        <button className="skipLink" onClick={focusHeading}>
+          Skip to main content
+        </button>
+      )}
+      <aside
+        id="sidebar"
+        role={mobile ? 'dialog' : undefined}
+        aria-modal={mobile || undefined}
+        aria-label="Workspace menu"
+        onKeyDown={(e) => {
+          if (!mobile || e.key !== 'Tab') return
+          const stops = e.currentTarget.querySelectorAll<HTMLElement>('button:enabled, a[href]')
+          const first = stops[0],
+            last = stops[stops.length - 1]
+          if (e.shiftKey && e.target === first) {
+            e.preventDefault()
+            last.focus()
+          } else if (!e.shiftKey && e.target === last) {
+            e.preventDefault()
+            first.focus()
+          }
+        }}
+      >
         <div className="brandarea">
           <Logo />
           <button aria-label="Close menu" className="icon narrow" onClick={() => mob(false)}>
@@ -608,11 +661,19 @@ function App() {
       </aside>
       <div className="workspace" inert={mobile}>
         <header className="topbar">
-          <button className="icon narrow" aria-label="Open menu" onClick={() => mob(true)}>
+          <button
+            className="icon narrow"
+            aria-label="Open menu"
+            aria-expanded={mobile}
+            aria-controls="sidebar"
+            onClick={() => mob(true)}
+          >
             <Menu />
           </button>
           <button
             aria-label="Toggle sidebar"
+            aria-expanded={!compact}
+            aria-controls="sidebar"
             className="icon wideOnly"
             onClick={() => collapse(!compact)}
           >
@@ -687,7 +748,7 @@ function App() {
               <main key={page}>
                 <div className="heading">
                   <div>
-                    <h1>{page}</h1>
+                    <h1 tabIndex={-1}>{page}</h1>
                     <p>
                       {subtitles[page] ||
                         new Date(clock).toLocaleDateString('en-US', {
@@ -858,7 +919,7 @@ function App() {
                 <Recovery />
               </>
             ) : (
-              <div className="skeleton" aria-label="Loading workspace" />
+              <div className="skeleton" role="status" aria-label="Loading workspace" />
             )}
           </main>
         )}

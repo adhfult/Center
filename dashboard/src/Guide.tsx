@@ -693,12 +693,14 @@ export function SearchHistory({ query }: { query: string }) {
         Exact text, including capitalization. Private proof captures and linked notes are excluded.
       </small>
       <ErrorBox error={error} />
-      {report && (
-        <strong>
-          {report.total} matches{report.total > 80 ? ' · first 80 shown' : ''}
-          {report.incomplete ? ' · incomplete history' : ''}
-        </strong>
-      )}
+      <div role="status" aria-atomic="true">
+        {report && (
+          <strong>
+            {report.total} matches in history{report.total > 80 ? ' · first 80 shown' : ''}
+            {report.incomplete ? ' · incomplete history' : ''}
+          </strong>
+        )}
+      </div>
       {report?.rows.map((row) => {
         const t = data.tasks.find((x) => x.spec.id === row.task)
         return (

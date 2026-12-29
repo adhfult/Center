@@ -1,3 +1,4 @@
+import { Rows } from './WorkspaceTools'
 import { actual } from './core'
 import { useState } from 'react'
 import { ArrowRight, CalendarDays, Check, Plus, X } from 'lucide-react'
@@ -83,22 +84,24 @@ export function PlanAlerts() {
   return (
     <details className="panel planAlerts">
       <summary>Upcoming or blocked tasks ({issues.length})</summary>
-      {issues.map(({ t, plan, date, waiting }) => (
-        <button key={t.spec.id} className="plain" onClick={() => open({ kind: 'task', task: t })}>
-          <span>
-            <strong>{taskName(t)}</strong>
-            <small>
-              {[
-                date && date + ' · ' + plan?.due,
-                waiting.length ? 'Waiting on ' + waiting.join(', ') : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </small>
-          </span>
-          <ArrowRight size={16} />
-        </button>
-      ))}
+      <Rows items={issues}>
+        {({ t, plan, date, waiting }) => (
+          <button key={t.spec.id} className="plain" onClick={() => open({ kind: 'task', task: t })}>
+            <span>
+              <strong>{taskName(t)}</strong>
+              <small>
+                {[
+                  date && date + ' · ' + plan?.due,
+                  waiting.length ? 'Waiting on ' + waiting.join(', ') : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </small>
+            </span>
+            <ArrowRight size={16} />
+          </button>
+        )}
+      </Rows>
     </details>
   )
 }

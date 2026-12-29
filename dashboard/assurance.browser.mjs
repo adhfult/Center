@@ -185,6 +185,9 @@ try {
         Math.round(metrics.metrics.find((m) => m.name === 'JSHeapUsedSize').value / 1048576),
       )
       assert.equal(await page.locator('.workNode').count(), 24)
+      const firstCard = page.locator('.workNode').first()
+      await firstCard.locator('summary').click()
+      await firstCard.getByText(/triage →/).waitFor()
       await page.getByLabel('Go to page').selectOption('20')
       await page.getByText('481–500 of 500').waitFor()
       assert.equal(await page.locator('.workNode').count(), 20)
@@ -194,6 +197,70 @@ try {
           tree.nodes.some((node) => node.name?.value === name),
           'Missing accessible name ' + name,
         )
+      if (process.argv.includes('--profile')) {
+        // Optional paired runs alternate frontends on the same fixture, server
+        // and browser tab. Only load a trusted prior local build for --paired.
+        const paired = process.argv.includes('--paired')
+        let version = 'current'
+        if (paired) {
+          for (const file of ['app.js', 'app.css']) {
+            await page.route(origin + '/' + file, (route) =>
+              route.fulfill({
+                path: resolve(
+                  version === 'current' ? 'public' : '../target/baseline-7590a80',
+                  file,
+                ),
+              }),
+            )
+          }
+        }
+        for (let block = 0; block < (paired ? 10 : 1); block++) {
+          const priorFirst = backend === 'blood' ? 0 : 1
+          version = paired && block % 2 === priorFirst ? 'baseline' : 'current'
+          if (paired) {
+            await page.reload()
+            await page.locator('.workNode').nth(23).waitFor()
+            await page.evaluate(() => document.fonts.ready)
+          }
+          for (const activity of [false, true]) {
+            if (activity) {
+              await click('Activity')
+              await page.getByLabel('Follow task').selectOption('east')
+            }
+            const observations = []
+            for (let i = 0; i <= (paired ? 10 : 50); i++) {
+              await page.getByRole('link', { name: 'Overview', exact: true }).click()
+              await page.locator('.workNode').first().waitFor({ state: 'detached' })
+              const metrics = async () =>
+                Object.fromEntries(
+                  (await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]),
+                )
+              const before = await metrics()
+              const start = performance.now()
+              await page.getByRole('link', { name: 'Projects', exact: true }).click()
+              await page.locator('.workNode').nth(23).waitFor()
+              const elapsed = performance.now() - start
+              const after = await metrics()
+              if (i)
+                observations.push(
+                  [elapsed, (after.TaskDuration - before.TaskDuration) * 1000].map(Math.round),
+                )
+            }
+            console.log(JSON.stringify({ backend, block, version, activity, observations }))
+          }
+        }
+        assert.deepEqual(errors, [])
+        continue
+      }
+      await page.getByRole('link', { name: 'Overview', exact: true }).click()
+      await page.getByRole('button', { name: /Needs a test/ }).click()
+      assert.equal(await page.locator('.attention .queueitem').count(), 24)
+      await page.locator('.attention').getByLabel('Next page').click()
+      await page
+        .locator('.attention')
+        .getByText(/25–48 of/)
+        .waitFor()
+      await page.getByRole('link', { name: 'Projects', exact: true }).click()
       await click('Activity')
       await page.getByLabel('Follow task').selectOption('east')
       const results = []

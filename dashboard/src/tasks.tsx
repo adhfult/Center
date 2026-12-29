@@ -124,6 +124,9 @@ export function Board() {
     if (status(t) === 'Awaiting approval') return 1
     return status(t) === 'Ready to close' ? 2 : 0
   }
+  // The workspace already orders tasks by most recent activity.
+  const lanes = columns.map((): Task[] => [])
+  for (const t of tasks) lanes[lane(t)].push(t)
   return (
     <>
       <div className="toolbar boardFilters">
@@ -216,7 +219,7 @@ export function Board() {
       )}
       <div className="board">
         {columns.map((name, i) => {
-          const cards = tasks.filter((t) => lane(t) === i).sort((a, b) => latest(b) - latest(a))
+          const cards = lanes[i]
           return (
             <section key={name} className="lane">
               <h3>

@@ -39,7 +39,7 @@ Use `--port 4318` for a separate instance or `--port 0` to choose a free port. N
 
 Try **Audit checkout accessibility** in the demo. Its write request has a $2.50 ceiling. Approving once reserves that amount. Settling at $1.17 brings the task’s recorded spend from $11.50 to $12.67. The remaining $1.33 of that hold becomes available again. No payment or file edit occurs.
 
-Ctrl+K or ⌘K opens search. Enter chooses the first matching page, task or saved skill. Escape closes a dialog. The moon and sun switch modes. Browser storage holds appearance and the order and visibility of Today sections. The Activity panel follows one task across pages until closed. The menu collapses on narrow screens. State refreshes on focus and every 30 seconds while visible, outside dialogs. Use **Refresh** after another operator command. If a save times out, check the task log before trying again.
+Tab then Enter skips the sidebar. Changing pages moves focus to the new heading. In the narrow menu, Tab and Shift+Tab cycle through visible controls and Escape returns to the menu button. Ctrl+K or ⌘K opens search. Enter chooses the first matching page, task or saved skill. Escape closes a dialog. The moon and sun switch modes. Browser storage holds appearance and the order and visibility of Today sections. The Activity panel follows one task across pages until closed. The menu collapses on narrow screens. State refreshes on focus and every 30 seconds while visible, outside dialogs. An unchanged view reuses the loaded tasks. A manual refresh always requests the full view. Overview lists and checkpoint differences show up to 24 rows per page. Use **Refresh** after another operator command. If a save times out, check the task log before trying again.
 
 ## Require a specific test
 
@@ -91,7 +91,7 @@ npm test --prefix dashboard
 
 The browser checks use local Chrome. Override `CHROME_BIN` for another Chromium executable. They exercise both CLIs, empty and populated stores, cross-writer conflicts, mobile navigation, light and dark modes, policy and evidence workflows, and byte comparison of exported files. Screenshots go to `target/dashboard-*.png`. Run `bash dashboard/check.sh` for the combined native, API and browser release check. Use `python3 -B dashboard/measure.py` to measure cold and warm summary reads on 15, 100 and 1,000 synthetic tasks.
 
-The adapter caps requests at 256 KiB, event fields at 8,192 bytes, and native store scans at 32 MiB or 2,001 files including the envelope ledger. The overview uses one versioned native summary for changed tasks and loads private evidence only when opening individual records. Use the native tools for larger stores, advanced accounting, batch evaluations and recovery.
+The dedicated read-only checkpoint comparison accepts one raw JSON file up to 1 MiB. The adapter caps ordinary requests at 256 KiB, event fields at 8,192 bytes, and native store scans at 32 MiB or 2,001 files including the envelope ledger. The overview uses one versioned native summary for changed tasks and loads private evidence only when opening individual records. Use the native tools for larger stores, advanced accounting, batch evaluations and recovery.
 
 ## Offline kit
 

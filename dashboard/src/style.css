@@ -170,6 +170,17 @@ svg.lucide {
   outline: 3px solid var(--blue);
   outline-offset: 3px;
 }
+.skipLink {
+  position: fixed;
+  z-index: 10;
+  top: 12px;
+  left: 12px;
+  transform: translateY(-200%);
+  background: var(--surface);
+}
+.skipLink:focus {
+  transform: none;
+}
 h1,
 h2,
 h3,

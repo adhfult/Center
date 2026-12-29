@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react'
+import { ReactNode, useMemo, useState } from 'react'
 import { ArrowUp, ArrowDown, ChevronLeft, ChevronRight, Clock3, X } from 'lucide-react'
 import { Task, useCenter, describe, date, kind, recordName } from './core'
 import './tools.css'
@@ -133,6 +133,15 @@ export function TodayLayout({ children }: { children: ReactNode[] }) {
 export function Inspector({ dismiss }: { dismiss: () => void }) {
   const { data, taskName, open, selected } = useCenter()
   const [id, pin] = useState(selected)
+  const options = useMemo(
+    () =>
+      data.tasks.map((t) => (
+        <option key={t.spec.id} value={t.spec.id}>
+          {taskName(t)}
+        </option>
+      )),
+    [data.tasks, taskName],
+  )
   const t = data.tasks.find((x) => x.spec.id === id)
   return (
     <section className="inspector panel workStack" aria-label="Activity inspector">
@@ -146,11 +155,7 @@ export function Inspector({ dismiss }: { dismiss: () => void }) {
       </div>
       <select aria-label="Follow task" value={id} onChange={(e) => pin(e.target.value)}>
         {!t && <option value={id}>Choose a task</option>}
-        {data.tasks.map((t) => (
-          <option key={t.spec.id} value={t.spec.id}>
-            {taskName(t)}
-          </option>
-        ))}
+        {options}
       </select>
       {t && (
         <>
