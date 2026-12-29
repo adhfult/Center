@@ -50,6 +50,21 @@ class Trial(unittest.TestCase):
         self.assertEqual(result["score"]["total"], 36)
         self.assertEqual(result["score"]["exact"], 33)
 
+    def test_known_replays_have_separate_positions_and_denominator(self):
+        order = list(range(6))
+        random.Random(301).shuffle(order)
+        rows = [dict(self.after[0], case=i, pins=trial.V032_KNOWN) for i in order[4:]]
+        self.assertEqual(report.pressure("blood", rows)["exact"], 6)
+        rows[1].update(error=504, answers=None)
+        replay = report.pressure("blood", rows)
+        self.assertEqual((replay["exact"], replay["total"]), (3, 6))
+        for bad in (rows[:1], rows[::-1], [rows[0], rows[0]],
+                    [rows[0], dict(rows[1], extra="unexpected")],
+                    [rows[0], dict(rows[1], pins=trial.V032)],
+                    [rows[0], dict(rows[1], answers=["addressed"])]):
+            with self.assertRaises(ValueError):
+                report.pressure("blood", bad)
+
     def test_threshold_and_disagreement(self):
         for row in self.after[:7]:
             row["answers"][1] = "unclear"
