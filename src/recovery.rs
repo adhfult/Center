@@ -1,5 +1,6 @@
 use crate::{
     budget::{self, Envelope},
+    ledger,
     model::*,
     report,
     store::{self, Store},
@@ -60,14 +61,15 @@ fn examine(
     now: u64,
     groups: &[Envelope],
 ) -> Result<String> {
-    let mut t = store.load(id)?;
-    budget::membership(
-        &t,
-        groups
-            .iter()
-            .find_map(|g| g.members.iter().position(|i| i == id).map(|i| (g, i))),
-        migrate,
-    )?;
+    let bytes = store.task_bytes(id)?;
+    let mut t = Store::decode_task(id, &bytes)?;
+    let member = groups
+        .iter()
+        .find_map(|g| g.members.iter().position(|i| i == id).map(|i| (g, i)));
+    if let Some((g, i)) = member {
+        ledger::check_head(g, i, &t, &bytes)?;
+    }
+    budget::membership(&t, member, migrate)?;
     let old = t.version;
     if migrate {
         upgrade(&mut t)?;
@@ -155,7 +157,7 @@ pub fn run(store: &Store, a: &[String], now: u64) -> Result<(u8, String)> {
         .iter()
         .map(|id| Ok(store.load(id)?.history.len()))
         .collect::<Result<Vec<_>>>()?;
-    let inventory = Inventory {
+    let mut inventory = Inventory {
         revisions,
         version: 1,
         ids,
@@ -180,23 +182,41 @@ pub fn run(store: &Store, a: &[String], now: u64) -> Result<(u8, String)> {
     {
         let target = Store::at(stage.path().into())?;
         for id in &inventory.ids {
-            let mut t = store.load(id)?;
+            let bytes = store.task_bytes(id)?;
+            let mut t = Store::decode_task(id, &bytes)?;
             t.replay()?;
             let group = inventory
                 .envelopes
                 .iter()
                 .find_map(|g| g.members.iter().position(|i| i == id).map(|i| (g, i)));
-            t.enrollment = budget::membership(&t, group, migrate)?;
+            budget::membership(&t, group, migrate)?;
             if migrate {
                 upgrade(&mut t)?;
+                if let Some((g, i)) = group {
+                    t.enrollment = Some(budget::marker(g, g.enrolled_at[i]));
+                }
+                target.save(&t, true)?;
+            } else {
+                // Preserve exact byte identities across Blood and Rust writers.
+                target.write_task(id, &bytes, true)?;
             }
-            target.save(&t, true)?;
             let copy = target.load(id)?;
             copy.replay()?;
             ensure!(
                 serde_json::to_vec(&copy)? == serde_json::to_vec(&t)?,
                 "copy verification failed"
             );
+        }
+        for g in &mut inventory.envelopes {
+            if migrate {
+                g.heads.clear();
+                for id in &g.members {
+                    let bytes = target.task_bytes(id)?;
+                    g.heads
+                        .push(ledger::head(&Store::decode_task(id, &bytes)?, &bytes));
+                }
+            }
+            budget::group_free(&target, g, false)?;
         }
         if !inventory.envelopes.is_empty() {
             budget::save_json(&target, ".envelopes", &inventory.envelopes)?;

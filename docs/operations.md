@@ -59,15 +59,48 @@ Prefix an event command with `--op KEY` for a task-scoped retry identifier. A re
 - If a 70¢ hold receives a reported charge of 75¢, record `incident brief 1 75 "Disputed"`. The hold stays in place and the task freezes further paid decisions. `resolve brief 1 70 "Corrected invoice"` settles only a corrected amount within the original ceiling. An unresolved overrun remains explicit. The ledger cannot enforce external billing.
 - Create an immutable group with `envelope week52 100 first second` for existing v2 tasks. Each task retains its own cap. A paid approval must fit both. `envelope` lists balances. Week names are operator labels. Start a fresh group with fresh tasks for another period. Midnight never releases funds, and children cannot be moved into another week. Keep groups small because a balance lookup replays every sibling.
 
+### Confirm the starting balance
+
+Before enrolling existing work, review `center summary --json`. Check that each task is outside any current group. For each member note its event count and its held, settled and maximum amounts in cents. To bind a decision to that exact view, pass one `ID:REVISION:HELD:SPENT:CAP` argument per member. Use plain decimal integers without leading zeroes.
+
+```sh
+center envelope-checked week52 100 first:3:0:15:100 second:2:40:0:100
+```
+
+Here the first task has settled 15¢ and the second has reserved 40¢, leaving 45¢. Center checks each field and group membership under the workspace lock. A stale member, duplicate ID, conflicting group, or insufficient shared cap aborts the entire enrollment. Review the new snapshot before submitting again, even when the total is unchanged. The shorter `envelope NAME CAP TASK ...` command accepts the balances at execution time.
+
+### Diagnose a changed group
+
+Run `center envelope-status` to compare the last committed revision to each file on disk. The `--json` form returns a version 1 object with a `members` array. Each row has `group`, `id`, `expected`, `found` and `status`. A missing revision is `null`. A successful exit means the diagnostic ran. Check every status before accepting a group.
+
+| Status | Next step |
+|---|---|
+| `ok` | The member matches its committed contents and passes replay. Use `doctor` to verify the entire workspace. |
+| `legacy` | Reconcile balances and migrate to a fresh directory before editing the group. |
+| `mismatch` | A different revision, changed bytes, invalid membership or failed replay requires investigation. Even formatting a JSON file changes its fingerprint. |
+| `unreadable` | Check that the file is present, readable and valid JSON for the expected task ID. |
+
+`center inspect ID` shows an individually replayable task even if a sibling or its ledger is damaged. Inspect and envelope-status leave interrupted writes untouched. Treat these records as evidence for reconciliation. An inconsistent member blocks the entire group in the queue and prevents new funding across the workspace. Center also refuses to migrate or back up a mixed group. Restore a trusted complete snapshot to a fresh directory and account for every change since that snapshot before resuming work.
+
 ## Upgrading a shared budget
 
-Run `CENTER_DIR=/path/to/work center doctor` first. Check the resolved directory, task count and group count. A nonexistent directory fails inspection and stays absent. An empty workspace is labeled. An older shared budget can be readable and internally consistent yet still need migration before a new positive-cost request or approval.
+Run `CENTER_DIR=/path/to/work center doctor` first. Check the resolved directory, task count and group count. A nonexistent directory fails inspection and stays absent. An empty workspace is labeled. An earlier budget without member fingerprints, including one with `v1/` enrollment markers, remains readable. It needs migration before any new group event.
 
 1. Stop writers. Preserve the complete original, including hidden files. Reconcile the membership, actual costs and outstanding holds independently. Use a trusted full backup if a history or ledger is missing.
 2. In the original workspace run `center migrate --preview`, then `center migrate NEW_DIR` for a fresh, unused directory outside the live workspace. Set `CENTER_DIR` explicitly for both commands. Migration keeps the source untouched.
 3. Check `CENTER_DIR=NEW_DIR center doctor` and `CENTER_DIR=NEW_DIR center envelope`. Compare the actual members, settled charges, outstanding approvals and holds with the original. Preserve the separate `.dashboard/` folder when moving settings and plans. After reconciliation point both updated programs at the new copy. Earlier builds may reject the new fields.
 
-Both engines write the ledger first, with an `enrolled_at` revision for each member, then atomically add a v2 task field `enrollment` of the form `v1/name/cap/revision`. The workspace lock covers the entire operation. After an interruption, a fresh migration can complete a missing marker only if the task remains at that recorded revision. A conflicting marker or a later revision requires investigation. The process cannot recover a lost history. Never reconstruct a member by repeating intake.
+For older interrupted enrollments, migration can complete a missing `v1/` marker only at the recorded enrollment revision. A conflicting marker, a later revision, or a mismatch with an existing fingerprint requires investigation. Never reconstruct a member by repeating intake.
+
+### Interrupted writes
+
+Each new membership uses a `v2/name/cap/revision` marker in the task. The private `.envelopes` file holds the enrollment revisions and each member's latest revision and SHA-256 fingerprint. Balances still come from replaying the member histories. Protect the ledger as carefully as the tasks because it can temporarily contain full task text.
+
+1. Under the exclusive workspace lock, Center atomically installs and flushes the next ledger with a temporary `pending` list. Each entry records the previous fingerprint and the exact bytes to install. This manifest commits the intended change.
+2. Center atomically writes and flushes the affected files. It then durably replaces the ledger again without the temporary list.
+3. After a crash, `center doctor` or an ordinary task command first validates the entire affected group, checks that each affected file is still at its old or intended fingerprint, then finishes the committed writes. A third version or missing file stops recovery before any rewrite. Backup, restore and migration require a clean source. Run `doctor` before those commands.
+
+After losing a response to an event, retry with the original `--op` and arguments to get the same receipt. For enrollment, inspect the group with `envelope` and `envelope-status` before retrying. If there is no group, review the members again. If a transaction fails verification, preserve the source for investigation.
 
 ## Recovery drill
 
@@ -86,4 +119,4 @@ Use new paths outside the live store. Protect any redirected files with a privat
 
 `migrate NEW_DIR` upgrades a copy, retaining original sequence numbers. Its preview runs the conversion in memory and compares task details, log, spec and acceptance projections. The original v1 files stay in place. Both implementations can still read and update valid v1 tasks using legacy commands. Receipts, linked proof, observations and shared budgets require v2. To roll back, switch back to the preserved original after reviewing any post-migration work. That older copy lacks all subsequent changes. There is no automatic merge or destructive repair.
 
-Retain a known good private backup before migration and until reconciliation is complete. Backups contain plaintext. The inventory detects missing records and truncated histories, but cannot authenticate a same-length replacement. An explicit selection by a trusted operator is essential.
+Retain a known good private backup before migration and until reconciliation is complete. Backups contain plaintext. The inventory detects missing records and truncated histories. Current grouped tasks also have exact content fingerprints. Ungrouped files lack this native same-revision check. Keep a separately protected checkpoint outside the workspace and reconcile it against trusted cost records. Replacing an entire workspace with an older, internally consistent copy or rewriting both files and hashes can evade local checks. An explicit selection by a trusted operator is essential.

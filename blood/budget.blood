@@ -1,13 +1,21 @@
 namespace center
 
-// Membership and cap are immutable. A reservation changes only one task file.
+// Membership and cap are immutable. Each member has a committed file identity.
 // Under .lock, the shared balance is the sum of the committed child histories.
 @derive(std.Json) @std.Json(deny_unknown_fields)
 pub struct Envelope { name: str, cap: u64, members: Vec<str>,
     @std.Json(omit_empty) enrolled_at: Vec<u64> = []
+    @std.Json(omit_empty) heads: Vec<Head> = []
+    @std.Json(omit_empty) pending: Vec<Pending> = []
 }
 
 pub fn groups(dir: str) -> Vec<Envelope> needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let all = read_groups(dir)?
+    for g in all { check(g.pending.len() == 0,"interrupted group update, run doctor first")? }
+    all
+}
+
+pub fn read_groups(dir: str) -> Vec<Envelope> needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
     let path = "$dir/.envelopes"
     if !std.sys.Fs.exists(path)? { return [] }
     check(std.sys.Fs.stat(path)?.kind is .File, "invalid envelope ledger")?
@@ -21,6 +29,8 @@ priv fn validate_groups(all: Vec<Envelope>) fails { Invalid } {
     let names: Map<str,bool> = Map.new()
     for g in all {
         identifier(g.name)?
+        check(g.heads.len() == 0 || (g.heads.len() == g.members.len() && g.heads.len() == g.enrolled_at.len()),
+            "incomplete member heads")?
         check(g.enrolled_at.len() == 0 || g.enrolled_at.len() == g.members.len(), "invalid enrollment record")?
         check(!names.contains(g.name) && g.members.len() > 0, "invalid or duplicate envelope")?
         names.insert(g.name.clone(),true)
@@ -32,7 +42,7 @@ priv fn validate_groups(all: Vec<Envelope>) fails { Invalid } {
     }
 }
 
-priv fn marker(g: Envelope, revision: u64) -> str { "v1/${g.name}/${g.cap}/$revision" }
+pub fn marker(g: Envelope, revision: u64) -> str { "v2/${g.name}/${g.cap}/$revision" }
 
 pub fn ungrouped(t: Task) fails { Invalid } {
     check(t.enrollment is .None, "missing envelope membership")?
@@ -48,8 +58,8 @@ pub fn membership(t: Task, g: Envelope, i: u64, migrate: bool) -> Option<str> fa
         return .None
     }
     let at = g.enrolled_at[i]
-    let expected = marker(g,at)
-    let valid = if t.enrollment is .Some(old) { old == expected } else { migrate && at == t.history.len() }
+    let expected = if g.heads.len() == 0 { "v1/${g.name}/${g.cap}/$at" } else { marker(g,at) }
+    let valid = if t.enrollment is .Some(old) { old == expected } else { migrate && g.heads.len() == 0 && at == t.history.len() }
     check(at <= t.history.len() && valid,"incomplete enrollment, migrate a verified workspace to a fresh directory")?
     .Some(expected)
 }
@@ -60,7 +70,9 @@ pub fn load_group(dir: str, g: Envelope, migrate: bool) -> (u64,Vec<Snapshot>) n
     let free = g.cap
     let children: Vec<Snapshot> = []
     for i in 0..g.members.len() {
-        let t = open_task(dir,g.members[i])?
+        let raw = task_bytes(dir,g.members[i])?
+        let t = decode_task(g.members[i],raw)?
+        check_head(g,i,t,raw)?
         let _ = membership(t,g,i,migrate)?
         let s = replay(t)?
         check(s.spent + s.held <= free, "envelope exceeded")?
@@ -80,7 +92,7 @@ pub fn group_limit(dir: str, t: Task) -> Option<u64> needs { std.sys.Fs } fails 
 
 pub fn guard_funding(dir: str, t: Task, s: State) needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
     if s.limit is .Some(_) {
-        check(t.enrollment is .Some(_),"migrate legacy shared budgets before approving new costs")?
+        check(t.enrollment is .Some(m) && std.text.starts_with(m,"v2/"),"migrate legacy shared budgets before approving new costs")?
     }
     check_workspace(dir)?
 }
@@ -123,6 +135,8 @@ pub fn projection(dir: str) -> Projection needs { std.sys.Fs } fails { Invalid, 
         }
     }
     ids.sort()
+    // Keep native file fingerprints out of the dashboard projection.
+    for i in 0..ledger.len() { ledger[i].heads = [] }
     Projection { ledger, ids, children, broken }
 }
 
@@ -137,30 +151,45 @@ pub fn take_snapshot(dir: str, id: str, mut p: Projection) -> Snapshot needs { s
 
 pub fn envelope(dir: str, a: Vec<str>) -> str needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
     let all = groups(dir)?
-    if a.len() > 1 {
-        check(a.len() >= 4, "envelope NAME CAP_CENTS TASK [TASK...]")?
-        check_workspace(dir)?
-        all.push(Envelope { name: a[1].clone(), cap: number(a[2])?, members: a.slice(3,a.len()) })
-        validate_groups(all)?
-    }
+    let checked = a[0] == "envelope-checked"
     let out = ""
     for g in all {
         let free = load_group(dir,g,false)?.0
         out.push("${g.name} cap ${g.cap}c available ${free}c tasks ${std.text.join(g.members,",")}\n")
     }
-    if a.len() > 1 {
-        let idx = all.len()-1
-        for i in 3..a.len() {
-            let t = open_task(dir,a[i])?
-            all[idx].enrolled_at.push(t.history.len())
-        }
-        std.sys.Fs.write_durable("$dir/.envelopes",std.json.encode(all),.Stable)?
-        for i in 3..a.len() {
-            let t = open_task(dir,a[i])?
-            t.enrollment = .Some(marker(all[idx],t.history.len()))
-            save(dir,t,false)?
-        }
+    if !checked && a.len() == 1 { return out }
+    check(a.len() >= 4, "envelope NAME CAP_CENTS TASK [TASK...]")?
+    check_workspace(dir)?
+    let n = all.len()
+    let members: Vec<str> = []
+    for i in 3..a.len() {
+        if checked {
+            let parts = std.text.split(a[i],":")
+            check(parts.len() == 5,"member changed, review again")?
+            members.push(parts[0].clone())
+        } else { members.push(a[i].clone()) }
     }
+    all.push(Envelope { name: a[1].clone(), cap: number(a[2])?, members })
+    validate_groups(all)?
+    let free = all[n].cap
+    for i in 0..all[n].members.len() {
+        let id = all[n].members[i].clone()
+        let before = task_bytes(dir,id)?
+        let t = decode_task(id,before)?
+        check(t.version == 2,"envelopes require v2 tasks")?
+        let s = replay(t)?
+        let revision = t.history.len()
+        if checked {
+            check(a[3+i] == "$id:$revision:${s.held}:${s.spent}:${t.spec.budget_cents}", "member changed, review again")?
+        }
+        check(s.spent + s.held <= free,"envelope exceeded")?
+        free = free - s.spent - s.held
+        all[n].enrolled_at.push(revision)
+        t.enrollment = .Some(marker(all[n],revision))
+        stage_member(mut all[n],i,t,before)?
+    }
+    out.push("${all[n].name} cap ${all[n].cap}c available ${free}c tasks ${std.text.join(all[n].members,",")}\n")
+    commit_group(dir,mut all,n)?
     out
 }
 

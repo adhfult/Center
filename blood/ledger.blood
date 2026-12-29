@@ -1,0 +1,160 @@
+namespace center
+
+// The durable manifest commits the group change. Its temporary redo records
+// hold the exact next bytes so either engine can finish an interrupted write.
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Head { revision: u64, sha256: str }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Pending { index: u64, before: str, body: str }
+
+priv fn digest(raw: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(raw)) }
+
+pub fn member_head(t: Task, raw: [u8]) -> Head {
+    Head { revision: t.history.len(), sha256: digest(raw) }
+}
+
+pub fn check_head(g: Envelope, i: u64, t: Task, raw: [u8]) fails { Invalid } {
+    if g.heads.len() == 0 { return }
+    let expected = g.heads[i].revision
+    check(expected == t.history.len() && g.heads[i].sha256 == digest(raw),
+        "shared budget ${g.name} member ${g.members[i]} expected revision $expected, found ${t.history.len()} with different contents. Run envelope-status")?
+}
+
+pub fn stage_member(mut g: Envelope, i: u64, t: Task, before: [u8]) fails { Invalid } {
+    let body = encode_task(t)
+    let next = member_head(t,std.bytes.of_str(body))
+    let old = digest(before)
+    if i == g.heads.len() {
+        g.heads.push(move next)
+    } else {
+        check(g.heads[i].sha256 == old && next.revision > 0 && g.heads[i].revision == next.revision-1,
+            "member changed before commit")?
+        g.heads[i] = move next
+    }
+    g.pending.push(Pending { index: i, before: old, body })
+}
+
+pub fn append_member(dir: str, t: Task, grouped: bool) needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    if !grouped { save(dir,t,false)?; return }
+    let all = groups(dir)?
+    for n in 0..all.len() {
+        for i in 0..all[n].members.len() {
+            if all[n].members[i] == t.spec.id {
+                check(all[n].heads.len() > 0,"migrate legacy shared budgets to a fresh directory before editing")?
+                stage_member(mut all[n],i,t,task_bytes(dir,t.spec.id)?)?
+                commit_group(dir,mut all,n)?
+                return
+            }
+        }
+    }
+    fail Invalid { message: "missing shared budget" }
+}
+
+// Pending payloads contain private task text. Use owner-only atomic files.
+pub fn write_ledger(dir: str, all: Vec<Envelope>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create("$dir/.envelopes",384)?
+    file.write_all(std.json.encode(all)) catch {
+        e => { file.abort(); fail e }
+    }
+    file.commit_durable(.Stable)?
+}
+
+priv fn install_members(dir: str, mut all: Vec<Envelope>, n: u64) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    for change in all[n].pending {
+        write_task(dir,all[n].members[change.index],change.body,false)?
+    }
+    all[n].pending = []
+    write_ledger(dir,all)?
+}
+
+pub fn commit_group(dir: str, mut all: Vec<Envelope>, n: u64) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    write_ledger(dir,all)?
+    install_members(dir,mut all,n)?
+}
+
+// Check the entire write set under .lock before replacing any file. A third
+// generation, missing file or unreadable intent must stop recovery.
+priv fn check_pending(dir: str, g: Envelope) needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    check(g.heads.len() > 0,"invalid pending group")?
+    let cursor: u64 = 0
+    let free = g.cap
+    for i in 0..g.members.len() {
+        let id = g.members[i]
+        let raw = task_bytes(dir,id)?
+        if cursor < g.pending.len() && g.pending[cursor].index == i {
+            let found = digest(raw)
+            check(found == g.pending[cursor].before || found == g.heads[i].sha256,"member $id changed during recovery")?
+            raw = std.bytes.of_str(g.pending[cursor].body)
+            cursor = cursor+1
+        }
+        let t = decode_task(id,raw)?
+        check_head(g,i,t,raw)?
+        let _ = membership(t,g,i,false)?
+        let state = replay(t)?
+        check(state.spent + state.held <= free,"envelope exceeded")?
+        free = free - state.spent - state.held
+    }
+    check(cursor == g.pending.len(),"invalid pending index")?
+}
+
+pub fn recover_group(dir: str) needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let all = read_groups(dir)?
+    let active = all.len()
+    for n in 0..all.len() {
+        if all[n].pending.len() > 0 {
+            check(active == all.len(),"invalid pending group")?
+            active = n
+        }
+    }
+    if active < all.len() {
+        check_pending(dir,all[active])?
+        // The original writer may have died between rename and directory sync.
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+        install_members(dir,mut all,active)?
+    }
+}
+
+@derive(std.Json)
+priv struct Diagnostic { group: str, id: str, expected: Option<u64>, found: Option<u64>, status: str }
+
+priv fn diagnose(dir: str, g: Envelope, i: u64) -> (u64,str) needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let id = g.members[i]
+    let raw = task_bytes(dir,id)?
+    let t = decode_task(id,raw)?
+    let status = try {
+        check_head(g,i,t,raw)?
+        let _ = membership(t,g,i,false)?
+        let _ = replay(t)?
+        if g.heads.len() == 0 { "legacy" } else { "ok" }
+    } catch { Invalid { .. } => "mismatch" }
+    (t.history.len(),status)
+}
+
+priv fn display_revision(n: Option<u64>) -> str {
+    if n is .Some(v) { return "$v" }
+    "?"
+}
+
+pub fn envelope_status(dir: str, json: bool) -> str needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let members: Vec<Diagnostic> = []
+    let out = ""
+    for g in read_groups(dir)? {
+        for i in 0..g.members.len() {
+            let expected: Option<u64> = if g.heads.len() == 0 { .None } else { .Some(g.heads[i].revision) }
+            let found: Option<u64> = .None
+            let status = try {
+                let result = diagnose(dir,g,i)?
+                found = .Some(result.0)
+                result.1.clone()
+            } catch { Invalid { .. } | std.sys.IoError { .. } | std.json.Bad { .. } => "unreadable" }
+            if json {
+                members.push(Diagnostic { group: g.name.clone(), id: g.members[i].clone(), expected, found, status })
+            } else {
+                out.push("${g.name} ${g.members[i]} expected ${display_revision(expected)} found ${display_revision(found)} $status\n")
+            }
+        }
+    }
+    if json { out.push("{\"version\":1,\"members\":${std.json.encode(members)}}\n") }
+    out
+}

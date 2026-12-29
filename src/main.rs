@@ -2,6 +2,7 @@ mod budget;
 mod desk;
 mod insights;
 mod intake;
+mod ledger;
 mod model;
 mod object;
 mod proof;
@@ -114,6 +115,8 @@ Evidence   proof ID source|quote|artifact|claim|check|decision|waive|correct|fla
            verify ID [--strict] [--json]
            handoff ID DIR|--preview [--shareable|--private] [--since EVENT] [--deterministic]
 Accounts   costs ID [UNITS UNIT_CENTS]    envelope [NAME CAP_CENTS TASK ...]
+           envelope-checked NAME CAP_CENTS ID:REVISION:HELD:SPENT:CAP ...
+           envelope-status [--json]
            incident|resolve|receipt|refund ID REQUEST CENTS DETAIL
            usage ID REQUEST INPUT_TOKENS OUTPUT_TOKENS COMPUTE_MS PRICE_VERSION MICROCENTS
 Insights   evaluate CASES RESULTS [--json]    outcomes ship|7d|30d|latest ID ... [--json]
@@ -186,6 +189,12 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
     } else {
         Store::open(matches!(verb, "doctor" | "backup" | "migrate"))?
     };
+    if !matches!(
+        verb,
+        "backup" | "migrate" | "restore" | "envelope-status" | "inspect"
+    ) {
+        ledger::recover(&store)?;
+    }
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let json = matches!(verb, "summary" | "inbox" | "search" | "explain" | "preview")
         && a.last().is_some_and(|v| v == "--json");
@@ -230,7 +239,14 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
         "summary" if json && a.len() == 1 => return review::inbox(&store, a, true, now),
         "summary" => bail!("use summary --json"),
         "inbox" | "search" => return review::inbox(&store, a, json, now),
-        "envelope" => return Ok((0, budget::envelope(&store, a)?)),
+        "envelope-status" => {
+            ensure!(
+                a.len() == 1 || (a.len() == 2 && a[1] == "--json"),
+                "envelope-status [--json]"
+            );
+            return Ok((0, ledger::status(&store, a.len() == 2)?));
+        }
+        "envelope" | "envelope-checked" => return Ok((0, budget::envelope(&store, a)?)),
         "doctor" | "backup" | "restore" | "migrate" => return recovery::run(&store, a, now),
         "pack" | "validate" | "repeat" => return intake::run(a, &store),
         "evaluate" | "outcomes" => return insights::run(a, &store),
@@ -241,7 +257,9 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
     };
     let mut task = store.load(id)?;
     let mut state = task.replay().context("validate history")?;
-    state.limit = budget::group_limit(&store, &task)?;
+    if verb != "inspect" {
+        state.limit = budget::group_limit(&store, &task)?;
+    }
 
     let output = match (verb, tail) {
         ("show", []) => format!("{}\n", report::details(&task, &state)),
@@ -323,7 +341,7 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
                 verdict,
                 receipt,
             });
-            store.save(&task, false)?;
+            ledger::append(&store, &task, state.limit.is_some())?;
             if let Some(k) = key {
                 return Ok((
                     code(verdict),

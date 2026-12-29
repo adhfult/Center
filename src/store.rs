@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     env,
     fs::{self, File, OpenOptions},
-    io::{BufWriter, Write},
+    io::Write,
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
@@ -71,6 +71,10 @@ impl Store {
     }
 
     pub fn load(&self, id: &str) -> Result<Task> {
+        Self::decode_task(id, &self.task_bytes(id)?)
+    }
+
+    pub fn task_bytes(&self, id: &str) -> Result<Vec<u8>> {
         identifier(id)?;
         let path = self.dir.join(format!("{id}.json"));
         ensure!(
@@ -79,20 +83,30 @@ impl Store {
                 .is_file(),
             "invalid task file"
         );
-        let task: Task = json(&path)?;
+        Ok(fs::read(&path)?)
+    }
+
+    pub fn decode_task(id: &str, raw: &[u8]) -> Result<Task> {
+        let task = serde_json::from_slice::<crate::object::Object<Task>>(raw)?.0;
         ensure!(task.spec.id == id, "task ID mismatch");
         Ok(task)
     }
 
     pub fn save(&self, task: &Task, new: bool) -> Result<()> {
-        let path = self.dir.join(format!("{}.json", task.spec.id));
+        self.write_task(&task.spec.id, &Self::encode_task(task)?, new)
+    }
+
+    pub fn encode_task(task: &Task) -> Result<Vec<u8>> {
+        let mut bytes = serde_json::to_vec_pretty(task)?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+
+    pub fn write_task(&self, id: &str, bytes: &[u8], new: bool) -> Result<()> {
+        identifier(id)?;
+        let path = self.dir.join(format!("{id}.json"));
         let mut temp = NamedTempFile::new_in(&self.dir)?;
-        {
-            let mut writer = BufWriter::new(&mut temp);
-            serde_json::to_writer_pretty(&mut writer, task)?;
-            writer.write_all(b"\n")?;
-            writer.flush()?;
-        }
+        temp.write_all(bytes)?;
         temp.as_file().sync_all()?;
         if new {
             temp.persist_noclobber(&path)

@@ -122,6 +122,9 @@ pub fn run(raw: Vec<str>, default_dir: str) -> (u8, str)
     std.sys.Fs.lock(lock,.Exclusive)?
     let now = std.sys.Clock.wall().ns.to_u64()/1000000000
     let verb = a[0].clone()
+    if verb != "backup" && verb != "migrate" && verb != "restore" && verb != "envelope-status" && verb != "inspect" {
+        recover_group(dir)?
+    }
     let json = a[a.len()-1] == "--json" && (verb == "summary" || verb == "inbox" || verb == "search" || verb == "preview" || verb == "explain")
     if json { let _ = a.pop() ?? "" }
     match verb {
@@ -130,7 +133,11 @@ pub fn run(raw: Vec<str>, default_dir: str) -> (u8, str)
         "summary" if json && a.len() == 1 => return inbox(dir,a,true)?,
         "summary" => fail Invalid { message: "use summary --json" },
         "inbox" | "search" => return inbox(dir,a,json)?,
-        "envelope" => return (0,envelope(dir,a)?),
+        "envelope-status" => {
+            check(a.len() == 1 || (a.len() == 2 && a[1] == "--json"), "envelope-status [--json]")?
+            return (0,envelope_status(dir,a.len()==2)?)
+        },
+        "envelope" | "envelope-checked" => return (0,envelope(dir,a)?),
         "doctor" | "backup" | "restore" | "migrate" => return recovery(a,dir,now)?,
         "pack" | "validate" | "repeat" => return intake(a,dir)?,
         "outcomes" | "evaluate" => return insights(a,dir)?,
@@ -139,7 +146,7 @@ pub fn run(raw: Vec<str>, default_dir: str) -> (u8, str)
     check(a.len() >= 2, "missing task ID")?
     let t = open_task(dir,a[1])?
     let s = replay(t)?
-    s.limit = group_limit(dir,t)?
+    if verb != "inspect" { s.limit = group_limit(dir,t)? }
     match verb {
         "show" if a.len() == 2 => return (0,"${details(t,s)}\n"),
         "log" if a.len() == 2 => return (0,history_text(t)),

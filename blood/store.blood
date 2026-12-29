@@ -21,10 +21,17 @@ pub fn strict_decode<T: std.Json>(raw: [u8]) -> T fails { std.json.Bad } {
 }
 
 pub fn open_task(dir: str, id: str) -> Task needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    decode_task(id, task_bytes(dir,id)?)?
+}
+
+pub fn task_bytes(dir: str, id: str) -> Vec<u8> needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
     identifier(id)?
     let path = "$dir/$id.json"
     check(std.sys.Fs.stat(path)?.kind is .File, "invalid task file")?
-    let raw = std.sys.Fs.read(path)?
+    std.sys.Fs.read(path)?
+}
+
+pub fn decode_task(id: str, raw: [u8]) -> Task fails { Invalid, std.json.Bad } {
     unique_grants(std.json.Cursor.new(raw).field("spec")?)?
     let t = strict_decode<Task>(raw)?
     check(t.spec.id == id, "task ID mismatch")?
@@ -32,10 +39,19 @@ pub fn open_task(dir: str, id: str) -> Task needs { std.sys.Fs } fails { Invalid
 }
 
 pub fn save(dir: str, t: Task, fresh: bool) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
-    let path = "$dir/${t.spec.id}.json"
-    if fresh { check(!std.sys.Fs.exists(path)?, "task already exists")? }
+    write_task(dir,t.spec.id,encode_task(t),fresh)?
+}
+
+pub fn encode_task(t: Task) -> str {
     let data = std.json.encode(t)
     data.push("\n")
+    data
+}
+
+pub fn write_task(dir: str, id: str, data: str, fresh: bool) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    identifier(id)?
+    let path = "$dir/$id.json"
+    if fresh { check(!std.sys.Fs.exists(path)?, "task already exists")? }
     let file = std.sys.AtomicFile.create(path, 384)?
     file.write_all(data) catch {
         e => { file.abort(); fail e }

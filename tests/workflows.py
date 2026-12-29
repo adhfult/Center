@@ -1,4 +1,5 @@
 """Real binaries, isolated stores, crash recovery and mixed-writer checks."""
+import hashlib
 import json
 import os
 import select
@@ -146,12 +147,15 @@ def recovery(s):
     s.db = s.root / "next"
     path = s.db / "a.json"
     assert "held 20c" in c("costs", "a", other=True)
-    c("envelope", "week", 20, "a")
-    c("evidence", "a", "decision", "scope", "keep local")
-    assert "available $0.00" in c("list") and "free 0" in c("handoff", "a", "--preview")
+    # Seed the old hold before pinning the exact group member contents.
     t = json.loads(path.read_bytes())
     t["history"][1]["unix_seconds"] = 1
     path.write_text(json.dumps(t))
+    c("envelope", "week", 20, "a")
+    c("evidence", "a", "decision", "scope", "keep local")
+    assert "available $0.00" in c("list") and "free 0" in c("handoff", "a", "--preview")
+    committed = path.read_bytes()
+    t = json.loads(committed)
     assert "REVIEW" in c("doctor")
     c("backup", "snapshot")
     c("restore", "snapshot", "restored", other=True)
@@ -175,7 +179,7 @@ def recovery(s):
         bad["history"][0]["receipt"][field] = value
         path.write_text(json.dumps(bad))
         c("doctor", code=1)
-    path.write_text(json.dumps(t))
+    path.write_bytes(committed)
     (s.db / ".envelopes").rename(s.db / "missing")
     c("doctor", code=1)
     c("backup", "no-ledger", code=1)
@@ -215,6 +219,7 @@ def damage(s):
     c("request","b","briefing","coding","draft","write","new",1,other=True,code=3)
     # Old ledgers remain readable and can be upgraded in a fresh copy.
     group=json.loads(ledger.read_text())[0]
+    group.pop("heads")
     group.pop("enrolled_at")
     ledger.write_text(json.dumps([group]))
     for id in ["a","b"]:
@@ -286,6 +291,153 @@ def malformed(s):
         c("doctor", code=1)
 
 
+def enrollment(s):
+    c = s.call
+    for name in ("a", "b"):
+        s.create(name)
+        s.ask(name, 40)
+    checked = ("envelope-checked", "week", 50)
+    stale = ("a:1:0:0:100", "b:1:0:0:100")
+    c("approve", "a", 1, "confirm", other=True)
+    c(*checked, *stale, code=1)
+    c("settle", "a", 1, 0, other=True)
+    c("approve", "b", 1, "confirm", other=True)
+    # The aggregate is still 40, but the hold belongs to a different task.
+    for bad in ("a:3:40:0:100", "a:2:0:0:100", "a:3:0:1:100",
+                "a:3:0:0:200", "a", "a:3:0:0:100:0", "a:3:0:0:100 "):
+        c(*checked, bad, "b:2:40:0:100", code=1)
+    c(*checked, "a:3:40:0:100", "b:2:0:0:100", code=1)
+    assert not (s.db / ".envelopes").exists()
+    assert "available 10c" in c(*checked, "a:3:0:0:100", "b:2:40:0:100")
+    c(*checked, "a:3:0:0:100", "b:2:40:0:100", code=1)
+    assert "pending" not in json.loads((s.db / ".envelopes").read_bytes())[0]
+    assert "heads" not in s.data("summary")["groups"][0]
+    c("doctor", other=True)
+
+
+def rollback(s):
+    # The initial writer is varied by the outer loop. Each substitution is
+    # checked by both readers before the original, trusted file is restored.
+    c = s.call
+    s.pair()
+    manifest = s.db / ".envelopes"
+
+    def test_replacement(id, replacement):
+        path = s.db / f"{id}.json"
+        current = path.read_bytes()
+        expected = len(json.loads(current)["history"])
+        found = len(json.loads(replacement)["history"])
+        group, = json.loads(manifest.read_bytes())
+        assert group["heads"][group["members"].index(id)] == {
+            "revision": expected, "sha256": hashlib.sha256(current).hexdigest()}
+        path.write_bytes(replacement)
+        sibling = "b" if id == "a" else "a"
+        for other in (False, True):
+            c("doctor", code=1, other=other)
+            diagnostic = s.data("envelope-status", other=other)["members"]
+            assert dict(id=id, group="week52", expected=expected, found=found,
+                        status="mismatch") in diagnostic
+            c("request", sibling, "briefing", "local", "draft", "write",
+              "proposed", 1, other=other, code=1)
+        assert set(s.data("summary", code=1)["inbox"]["errors"]) == {"a", "b"}
+        assert len(json.loads(c("inspect", id))["history"]) == found
+        for verb in ("backup", "migrate"):
+            c(verb, "damaged", code=1, other=True)
+            assert not (s.root / "damaged").exists()
+        assert path.read_bytes() == replacement
+        path.write_bytes(current)
+
+    for id in ("a", "b"):
+        path = s.db / f"{id}.json"
+        enrolled = path.read_bytes()
+        c("approve", id, 1, "confirmed")
+        c("settle", id, 1, 15)
+        test_replacement(id, enrolled)
+        first = path.read_bytes()
+        c("refund", id, 1, 10, "adjusted")
+        test_replacement(id, first)
+        s.ask(id, 10)
+        c("approve", id, 5, "confirmed")
+        c("incident", id, 5, 11, "excess")
+        incident = path.read_bytes()
+        c("resolve", id, 5, 7, "adjusted")
+        test_replacement(id, incident)
+        # Valid, same-length history and matching enrollment, wrong contents.
+        altered = json.loads(path.read_bytes())
+        altered["history"][1]["action"]["reason"] = "different"
+        test_replacement(id, json.dumps(altered).encode())
+    assert "available 76c" in c("envelope", other=True)
+    assert c("envelope-status") == c("envelope-status", other=True)
+    c("doctor", other=True)
+
+
+def migrate_marked(s):
+    c = s.call
+    s.pair()
+    ledger = s.db / ".envelopes"
+    group, = json.loads(ledger.read_bytes())
+    group.pop("heads")
+    ledger.write_text(json.dumps([group]))
+    for id in group["members"]:
+        path = s.db / f"{id}.json"
+        child = json.loads(path.read_bytes())
+        child["enrollment"] = child["enrollment"].replace("v2/", "v1/")
+        path.write_text(json.dumps(child))
+    legacy = {p: p.read_bytes() for p in s.db.iterdir() if p.name != ".lock"}
+    c("doctor", other=True)
+    assert all(row["status"] == "legacy" and row["expected"] is None
+               for row in s.data("envelope-status")["members"])
+    c("approve", "a", 1, "needs migration", code=1)
+    c("migrate", "--preview")
+    c("migrate", "fresh", other=True)
+    assert all(p.read_bytes() == raw for p, raw in legacy.items())
+    c("doctor", db=s.root / "fresh")
+    c("approve", "a", 1, "approved", db=s.root / "fresh")
+    # Interrupted v1 enrollment: recover only at the exact entry revision.
+    child.pop("enrollment")
+    path.write_text(json.dumps(child))
+    c("doctor", code=1)
+    c("migrate", "repaired", other=True)
+    c("doctor", db=s.root / "repaired")
+    group["enrolled_at"][1] = 0
+    ledger.write_text(json.dumps([group]))
+    c("migrate", "wrong", code=1)
+
+
+def interrupted_damage(s, lib):
+    s.pair()
+    c = s.call
+    injection = {} if lib is None else {"LD_PRELOAD": str(lib)}
+    cmd = ("--op", "reserve", "approve", "a", 1, "ok")
+    c(*cmd, extra={**injection, "CENTER_TEST_STOP": "after-dir"}, code=91)
+    ledger = s.db / ".envelopes"
+    trusted, before = ledger.read_bytes(), (s.db / "a.json").read_bytes()
+    assert not ledger.stat().st_mode & 0o077
+    for change in ("index", "before", "body"):
+        damaged = json.loads(trusted)
+        entry = damaged[0]["pending"][0]
+        entry[change] = 99 if change == "index" else "wrong"
+        ledger.write_text(json.dumps(damaged))
+        c("doctor", other=True, code=1)
+        assert (s.db / "a.json").read_bytes() == before
+    ledger.write_bytes(trusted)
+    sibling = s.db / "b.json"
+    good = sibling.read_bytes()
+    sibling.write_bytes(good + b" ")
+    c("doctor", other=True, code=1)
+    assert (s.db / "a.json").read_bytes() == before
+    sibling.write_bytes(good)
+    # Recovery must durably flush a manifest first, even if the previous
+    # writer died between its rename and directory sync.
+    c(*cmd, extra={**injection, "CENTER_TEST_STOP": "after-dir"}, other=True, code=91)
+    assert (s.db / "a.json").read_bytes() == before
+    c(*cmd, extra={**injection, "CENTER_TEST_STOP": "after-dir", "CENTER_TEST_NTH": "2"},
+      other=True, code=91)
+    assert (s.db / "a.json").read_bytes() != before
+    assert c(*cmd) == c(*cmd, other=True)
+    assert "available 30c" in c("envelope")
+
+
 def race(s):
     s.pair()
     jobs = [sp.Popen([exe, "approve", name, "1", "yes"], env={"CENTER_DIR": str(s.db)},
@@ -330,15 +482,14 @@ def crash(s, lib, point, parent, nth=1):
     injection = {} if lib is None else {"LD_PRELOAD": str(lib)}
     s.call(*cmd, extra={**injection, "CENTER_TEST_STOP": point, "CENTER_TEST_NTH": str(nth)}, code=91)
     committed = nth > 1 or point.endswith("dir")
-    if parent and committed and not (nth == 3 and point.endswith("dir")):
-        # The ledger is durable. Until every child has its independent marker,
-        # reject all approvals and repair only to a verified, fresh copy.
-        s.call("doctor", other=True, code=1)
-        s.call("request", "a", "briefing", "local", "draft", "write", "next", 10, code=1)
-        s.call("request", "b", "briefing", "local", "draft", "write", "next", 10, code=1)
-        s.call("migrate", "--preview", other=True)
-        s.call("migrate", "recovered", other=True)
-        s.db = s.root / "recovered"
+    # The manifest rename commits all writes. A normal open finishes redo,
+    # even when the other engine opens the store before any child was written.
+    if committed:
+        ledger = json.loads((s.db / ".envelopes").read_bytes())[0]
+        assert ("pending" in ledger) == (nth < (4 if parent else 3) or point.endswith("file"))
+        if "pending" in ledger:
+            s.call("backup", "incomplete", code=1)
+            assert not (s.root / "incomplete").exists()
     s.call("doctor", other=True)
     if parent:
         assert ("group" in s.call("envelope")) == committed
@@ -364,10 +515,13 @@ if __name__ == "__main__":
         for i, exe in enumerate(BINS):
             def fresh(name):
                 return Store(Path(tmp) / f"{i}-{name}", exe, BINS[1-i])
-            for test in (decisions, recovery, damage, privacy, malformed, race, desk):
+            for test in (decisions, recovery, damage, privacy, malformed, race, desk,
+                         enrollment, rollback, migrate_marked):
                 test(fresh(test.__name__))
+            interrupted_damage(fresh("interrupted-damage"), lib)
             for point in ("before-file", "after-file", "before-dir", "after-dir"):
-                crash(fresh(point+"reserve"), lib, point, False)
                 for nth in (1,2,3):
+                    crash(fresh(point+"reserve"+str(nth)), lib, point, False, nth)
+                for nth in (1,2,3,4):
                     crash(fresh(point + str(nth)), lib, point, True, nth)
-            print(exe.name, "decisions, recovery, privacy, sibling race, desk, 16 interruptions passed")
+            print(exe.name, "decisions, recovery, privacy, sibling race, desk, rollback, 31 interruptions passed")

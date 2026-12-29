@@ -33,7 +33,13 @@ priv fn enrollment_for(t: Task, ledger: Vec<Envelope>, migrate: bool) -> Option<
 
 priv fn examine(dir: str, id: str, migrate: bool, now: u64, ledger: Vec<Envelope>) -> str
     needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
-    let t = open_task(dir,id)?
+    let bytes = task_bytes(dir,id)?
+    let t = decode_task(id,bytes)?
+    for g in ledger {
+        for i in 0..g.members.len() {
+            if g.members[i] == id { check_head(g,i,t,bytes)? }
+        }
+    }
     let _ = enrollment_for(t,ledger,migrate)?
     let version = t.version
     if migrate { upgrade(mut t)? }
@@ -105,16 +111,40 @@ pub fn recovery(a: Vec<str>, dir: str, now: u64) -> (u8,str)
     std.sys.Fs.create_dir_mode(stage,448)?
     errdefer discard_packet(stage)
     for id in ids {
-        let t = open_task(dir,id)?
+        let bytes = task_bytes(dir,id)?
+        let t = decode_task(id,bytes)?
         let _ = replay(t)?
-        t.enrollment = enrollment_for(t,ledger,migrate)?
-        if migrate { upgrade(mut t)? }
-        save(stage,t,true)?
+        let _ = enrollment_for(t,ledger,migrate)?
+        if migrate {
+            upgrade(mut t)?
+            for g in ledger {
+                for i in 0..g.members.len() {
+                    if g.members[i] == id { t.enrollment = .Some(marker(g,g.enrolled_at[i])) }
+                }
+            }
+            save(stage,t,true)?
+        } else {
+            // Preserve byte identities across Blood and Rust writers.
+            let body = std.bytes.to_str(bytes) catch { _ => fail Invalid { message: "invalid task encoding" } }
+            write_task(stage,id,body,true)?
+        }
         let copy = open_task(stage,id)?
         let _ = replay(copy)?
         check(std.json.encode(copy) == std.json.encode(t), "copy verification failed")?
     }
-    if ledger.len() > 0 { std.sys.Fs.write_durable("$stage/.envelopes",std.json.encode(ledger),.Stable)? }
+    for n in 0..ledger.len() {
+        if migrate {
+            ledger[n].heads = []
+            let names = ledger[n].members.clone()
+            for id in names {
+                let raw = task_bytes(stage,id)?
+                let t = decode_task(id,raw)?
+                ledger[n].heads.push(member_head(t,raw))
+            }
+        }
+        let _ = load_group(stage,ledger[n],false)?
+    }
+    if ledger.len() > 0 { write_ledger(stage,ledger)? }
     if a[0] == "backup" { std.sys.Fs.write_durable("$stage/.inventory",std.json.encode(inventory),.Stable)? }
     std.sys.Fs.rename(stage,dest)?
     let base = if parent == "" { "." } else { parent.clone() }

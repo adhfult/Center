@@ -1,4 +1,4 @@
-use crate::{model::*, report, store::Store};
+use crate::{ledger, model::*, report, store::Store};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,6 +16,18 @@ pub struct Envelope {
     pub members: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enrolled_at: Vec<usize>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::object::many"
+    )]
+    pub heads: Vec<ledger::Head>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::object::many"
+    )]
+    pub pending: Vec<ledger::Pending>,
 }
 
 fn validate(all: &[Envelope]) -> Result<()> {
@@ -23,6 +35,11 @@ fn validate(all: &[Envelope]) -> Result<()> {
     let mut members = BTreeSet::new();
     for g in all {
         identifier(&g.name)?;
+        ensure!(
+            g.heads.is_empty()
+                || (g.heads.len() == g.members.len() && g.heads.len() == g.enrolled_at.len()),
+            "incomplete member heads"
+        );
         ensure!(
             g.enrolled_at.is_empty() || g.enrolled_at.len() == g.members.len(),
             "invalid enrollment record"
@@ -40,6 +57,15 @@ fn validate(all: &[Envelope]) -> Result<()> {
 }
 
 pub fn groups(store: &Store) -> Result<Vec<Envelope>> {
+    let all = read_groups(store)?;
+    ensure!(
+        all.iter().all(|g| g.pending.is_empty()),
+        "interrupted group update, run doctor first"
+    );
+    Ok(all)
+}
+
+pub fn read_groups(store: &Store) -> Result<Vec<Envelope>> {
     let path = store.dir.join(".envelopes");
     ensure!(!path.is_symlink(), "invalid envelope ledger");
     if !path.try_exists()? {
@@ -55,8 +81,8 @@ pub fn groups(store: &Store) -> Result<Vec<Envelope>> {
     Ok(all)
 }
 
-fn marker(group: &Envelope, revision: usize) -> String {
-    format!("v1/{}/{}/{revision}", group.name, group.cap)
+pub fn marker(group: &Envelope, revision: usize) -> String {
+    format!("v2/{}/{}/{revision}", group.name, group.cap)
 }
 
 // Only a fresh migration copy can finish an interrupted enrollment. A child
@@ -83,11 +109,18 @@ pub fn membership(
         return Ok(None);
     }
     let at = g.enrolled_at[i];
-    let expected = marker(g, at);
+    let expected = if g.heads.is_empty() {
+        format!("v1/{}/{}/{at}", g.name, g.cap)
+    } else {
+        marker(g, at)
+    };
     ensure!(
         at <= t.history.len()
             && (t.enrollment.as_ref() == Some(&expected)
-                || (migrate && t.enrollment.is_none() && at == t.history.len())),
+                || (migrate
+                    && g.heads.is_empty()
+                    && t.enrollment.is_none()
+                    && at == t.history.len())),
         "incomplete enrollment, migrate a verified workspace to a fresh directory"
     );
     Ok(Some(expected))
@@ -98,7 +131,9 @@ fn load_group(store: &Store, g: &Envelope, migrate: bool) -> Result<(u64, Vec<Sn
     let mut free = g.cap;
     let mut children = vec![];
     for (i, id) in g.members.iter().enumerate() {
-        let t = store.load(id)?;
+        let bytes = store.task_bytes(id)?;
+        let t = Store::decode_task(id, &bytes)?;
+        ledger::check_head(g, i, &t, &bytes)?;
         membership(&t, Some((g, i)), migrate)?;
         let state = t.replay()?;
         free = free
@@ -121,7 +156,7 @@ pub struct Projection {
 }
 impl Projection {
     pub fn new(store: &Store) -> Result<Self> {
-        let groups = groups(store)?;
+        let mut groups = groups(store)?;
         let mut children = BTreeMap::new();
         for g in &groups {
             if let Ok((free, items)) = load_group(store, g, false) {
@@ -134,6 +169,10 @@ impl Projection {
                     children.insert(id.clone(), None);
                 }
             }
+        }
+        // Keep internal file fingerprints out of the dashboard projection.
+        for g in &mut groups {
+            g.heads.clear();
         }
         Ok(Self { groups, children })
     }
@@ -168,7 +207,9 @@ pub fn group_limit(store: &Store, t: &Task) -> Result<Option<u64>> {
 pub fn guard_funding(store: &Store, task: &Task, state: &State) -> Result<()> {
     if state.limit.is_some() {
         ensure!(
-            task.enrollment.is_some(),
+            task.enrollment
+                .as_deref()
+                .is_some_and(|m| m.starts_with("v2/")),
             "migrate legacy shared budgets before approving new costs"
         );
     }
@@ -193,7 +234,7 @@ fn check_workspace(store: &Store) -> Result<()> {
 
 pub fn save_json(store: &Store, name: &str, value: &impl Serialize) -> Result<()> {
     let mut file = NamedTempFile::new_in(&store.dir)?;
-    serde_json::to_writer(&mut file, value)?;
+    std::io::Write::write_all(&mut file, &serde_json::to_vec(value)?)?;
     file.as_file().sync_all()?;
     file.persist(store.dir.join(name))?;
     File::open(&store.dir)?.sync_all()?;
@@ -202,17 +243,7 @@ pub fn save_json(store: &Store, name: &str, value: &impl Serialize) -> Result<()
 
 pub fn envelope(store: &Store, a: &[String]) -> Result<String> {
     let mut all = groups(store)?;
-    if a.len() > 1 {
-        ensure!(a.len() >= 4, "envelope NAME CAP_CENTS TASK [TASK...]");
-        check_workspace(store)?;
-        all.push(Envelope {
-            name: a[1].clone(),
-            cap: a[2].parse()?,
-            members: a[3..].to_vec(),
-            enrolled_at: vec![],
-        });
-        validate(&all)?;
-    }
+    let checked = a[0] == "envelope-checked";
     let mut out = String::new();
     for g in &all {
         let free = group_free(store, g, false)?;
@@ -224,19 +255,64 @@ pub fn envelope(store: &Store, a: &[String]) -> Result<String> {
             g.members.join(",")
         )?;
     }
-    if a.len() > 1 {
-        let group = all.last_mut().context("missing group")?;
-        for id in &group.members {
-            group.enrolled_at.push(store.load(id)?.history.len());
-        }
-        save_json(store, ".envelopes", &all)?;
-        let group = all.last().context("missing group")?;
-        for id in &group.members {
-            let mut child = store.load(id)?;
-            child.enrollment = Some(marker(group, child.history.len()));
-            store.save(&child, false)?;
-        }
+    if !checked && a.len() == 1 {
+        return Ok(out);
     }
+    ensure!(a.len() >= 4, "envelope NAME CAP_CENTS TASK [TASK...]");
+    check_workspace(store)?;
+    let n = all.len();
+    all.push(Envelope {
+        name: a[1].clone(),
+        cap: a[2].parse()?,
+        members: a[3..]
+            .iter()
+            .map(|v| {
+                if checked {
+                    v.split(':').next().unwrap().into()
+                } else {
+                    v.clone()
+                }
+            })
+            .collect(),
+        enrolled_at: vec![],
+        heads: vec![],
+        pending: vec![],
+    });
+    validate(&all)?;
+    let g = &mut all[n];
+    let mut free = g.cap;
+    for i in 0..g.members.len() {
+        let id = &g.members[i];
+        let before = store.task_bytes(id)?;
+        let mut child = Store::decode_task(id, &before)?;
+        ensure!(child.version == 2, "envelopes require v2 tasks");
+        let s = child.replay()?;
+        let revision = child.history.len();
+        if checked {
+            ensure!(
+                a[3 + i]
+                    == format!(
+                        "{id}:{revision}:{}:{}:{}",
+                        s.held, s.spent, child.spec.budget_cents
+                    ),
+                "member changed, review again"
+            );
+        }
+        free = free
+            .checked_sub(s.spent + s.held)
+            .context("envelope exceeded")?;
+        g.enrolled_at.push(revision);
+        child.enrollment = Some(marker(g, revision));
+        ledger::stage(g, i, &child, &before)?;
+    }
+    writeln!(
+        out,
+        "{} cap {}c available {free}c tasks {}",
+        g.name,
+        g.cap,
+        g.members.join(",")
+    )?;
+    ledger::commit(store, &mut all, n)?;
     Ok(out)
 }
 

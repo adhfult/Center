@@ -101,7 +101,7 @@ pub fn skill_index(t: Task, name: str) -> u64 fails { Invalid } {
 
 pub fn validate(t: Task) fails { Invalid } {
     if t.enrollment is .Some(m) {
-        check(t.version == 2 && std.text.starts_with(m,"v1/"), "invalid task enrollment")?
+        check(t.version == 2 && (std.text.starts_with(m,"v1/") || std.text.starts_with(m,"v2/")), "invalid task enrollment")?
         field(m)?
     }
     check(t.version == 1 || t.version == 2, "unsupported history version")?

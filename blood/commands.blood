@@ -16,6 +16,8 @@ Evidence   proof ID source|quote|artifact|claim|check|decision|waive|correct|fla
            verify ID [--strict] [--json]
            handoff ID DIR|--preview [--shareable|--private] [--since EVENT] [--deterministic]
 Accounts   costs ID [UNITS UNIT_CENTS]    envelope [NAME CAP_CENTS TASK ...]
+           envelope-checked NAME CAP_CENTS ID:REVISION:HELD:SPENT:CAP ...
+           envelope-status [--json]
            incident|resolve|receipt|refund ID REQUEST CENTS DETAIL
            usage ID REQUEST INPUT_TOKENS OUTPUT_TOKENS COMPUTE_MS PRICE_VERSION MICROCENTS
 Insights   evaluate CASES RESULTS [--json]    outcomes ship|7d|30d|latest ID ... [--json]
@@ -75,7 +77,7 @@ pub fn update(dir: str, mut t: Task, mut s: State, a: Vec<str>, key: str, rev: O
         if key != "" { out = "receipt $key event #$seq ${s.rule}\n" }
     }
     t.history.push(Entry { unix_seconds: now.to_u64()/1000000000, action, verdict, receipt })
-    save(dir,t,false)?
+    append_member(dir,t,s.limit is .Some(_))?
     if key == "" && s.limit is .Some(_) { s.limit = group_limit(dir,t)? }
     if key == "" { out.push("${details(t,s)}\n") }
     (code,out)

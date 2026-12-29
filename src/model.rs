@@ -43,7 +43,7 @@ pub fn field(s: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
     pub id: String,
@@ -64,7 +64,7 @@ pub struct Spec {
     pub routes: Routes,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RequiredTests {
     pub version: u64,
@@ -81,7 +81,7 @@ pub struct RequiredTest {
     pub target: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Routes {
     pub triage: String,
@@ -102,7 +102,7 @@ impl Routes {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Skill {
     pub name: String,
@@ -118,7 +118,7 @@ pub struct Skill {
     pub metadata: Option<PackMetadata>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackMetadata {
     pub version: String,
@@ -130,7 +130,7 @@ pub struct PackMetadata {
     pub source_note: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutputCheck {
     pub output: String,
@@ -208,7 +208,7 @@ pub struct Outcome {
     pub feedback: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Op {
     Request(Request),
@@ -237,7 +237,7 @@ pub enum Op {
     Resume {},
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
     pub operation_id: String,
@@ -245,7 +245,7 @@ pub struct Receipt {
     pub rule: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -257,7 +257,7 @@ pub struct Entry {
     pub verdict: Option<Verdict>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -297,7 +297,7 @@ impl Task {
         let t = &self.spec;
         if let Some(m) = &self.enrollment {
             ensure!(
-                self.version == 2 && m.starts_with("v1/"),
+                self.version == 2 && (m.starts_with("v1/") || m.starts_with("v2/")),
                 "invalid task enrollment"
             );
             field(m)?;
