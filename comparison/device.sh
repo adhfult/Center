@@ -19,6 +19,7 @@ timeout 595 bash comparison/check.sh --bench --results "$dir/workflows.json" > "
     tail -25 "$dir/check.log" >&2
     exit 1
 }
+timeout 595 python3 -B comparison/writes.py > "$dir/writes.txt"
 timeout 595 python3 -B comparison/groups.py > "$dir/groups.txt"
 timeout 595 python3 -B comparison/qualify.py --device arm64 > "$dir/scale.tmp"
 mv "$dir/scale.tmp" "$dir/scale.json"

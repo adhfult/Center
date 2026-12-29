@@ -4,18 +4,18 @@
 
 ## Native Linux x86-64
 
-29 December 2026. Native sources `706e4ba`, Intel Core i5-1135G7, WSL2 Linux, Blood 0.0.26 with Clang 20.1.2, Rust 1.98.1 and locked dependencies. The release files were **1,243,528 bytes for Blood** and **2,073,568 bytes for Rust**. These sizes exclude compilers and shared libraries. Both data files include source fingerprints, compiler versions and executable hashes.
+29 December 2026. Intel Core i5-1135G7, WSL2 Linux, Blood 0.0.26 with Clang 20.1.2, Rust 1.98.1 and locked dependencies. The release binaries were **1,349,128 bytes for Blood** and **2,144,272 bytes for Rust**, excluding shared libraries. Use the source and executable fingerprints in the [raw paired measurements](../comparison/results/upgraded.json) to match builds.
 
-| Workflow | Implementation | Median ms | p95 ms | Median peak KiB | Highest KiB | Saved JSON bytes |
+| Workflow | Implementation | Median ms | p95 ms | Median peak KiB | Highest KiB | Saved task bytes |
 |---|---|---:|---:|---:|---:|---:|
-| 20 commands | Blood | 58.871 | 66.533 | 2,988 | 3,028 | 3,652 |
-|  | Rust | 59.539 | 76.329 | 3,252 | 3,320 | 5,807 |
-| 24 commands | Blood | 83.673 | 105.189 | 2,988 | 3,032 | 3,482 |
-|  | Rust | 86.600 | 108.371 | 3,260 | 3,320 | 5,980 |
-| 2,000-event history | Blood | 19.783 | 23.048 | 4,392 | 4,440 | 353,760 |
-|  | Rust | 18.154 | 21.644 | 4,244 | 4,360 | 516,238 |
+| 20 commands | Blood | 107.686 | 256.085 | 3,088 | 3,132 | 3,652 |
+|  | Rust | 113.596 | 250.465 | 3,316 | 3,376 | 5,807 |
+| 24 commands | Blood | 262.902 | 482.914 | 3,088 | 3,112 | 3,482 |
+|  | Rust | 275.301 | 440.826 | 3,316 | 3,380 | 5,980 |
+| 2,000-event history | Blood | 21.189 | 37.137 | 4,486 | 4,496 | 353,760 |
+|  | Rust | 20.794 | 37.227 | 4,376 | 4,428 | 516,238 |
 
-[Raw paired measurements](../comparison/results/upgraded.json) cover two warmups followed by 32 pairs per scenario. Execution order alternates. Blood finished first in 24, 24 and 8 pairs respectively. The [Linux helper](../comparison/measure.c) times the complete subprocess and reads child peak RSS. For each run the harness sums command durations and takes the maximum per-command peak. Setup, the harness, compilation and synthetic fixture generation are outside the timer. The screen output goes to a sink. Real file locking, serialization, sync and packet export are included. Blood saves compact JSON and Rust saves indented JSON. CPU scheduling and filesystem latency affect short processes.
+Each scenario ran twice to warm up and then 32 times per engine, alternating order. Time sums separate CLI invocations. Peak RSS is the largest process in the workflow. Saved task bytes exclude the shared ledger and staging copies. These are local observations on an active development machine. Scheduling and filesystem sync latency vary substantially. Avoid extrapolating small timing differences to other devices.
 
 1. **Lifecycle** opens a v2 task, records action decisions and legacy evidence, tests over-budget and forbidden proposals, settles a charge, reports shipment and exports three files.
 2. **Review** creates a shared envelope and previews a proposal, retries an approval with the same ID, denies an overrun, records fractional usage, settles and attaches a receipt. It checks source, quote and artifact revisions, verifies strict readiness, observes a shipment, exports a shareable packet, backs up, restores and runs diagnostics.
@@ -23,18 +23,30 @@
 
 ## Shared budgets
 
-The [grouped summary run](../comparison/results/groups.txt) uses fresh v2 tasks with one skill each, no history, and independent, half-grouped and fully grouped layouts. The columns below use one group containing every task. The old summary loop for 120 members did 14,400 sibling loads plus 120 outer loads. The new scan opened exactly 120 task files, including when grouped. In all 18 layouts each task was opened exactly once. This structural check is more reliable than comparing wall times from different host loads.
+The [grouped summary run](../comparison/results/groups.txt) includes independent, half-grouped and fully grouped tasks. Each task file opened once per summary in all 18 combinations. The following rows show full membership with one skill and empty histories.
 
 | Tasks | Engine | Median ms | Peak KiB | Task files opened | Sample lock wait ms |
 |---:|---|---:|---:|---:|---:|
-| 40 | Blood | 1.54 | 3,308 | 40 | 0.69 |
-| 40 | Rust | 2.84 | 4,168 | 40 | 1.53 |
-| 120 | Blood | 4.15 | 3,884 | 120 | 2.27 |
-| 120 | Rust | 6.09 | 6,024 | 120 | 7.11 |
-| 500 | Blood | 10.76 | 6,956 | 500 | 9.93 |
-| 500 | Rust | 25.72 | 14,776 | 500 | 26.93 |
+| 40 | Blood | 2.07 | 3,408 | 40 | 1.02 |
+| 120 | Blood | 3.33 | 4,048 | 120 | 2.39 |
+| 500 | Blood | 15.96 | 7,184 | 500 | 12.11 |
+| 40 | Rust | 3.45 | 4,144 | 40 | 2.04 |
+| 120 | Rust | 8.53 | 5,944 | 120 | 6.96 |
+| 500 | Rust | 27.15 | 14,780 | 500 | 24.36 |
 
 Run `timeout 180 python3 -B comparison/groups.py` after building both release binaries. On Linux the harness validates all effective balances, counts task opens with inotify in a separate run, then measures five fresh processes. It probes a waiting exclusive lock once during a separate summary and checks one real competing writer. Lock wait excludes process startup and the beginning of the read. It varies with scheduling. The timings exclude browser rendering and the dashboard cache.
+
+## Paid writes during reviews
+
+The [write benchmark](../comparison/results/writes.txt) starts each pair with 40 tasks and 2,000 events on the target. It records a request for 1¢ and an approval with a balance precondition. One warmup and 20 measured pairs per scenario. External cost was $0. The nearest-rank p95 comes from the 19th ordered sample.
+
+| Scenario | Blood request p95 | Rust request p95 | Blood approval p95 | Rust approval p95 |
+|---|---:|---:|---:|---:|
+| Independent | 20.69 ms | 48.07 ms | 15.90 ms | 64.32 ms |
+| Shared | 74.78 ms | 113.65 ms | 71.92 ms | 108.47 ms |
+| Shared with review and backup | 599.67 ms | 779.59 ms | 571.76 ms | 661.85 ms |
+
+The last case releases a lock with a summary and backup competing with each write. The writer sometimes acquired the lock before backup. Every backup matched the exact task and ledger bytes from the same side of the decision and passed native replay. No write reached the dashboard's eight-second native timeout. The largest observed latency was 1.33 seconds. The single lock makes recovery understandable but costs time under contention. Repeat with `timeout 560 python3 -B comparison/writes.py` before increasing workload limits.
 
 ## Earlier independent-task scale baseline
 
@@ -56,7 +68,7 @@ The [raw qualification report](../comparison/results/qualification-main.json) sh
 
 - Each release passed the same 16 CLI tests. Shared Python tests cover intake, evidence, outcomes, retries, permissions, accounting, private exports and recovery. They exercise malformed grant forms, invalid Unicode, maximum unsigned amounts, zero budgets, stale approvals and snapshot truncation.
 - Four writer orders produced equivalent outputs, parsed histories and packets on the comparison flows. Twelve mixed-language races passed. Each binary rejected all 14 malformed comparison histories. Separate tests exercise two tasks competing for one envelope.
-- Sixteen deliberate interruptions per implementation cover the creation of a shared budget, both child enrollments and a reservation immediately before and after file and directory sync. A retry after reopening produced exactly one reservation. These are process crash tests.
+- Thirty-one deliberate interruptions per implementation cover the creation of a shared budget, both child enrollments and a reservation immediately before and after file and directory sync. A retry after reopening produced exactly one reservation. Recovery itself was interrupted twice. These are process crash tests.
 - The [standalone policy matrix](comparison.md) matched on 6,144 inputs. Each production assessment passed 45,024 independent expectations. The evaluator also runs against [fixed expectations](../examples/preview.json). Agreement alone cannot detect a mistake common to both implementations.
 - Cross-compiled ARM64 Linux executables passed the [emulated checks](../comparison/results/arm64-emulated.txt). Native ARM64 latency and memory remain unmeasured. The [synthetic route comparison](insights.md) and operator pilot exercise the measurement tools. No human review time or actual model quality is inferred.
 
