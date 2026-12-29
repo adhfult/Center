@@ -110,6 +110,32 @@ export async function testExperiment(page) {
   await page.getByText('Excluded from pairs · case-4').waitFor()
   await page.getByText(/Holdouts overlap development/).waitFor()
   await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth)
+  const input = page.getByLabel(/Version 2 cases/)
+  cases.cases[1].input = 'Capital of France?'
+  cases.cases[1].expected = 'Paris'
+  cases.cases[2].input = 'Name the French capital.'
+  cases.cases[2].expected = 'Paris'
+  await input.setInputFiles({
+    name: 'repeated.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(cases)),
+  })
+  await mapField.setInputFiles(mapFile)
+  await reviewed.check()
+  await click('Check repeated answers')
+  const independent = page.getByLabel(/I checked that these questions/)
+  await page.getByText('Capital of France?', { exact: true }).waitFor()
+  await page.getByText('Name the French capital.', { exact: true }).waitFor()
+  await independent.check()
+  await mapField.setInputFiles(mapFile)
+  assert.equal(await independent.count(), 0)
+  assert.equal(await reviewed.isChecked(), false)
+  await reviewed.check()
+  await click('Check repeated answers')
+  await independent.waitFor()
+  await click('Freeze new run')
+  await page.getByText('Review together · case-2, case-3').waitFor()
+  await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth)
   await page.setViewportSize(start)
   // Leave the old quick-comparison test independent of the selected saved report.
   await field('Saved runs').selectOption('')

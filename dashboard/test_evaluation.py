@@ -126,7 +126,7 @@ class Evaluation(unittest.TestCase):
 
     def request(self, action, index=0, **args):
         data = dict(op="experiment", action=action, **args)
-        if action not in ("list", "download"):
+        if action not in ("list", "download", "answers"):
             data["confirm"] = True
         return evaluation.experiment(self.centers[index], data, config_lock, Problem)
 
@@ -191,7 +191,7 @@ class Evaluation(unittest.TestCase):
                       holdout=dict(samples=["hold"])) for name in ("a","b")],
                       pairs=[dict(decisive=10, wins=10, losses=0, ties=90, difference_points=10, baseline="a", challenger="b",
                                   challenger_win_wilson95_excluding_ties=lab.interval(10, 10))])
-        report["study"] = dict(version=2, sources={"hold": {}}, excluded=[], families_reviewed=True, minimum_gain=5, clusters=[],
+        report["study"] = dict(version=3, sources={"hold": {}}, excluded=[], families_reviewed=True, minimum_gain=5, clusters=[],
                                effective_holdouts=50, objective="raw")
         items, blank, votes = {}, [], []
         for name, held, dev in (("a", 4, 0), ("b", 3, 4)):
@@ -224,6 +224,8 @@ class Evaluation(unittest.TestCase):
             sources["q41"]["origins"] = ["book-42"]
         elif mode == "exposed":
             sources["q41"]["exposed"] = True
+        elif mode == "same-answer":
+            suite["cases"][41].update(input="Where is the Louvre?", expected="Paris")
         elif mode == "numeric":
             for i, case in enumerate(suite["cases"]):
                 case.update(input=f"Convert {i} meters to centimeters", expected=str(i * 100))
@@ -291,6 +293,62 @@ class Evaluation(unittest.TestCase):
         examples = [dict(id=f"i{i}", input=f"Question {i}. Find the top five cities",
                          expected="result", split="holdout") for i in range(5)]
         self.assertEqual(lab.family_check(examples)["effective_holdouts"], 1)
+
+    def test_paraphrases_and_separately_reviewed_answers(self):
+        for engine in (0, 1):
+            report, review, _ = self.study(engine=engine, mode="same-answer")
+            self.assertEqual(report["study"]["effective_holdouts"], 48)
+            self.assertEqual(report["study"]["excluded"], ["q24", "q41"])
+            self.assertEqual(report["pairs"][0]["decisive"], 9)
+            self.assertIsNone(report["pairs"][0]["challenger_win_wilson95_excluding_ties"])
+            self.assertIsNone(report["variants"][1]["automatic_holdout_wilson95"])
+            self.assertEqual(review["recommended"], [])
+
+        data = json.loads(payload()["cases"])
+        a, b = data["cases"][1:3]
+        a.update(input="Capital of France?", expected="Paris")
+        b.update(input="Name the French capital.", expected="  PARIS ! ")
+        sources = {c["id"]: dict(origins=[c["id"]], exposed=False) for c in data["cases"]}
+        def preview():
+            return self.request("answers", cases=json.dumps(data), sources=json.dumps(sources))["groups"]
+
+        groups = preview()
+        self.assertEqual(list(groups.values()), [["case-2", "case-3"]])
+        def freeze(keys, reviewed=True):
+            return self.request("freeze", cases=json.dumps(data), sources=json.dumps(sources),
+                                version="a", metrics=[], families_reviewed=reviewed,
+                                independent_answers=keys)["active"]
+
+        self.assertEqual(freeze([])["study"]["pending_answers"], [["case-2", "case-3"]])
+        b.update(input="Which city hosted the 2024 Summer Olympics?")
+        with self.assertRaisesRegex(Problem, "Check repeated"):
+            freeze(list(groups))
+        keys = list(preview())
+        for bad in [keys * 2, ["other"], "invalid", [False]]:
+            with self.assertRaises(Problem):
+                freeze(bad)
+        with self.assertRaises(Problem):
+            freeze(keys, False)
+        active = freeze(keys)
+        self.assertIsNone(active["source_warning"])
+        self.assertEqual(active["study"]["effective_holdouts"], 11)
+        self.assertEqual(self.request("repeat", 1, id=active["id"])["active"]["study"], active["study"])
+        sources["case-3"]["origins"] = ["case-2"]
+        with self.assertRaisesRegex(Problem, "Check repeated"):
+            freeze(keys)
+        self.assertIn("Related cases", freeze(list(preview()))["source_warning"])
+        sources["case-3"]["exposed"] = True
+        self.assertIn("exposed", freeze(list(preview()))["source_warning"])
+
+    def test_legacy_design_replays_without_fresh_advice(self):
+        suite = json.loads(payload()["cases"])
+        study = dict(version=2, sources={"hold": {}}, families_reviewed=True, excluded=[], clusters=[])
+        design = dict(study=study, nonce="example")
+        suite["run_id"] = lab.digest(design)[:32]
+        lab.check_design(suite, design)
+        self.assertIn("Historical", lab.source_warning(study))
+        with self.assertRaises(lab.Invalid):
+            lab.check_design(suite, dict(design, nonce="different"))
 
     def test_numbered_labels_are_not_holdouts(self):
         for label in ("Entry {}", "Example #{}.", "Question #{}:"):
@@ -395,7 +453,7 @@ class Evaluation(unittest.TestCase):
         def choose(a=3, b=4, unsupported=0):
             return lab.decision(verdict, dict(a=a,b=b), dict(a=0,b=unsupported), [])[0]
         self.assertFalse(choose())  # Historical report without a frozen objective
-        verdict["study"] = dict(version=2, sources={"hold": {}}, excluded=[], families_reviewed=True, minimum_gain=5, clusters=[],
+        verdict["study"] = dict(version=3, sources={"hold": {}}, excluded=[], families_reviewed=True, minimum_gain=5, clusters=[],
                                 effective_holdouts=50, objective="raw")
         self.assertEqual(choose(), ["b"])
         self.assertFalse(choose(b=3))

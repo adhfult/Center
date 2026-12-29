@@ -52,6 +52,8 @@ type Study = {
   limits: Record<Cap, number> | null
   minimum_gain: number
   families_reviewed: boolean
+  pending_answers?: string[][]
+  independent_answers?: string[]
   clusters: string[][]
   effective_holdouts: number
 }
@@ -70,11 +72,19 @@ function Criteria({ study, warning }: { study: Study; warning: string | null }) 
         <div role="status" className="sourceWarning">
           <b>Descriptive only</b>
           <p>{warning}</p>
+          {study.pending_answers?.map((ids) => (
+            <p key={ids[0]}>Review together · {ids.join(', ')}</p>
+          ))}
           {!!study.excluded?.length && <p>Excluded from pairs · {study.excluded.join(', ')}</p>}
           {study.clusters.map((ids) => (
             <p key={ids[0]}>Related cases · {ids.join(', ')}</p>
           ))}
         </div>
+      )}
+      {!!study.independent_answers?.length && (
+        <small>
+          Repeated answer groups confirmed separately · {study.independent_answers.length}
+        </small>
       )}
       {study.sources && (
         <details>
@@ -670,11 +680,17 @@ function Ballot() {
   )
 }
 
+type AnswerCase = { id: string; input: string; expected: string; split: string }
 export function Lab() {
   const [workspace, show] = useState<Workspace>({ runs: [], history: [] })
   const [practice, choose] = useState(true)
   const [caseRevision, replaceCases] = useState(0)
   const [reviewed, attest] = useState(false)
+  const [groups, showGroups] = useState<Record<string, AnswerCase[]> | null>(null)
+  function resetReview() {
+    attest(false)
+    showGroups(null)
+  }
   const [assisted, setAssisted] = useState(false)
   const [error, fail] = useState('')
   const [busy, wait] = useState(true)
@@ -717,6 +733,34 @@ export function Lab() {
       wait(false)
     }
   }
+  async function checkAnswers(form: HTMLFormElement) {
+    const files = new FormData(form)
+    wait(true)
+    fail('')
+    showGroups(null)
+    try {
+      const body = {
+        op: 'experiment',
+        action: 'answers',
+        cases: await read(files.get('cases')),
+        sources: await read(files.get('sources')),
+      }
+      if (new TextEncoder().encode(JSON.stringify(body)).length > limit) throw Error(tooLarge)
+      const result = await api<{ groups: Record<string, string[]> }>(body)
+      // Keep the prompts local to this preview. The adapter returns IDs only.
+      const cases: AnswerCase[] = JSON.parse(body.cases).cases
+      const byId = new Map(cases.map((c) => [c.id, c]))
+      showGroups(
+        Object.fromEntries(
+          Object.entries(result.groups).map(([key, ids]) => [key, ids.map((id) => byId.get(id)!)]),
+        ),
+      )
+    } catch (err) {
+      fail((err as Error).message)
+    } finally {
+      wait(false)
+    }
+  }
   async function sourceTemplate(form: HTMLFormElement) {
     fail('')
     try {
@@ -746,6 +790,7 @@ export function Lab() {
                 version: form.get('version'),
                 objective: assisted ? 'assisted' : 'raw',
                 families_reviewed: form.has('families'),
+                independent_answers: form.getAll('independent'),
                 minimum_gain: Number(form.get('minimum_gain')),
                 metrics: assisted ? ['peak_ram_mib', 'context_tokens'] : form.getAll('metric'),
                 limits: assisted
@@ -769,7 +814,7 @@ export function Lab() {
                 value={practice ? 'practice' : 'local'}
                 onChange={(e) => {
                   choose(e.target.value === 'practice')
-                  attest(false)
+                  resetReview()
                 }}
               >
                 <option value="practice">Practice with invented results</option>
@@ -800,7 +845,7 @@ export function Lab() {
                 disabled={busy}
                 onChange={() => {
                   replaceCases((n) => n + 1)
-                  attest(false)
+                  resetReview()
                 }}
               />
             </Field>
@@ -895,7 +940,7 @@ export function Lab() {
                   name="sources"
                   accept=".json"
                   disabled={busy}
-                  onChange={() => attest(false)}
+                  onChange={resetReview}
                 />
               </Field>
               <label>
@@ -908,6 +953,47 @@ export function Lab() {
                 />{' '}
                 I checked the origins and confirmed the holdouts were kept separate from tuning.
               </label>
+              <div className="actions">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={(e) => checkAnswers(e.currentTarget.form!)}
+                >
+                  Check repeated answers
+                </button>
+              </div>
+              {groups && (
+                <div className="stack">
+                  <p role="status">
+                    {Object.keys(groups).length
+                      ? 'Compare these questions. Keep paraphrases together by giving them the same origin. Unconfirmed groups block suggestions.'
+                      : 'No repeated answers involving a holdout.'}
+                  </p>
+                  {Object.entries(groups).map(([key, cases]) => (
+                    <div key={key} className="studyCriteria stack">
+                      {cases.map((c) => (
+                        <div key={c.id}>
+                          <small>
+                            {c.id} · {c.split === 'holdout' ? 'Holdout' : 'Development'}
+                          </small>
+                          <p>{c.input}</p>
+                          <strong>Expected answer · {c.expected}</strong>
+                        </div>
+                      ))}
+                      <label>
+                        <input
+                          type="checkbox"
+                          name="independent"
+                          value={key}
+                          disabled={busy || !reviewed}
+                        />{' '}
+                        I checked that these questions test different facts despite sharing an
+                        answer
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              )}
               <small>
                 Text checks can miss paraphrases. Related or exposed holdouts block suggestions,
                 even if the reviewer rates every answer highly.

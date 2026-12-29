@@ -67,8 +67,35 @@ def source_map(cases, sources):
     return result
 
 
-def family_check(cases, sources=None):
+def answer_groups(cases, sources):
+    """Equal references need a second look, not automatic merging."""
+    buckets = {}
+    for case in cases:
+        text = unicodedata.normalize("NFKC", case["expected"]).casefold()
+        answer = " ".join(text.split()).rstrip(" .!?。")
+        if not answer:
+            answer = " ".join(text.split())
+        buckets.setdefault(answer, []).append(case)
+    # Bind confirmations to every question and the reviewed source map.
+    scope = digest([cases, sources])
+    result = {}
+    for group in buckets.values():
+        if len(group) > 1 and any(c["split"] == "holdout" for c in group):
+            ids = [c["id"] for c in group]
+            result[digest([scope, ids])] = ids
+    return result
+
+
+def family_check(cases, sources=None, independent_answers=None):
     """Flag repeated templates and high word overlap. Never infer independence."""
+    repeats = answer_groups(cases, sources)
+    if independent_answers is None:
+        independent_answers = []
+    require(isinstance(independent_answers, list)
+            and all(isinstance(k, str) and k in repeats for k in independent_answers)
+            and len(set(independent_answers)) == len(independent_answers)
+            and (not independent_answers or sources),
+            "Check repeated answers again with the current cases and source map.")
     groups = list(range(len(cases)))
 
     def root(i):
@@ -116,6 +143,11 @@ def family_check(cases, sources=None):
     members = {}
     for i, case in enumerate(cases):
         members.setdefault(root(i), []).append(case)
+    # Stronger evidence (same origin, template or family) always wins.
+    roots = {case["id"]: root(i) for i, case in enumerate(cases)}
+    pending = [ids for key, ids in repeats.items() if key not in independent_answers
+               and len({roots[k] for k in ids}) > 1]
+    uncertain = {k for ids in pending for k in ids}
     clusters, excluded, effective = [], [], 0
     for group in members.values():
         held = [c["id"] for c in group if c["split"] == "holdout"]
@@ -123,17 +155,20 @@ def family_check(cases, sources=None):
             continue
         if len(group) > 1:
             clusters.append([c["id"] for c in group])
-        if (len(held) < len(group) or empty.intersection(held)
+        if (len(held) < len(group) or empty.intersection(held) or uncertain.intersection(held)
                 or (sources and any(sources[k]["exposed"] for k in held))):
             excluded.extend(held)
         else:
             effective += 1
-    return dict(clusters=clusters, excluded=excluded, effective_holdouts=effective)
+    return dict(clusters=clusters, excluded=excluded, effective_holdouts=effective,
+                pending_answers=pending, independent_answers=sorted(independent_answers))
 
 
 def source_warning(study):
-    if not study or study.get("version") != 2:
+    if not study or study.get("version") != 3:
         return "Historical comparison only. Freeze a new run with source records."
+    if study.get("pending_answers"):
+        return "Repeated answers need review. Check for paraphrases and shared sources before freezing a new run."
     if study["excluded"]:
         return "Holdouts overlap development, were exposed or lack usable question text. Use fresh, unseen sources."
     if study["clusters"]:
@@ -143,7 +178,8 @@ def source_warning(study):
     return None
 
 
-def bind(suite, objective="raw", families_reviewed=False, limits=None, minimum_gain=5, sources=None):
+def bind(suite, objective="raw", families_reviewed=False, limits=None, minimum_gain=5, sources=None,
+         independent_answers=None):
     require(objective in ("raw", "assisted") and type(families_reviewed) is bool,
             "Choose a comparison objective and check source families.")
     require(type(minimum_gain) is int and 5 <= minimum_gain <= 100,
@@ -156,8 +192,10 @@ def bind(suite, objective="raw", families_reviewed=False, limits=None, minimum_g
     else:
         require(limits is None, "Choose assisted workflows to set workflow limits.")
     sources = source_map(suite["cases"], sources)
-    study = dict(version=2, objective=objective, families_reviewed=families_reviewed, sources=sources,
-                 minimum_gain=minimum_gain, limits=limits, **family_check(suite["cases"], sources))
+    require(not independent_answers or families_reviewed,
+            "Review the source map before confirming separate questions.")
+    study = dict(version=3, objective=objective, families_reviewed=families_reviewed, sources=sources,
+                 minimum_gain=minimum_gain, limits=limits, **family_check(suite["cases"], sources, independent_answers))
     design = dict(study=study, nonce=secrets.token_hex(16))
     # Commit to the separate measurement design without changing native v2.
     suite["run_id"] = digest(design)[:32]
@@ -166,7 +204,7 @@ def bind(suite, objective="raw", families_reviewed=False, limits=None, minimum_g
 
 def check_design(suite, design):
     if design is not None:
-        require(design["study"]["version"] in (1, 2) and suite["run_id"] == digest(design)[:32],
+        require(design["study"]["version"] in (1, 2, 3) and suite["run_id"] == digest(design)[:32],
                 "Frozen objective or limits changed. Start a new run.")
 
 

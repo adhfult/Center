@@ -39,14 +39,21 @@ def compare(suite, samples):
         return reports[0]
 
 
-def freeze(cases, run, dataset_version, metric, objective, families_reviewed, minimum_gain, sources=None, **caps):
+def freeze(cases, run, dataset_version, metric, objective, families_reviewed, minimum_gain, sources=None,
+           independent_answer=None, check_answers=False, **caps):
     if objective == "assisted":
         metric = list(lab.METRICS)
     suite = lab.freeze(load(cases), dataset_version, metric)
     limits = {k: n for k, n in caps.items() if n is not None}
     origins = load(sources) if sources is not None else None
     lab.require(sources is None or isinstance(origins, dict), "Supply a JSON source map.")
-    design = lab.bind(suite, objective, families_reviewed, limits or None, minimum_gain, origins)
+    if check_answers:
+        lab.require(origins, "Choose a source map before reviewing repeated answers.")
+        groups = lab.answer_groups(suite["cases"], lab.source_map(suite["cases"], origins))
+        print(json.dumps(groups, indent=2))
+        return
+    design = lab.bind(suite, objective, families_reviewed, limits or None, minimum_gain, origins,
+                      independent_answer)
     study = design["study"]
     if warning := lab.source_warning(study):
         print("Descriptive only.", warning)
@@ -139,6 +146,10 @@ def main():
                              help="JSON map of case IDs to origins and prior exposure. Required for suggestions.")
             sub.add_argument("--families-reviewed", action="store_true",
                              help="Attest that independent source families were checked.")
+            sub.add_argument("--check-answers", action="store_true",
+                             help="List repeated answer groups without saving a run.")
+            sub.add_argument("--independent-answer", action="append",
+                             help="Confirm one group ID from --check-answers after checking its questions.")
             sub.add_argument("--minimum-gain", type=int, default=5,
                              help="Required quality gain in percentage points, at least 5.")
             for name in lab.LIMITS:
