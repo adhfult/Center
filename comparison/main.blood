@@ -1,0 +1,49 @@
+namespace policy
+
+@derive(Copy)
+pub enum Permission { Read, Write, Delete, Send, Spend, Publish }
+
+pub struct Gate {
+    permission: Permission,
+    permitted: bool,
+    spend_permitted: bool,
+    gated: bool,
+    approved: bool,
+    ceiling: u64,
+    available: u64
+}
+
+// F = forbidden, B = budget stop, P = pending, A = allowed.
+pub fn decide(g: Gate) -> str {
+    if !g.permitted || (g.ceiling > 0 && !g.spend_permitted) { return "F" }
+    if g.ceiling > g.available { return "B" }
+    let sensitive = match g.permission {
+        .Read | .Write => false,
+        .Delete | .Send | .Spend | .Publish => true
+    }
+    if !g.approved && (sensitive || g.gated || g.ceiling > 0) { return "P" }
+    "A"
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = ""
+    let perms = [Permission.Read, Permission.Write, Permission.Delete, Permission.Send, Permission.Spend, Permission.Publish]
+    let flags = [false, true]
+    let cents: [u64; 4] = [0, 1, 100, 18446744073709551615]
+    for permission in perms {
+        for permitted in flags {
+            for spend_permitted in flags {
+                for gated in flags {
+                    for approved in flags {
+                        for ceiling in cents {
+                            for available in cents {
+                                out.push(decide(Gate { permission, permitted, spend_permitted, gated, approved, ceiling, available }))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std.sys.Stdio.write_out(out)?
+}

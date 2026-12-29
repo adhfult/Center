@@ -1,0 +1,138 @@
+namespace center
+
+priv fn help() -> str {
+    r#"center — offline task control
+  center list
+  center new TASK.json SKILL.json [SKILL.json ...]
+  center show|log|inspect ID
+  center route ID ROLE
+  center request ID SKILL ROLE TOOL PERMISSION TARGET [MAX_CENTS]
+  center approve|reject ID REQUEST_NUMBER REASON
+  center settle ID REQUEST_NUMBER ACTUAL_CENTS
+  center evidence ID KIND REFERENCE DETAIL
+  center outcome ID STATUS REVENUE_CENTS MINUTES STARS FEEDBACK
+  center resume ID
+  center handoff ID NEW_DIRECTORY
+
+ROLE         triage, coding, red_team, local
+PERMISSION   read, write, delete, send, spend, publish
+KIND         source, quote, file, test_pass, test_fail, decision
+STATUS       shipped, killed, parked
+CENTER_DIR defaults to .center in the current directory.
+Exit 0 recorded/success, 2 pending, 3 denied, 1 error. No tool is executed.
+"#
+}
+
+priv fn number(text: str) -> u64 fails { Invalid } {
+    let start: u64 = if text.len() > 0 && text.byte(0) == '+' { 1 } else { 0 }
+    check(start < text.len(), "expected unsigned integer")?
+    for i in start..text.len() {
+        check(text.byte(i) >= '0' && text.byte(i) <= '9', "expected unsigned integer")?
+    }
+    std.num.parse_u64(text[start..]) catch { _ => fail Invalid { message: "integer out of range" } }
+}
+
+priv fn parse(t: Task, a: Vec<str>) -> Action fails { Invalid } {
+    match a[0] {
+        "request" if a.len() == 7 || a.len() == 8 => {
+            let cost = if a.len() == 8 { number(a[7])? } else { t.skills[skill_index(t,a[2])?].cost_estimate_cents }
+            .Request { skill: a[2].clone(), role: a[3].clone(), tool: a[4].clone(),
+                       permission: a[5].clone(), target: a[6].clone(), ceiling_cents: cost }
+        },
+        "approve" if a.len() == 4 => .Approve { id: number(a[2])?, reason: a[3].clone() },
+        "reject" if a.len() == 4 => .Reject { id: number(a[2])?, reason: a[3].clone() },
+        "settle" if a.len() == 4 => .Settle { id: number(a[2])?, actual_cents: number(a[3])? },
+        "evidence" if a.len() == 5 => .Evidence { kind: a[2].clone(), reference: a[3].clone(), detail: a[4].clone() },
+        "outcome" if a.len() == 7 => .Outcome { status: a[2].clone(), revenue_cents: number(a[3])?,
+            minutes: number(a[4])?, stars: number(a[5])?, feedback: a[6].clone() },
+        "resume" if a.len() == 2 => .Resume,
+        _ => fail Invalid { message: help() }
+    }
+}
+
+priv fn create_task(dir: str, a: Vec<str>) -> str needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    check(a.len() >= 3, "provide a task and at least one pack")?
+    let raw = std.sys.Fs.read(a[1])?
+    unique_grants(std.json.Cursor.new(raw))?
+    let spec = strict_decode<Spec>(raw)?
+    let skills: Vec<Skill> = []
+    for i in 2..a.len() {
+        skills.push(strict_decode<Skill>(std.sys.Fs.read(a[i])?)?)
+    }
+    let t = Task { version: 1, spec, skills, history: [] }
+    let s = replay(t)?
+    save(dir,t,true)?
+    "${summary(t,s)}\n"
+}
+
+priv fn dashboard(dir: str) -> str needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    let names: Vec<str> = []
+    for item in std.sys.Fs.list(dir)? {
+        if std.text.ends_with(item.name, ".json") { names.push(item.name[..item.name.len()-5].clone()) }
+    }
+    if names.len() == 0 { return "No tasks. Use center new TASK.json SKILL.json\n" }
+    names.sort()
+    let out = ""
+    for id in names {
+        let t = open_task(dir,id)?
+        out.push("${summary(t,replay(t)?)}\n")
+    }
+    out
+}
+
+priv fn run(a: Vec<str>, dir: str) -> (u8, str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    if a.len() == 0 || a[0] == "--help" || a[0] == "-h" || a[0] == "help" { return (0,help()) }
+    ensure_dir(dir)?
+    let lock = std.sys.Fs.open("$dir/.lock", .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock,.Exclusive)?
+    if a[0] == "new" { return (0,create_task(dir,a)?) }
+    if a[0] == "list" && a.len() == 1 { return (0,dashboard(dir)?) }
+    check(a.len() >= 2, "missing task ID")?
+    let t = open_task(dir,a[1])?
+    let s = replay(t)?
+    match a[0] {
+        "show" if a.len() == 2 => return (0,"${details(t,s)}\n"),
+        "log" if a.len() == 2 => return (0,history_text(t)),
+        "inspect" if a.len() == 2 => return (0,"${std.json.encode(t)}\n"),
+        "route" if a.len() == 3 => {
+            let route = model(t.spec.routes, a[2])?
+            return (0,"$route\n")
+        },
+        "handoff" if a.len() == 3 => {
+            export_packet(t,s,a[2])?
+            return (0,"Wrote SPEC.md, EVIDENCE.md and ACCEPTANCE.md in ${a[2]}\n")
+        },
+        _ => ()
+    }
+    let action = parse(t,a)?
+    let seq = t.history.len() + 1
+    let verdict = apply(t,mut s,seq,action)?
+    let now = std.sys.Clock.wall().ns
+    check(now >= 0, "invalid clock")?
+    let code: u8 = 0
+    let out = "event #$seq  "
+    if verdict is .Some(v) {
+        out.push("${label(v)}\n")
+        if v == "pending" { code = 2 }
+        if v == "over_budget" || v == "forbidden" { code = 3 }
+    }
+    t.history.push(Entry { unix_seconds: now.to_u64()/1000000000, action, verdict })
+    save(dir,t,false)?
+    out.push("${details(t,s)}\n")
+    (code,out)
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    let dir = state_path(std.os.env("CENTER_DIR") ?? ".center")
+    try {
+        let result = run(std.os.args(),dir)?
+        std.sys.Stdio.write_out(result.1)?
+        result.0
+    } catch {
+        Invalid { message } => { std.sys.Stdio.eprintln("center: $message"); 1 },
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("center: $path $kind"); 1 },
+        bad => { std.sys.Stdio.eprintln("center: ${bad.format()}"); 1 }
+    }
+}

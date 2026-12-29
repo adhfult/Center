@@ -1,0 +1,97 @@
+namespace center
+
+// Inspect the raw member names before decoding a map. A duplicate grant
+// must never replace a more restrictive entry, even via an escaped key.
+pub fn unique_grants(spec: std.json.Cursor) fails { Invalid, std.json.Bad } {
+    let tools = spec.field("allowed_tools")?
+    let seen: Map<str, bool> = Map.new()
+    while tools.next_field()? is .Some(item) {
+        let k = item.key_str()?
+        check(!seen.contains(k), "duplicate tool grant")?
+        seen.insert(move k, true)
+    }
+}
+
+// The default decoder replaces lone UTF-16 surrogates. Refuse them before
+// typed decoding so a later append cannot silently change evidence.
+pub fn strict_decode<T: std.Json>(raw: [u8]) -> T fails { std.json.Bad } {
+    let parser = std.json.Pull.with_surrogates(raw, .Reject)
+    parser.skip_value()?
+    std.json.decode_bytes<T>(raw)?
+}
+
+pub fn open_task(dir: str, id: str) -> Task needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    identifier(id)?
+    let path = "$dir/$id.json"
+    check(std.sys.Fs.stat(path)?.kind is .File, "invalid task file")?
+    let raw = std.sys.Fs.read(path)?
+    unique_grants(std.json.Cursor.new(raw).field("spec")?)?
+    let t = strict_decode<Task>(raw)?
+    check(t.spec.id == id, "task ID mismatch")?
+    t
+}
+
+pub fn save(dir: str, t: Task, fresh: bool) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    let path = "$dir/${t.spec.id}.json"
+    if fresh { check(!std.sys.Fs.exists(path)?, "task already exists")? }
+    let data = std.json.encode(t)
+    data.push("\n")
+    let file = std.sys.AtomicFile.create(path, 384)?
+    file.write_all(data) catch {
+        e => { file.abort(); fail e }
+    }
+    file.commit_durable(.Stable)?
+}
+
+pub fn ensure_dir(dir: str) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    check(dir != "", "empty state directory")?
+    let missing: Vec<str> = []
+    let current = dir.clone()
+    while current != "" && !std.sys.Fs.exists(current)? {
+        missing.push(current.clone())
+        let parent = std.path.parent(current) ?? ""
+        check(parent.len() < current.len(), "invalid state path")?
+        current = move parent
+    }
+    for i in 0..missing.len() {
+        let path = missing[missing.len()-1-i].clone()
+        std.sys.Fs.create_dir_mode(path,448) catch {
+            std.sys.IoError { kind: .Exists, .. } => check(std.sys.Fs.stat(path)?.kind is .Dir, "state directory collision")?,
+            e => fail e
+        }
+    }
+    check(std.sys.Fs.stat(dir)?.kind is .Dir, "use a real private state directory")?
+}
+
+priv fn discard_packet(path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.remove_tree(path) catch { e => std.sys.Stdio.eprintln("center: packet cleanup failed at $path: ${e.kind}") }
+}
+
+pub fn export_packet(t: Task, s: State, dest: str) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    check(dest != "" && !std.sys.Fs.exists(dest)?, "use a fresh destination")?
+    let parent = std.path.parent(dest) ?? "."
+    let seed = std.sys.Fs.temp_seed("packet")
+    let stage = std.path.join(parent, ".packet-${seed.0}-${seed.1}")
+    std.sys.Fs.create_dir_mode(stage,448)?
+    errdefer discard_packet(stage)
+    let evidence = "# Evidence for ${t.spec.id}\n\nEvent numbers and Unix seconds. Content is operator supplied.\n\n${history_text(t)}"
+    std.sys.Fs.write_atomic("$stage/SPEC.md",spec_text(t))?
+    std.sys.Fs.write_atomic("$stage/EVIDENCE.md",evidence)?
+    std.sys.Fs.write_atomic("$stage/ACCEPTANCE.md",acceptance_text(t,s))?
+    std.sys.Fs.rename(stage,dest)?
+}
+
+// Match path components used for Rust directory creation and symlink checks.
+// Preserve ".." because it may refer to the parent of a symlink target.
+pub fn state_path(path: str) -> str {
+    if path == "" { return "" }
+    let absolute = path.byte(0) == '/'
+    let parts: Vec<str> = []
+    for part in std.text.split(path, "/") {
+        if part != "" && part != "." { parts.push(part.clone()) }
+    }
+    let joined = std.text.join(parts, "/")
+    if absolute { return "/$joined" }
+    if joined == "" { return "." }
+    joined
+}

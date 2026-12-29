@@ -1,0 +1,18 @@
+{
+  "id": "brief",
+  "goal": "Prepare a short offline launch brief from a synthetic interview.",
+  "constraints": ["Use only supplied notes", "Keep the draft local"],
+  "budget_cents": 100,
+  "allowed_tools": {
+    "notes": ["read"],
+    "draft": ["write", "spend"]
+  },
+  "approval_gates": ["write"],
+  "acceptance": ["quote matches notes"],
+  "routes": {
+    "triage": "economy-classifier",
+    "coding": "strong-coder",
+    "red_team": "independent-critic",
+    "local": "local-instruct"
+  }
+}

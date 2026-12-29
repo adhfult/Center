@@ -1,0 +1,202 @@
+{
+  "version": 1,
+  "spec": {
+    "id": "brief",
+    "goal": "Prepare a short offline launch brief from a synthetic interview.",
+    "constraints": [
+      "Use only supplied notes",
+      "Keep the draft local"
+    ],
+    "budget_cents": 100,
+    "allowed_tools": {
+      "draft": [
+        "write",
+        "spend"
+      ],
+      "notes": [
+        "read"
+      ]
+    },
+    "approval_gates": [
+      "write"
+    ],
+    "acceptance": [
+      "quote matches notes"
+    ],
+    "routes": {
+      "triage": "economy-classifier",
+      "coding": "strong-coder",
+      "red_team": "independent-critic",
+      "local": "local-instruct"
+    }
+  },
+  "skills": [
+    {
+      "name": "briefing",
+      "purpose": "Turn interview notes into a short draft for human review.",
+      "inputs": [
+        "interview notes"
+      ],
+      "outputs": [
+        "brief.md"
+      ],
+      "tools": [
+        "notes",
+        "draft"
+      ],
+      "permissions": [
+        "read",
+        "write",
+        "spend"
+      ],
+      "tests": [
+        "draft under 50 words"
+      ],
+      "cost_estimate_cents": 0
+    }
+  ],
+  "history": [
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "request",
+        "skill": "briefing",
+        "role": "local",
+        "tool": "notes",
+        "permission": "read",
+        "target": "interview.txt",
+        "ceiling_cents": 0
+      },
+      "verdict": "allowed"
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "evidence",
+        "kind": "source",
+        "reference": "interview.txt",
+        "detail": "Synthetic fixture, line 1"
+      },
+      "verdict": null
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "evidence",
+        "kind": "quote",
+        "reference": "interview.txt",
+        "detail": "I want one place to review a draft."
+      },
+      "verdict": null
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "request",
+        "skill": "briefing",
+        "role": "coding",
+        "tool": "draft",
+        "permission": "write",
+        "target": "brief.md",
+        "ceiling_cents": 75
+      },
+      "verdict": "pending"
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "approve",
+        "id": 4,
+        "reason": "One draft only, at most 75 cents"
+      },
+      "verdict": "allowed"
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "request",
+        "skill": "briefing",
+        "role": "coding",
+        "tool": "draft",
+        "permission": "write",
+        "target": "extra.md",
+        "ceiling_cents": 26
+      },
+      "verdict": "over_budget"
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "request",
+        "skill": "briefing",
+        "role": "local",
+        "tool": "draft",
+        "permission": "publish",
+        "target": "public-feed",
+        "ceiling_cents": 0
+      },
+      "verdict": "forbidden"
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "settle",
+        "id": 4,
+        "actual_cents": 42
+      },
+      "verdict": null
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "evidence",
+        "kind": "file",
+        "reference": "brief.md",
+        "detail": "Created a six-word draft in the demo directory"
+      },
+      "verdict": null
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "evidence",
+        "kind": "decision",
+        "reference": "scope",
+        "detail": "Keep distribution manual"
+      },
+      "verdict": null
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "evidence",
+        "kind": "test_pass",
+        "reference": "quote matches notes",
+        "detail": "Exact line match in interview.txt"
+      },
+      "verdict": null
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "evidence",
+        "kind": "test_pass",
+        "reference": "draft under 50 words",
+        "detail": "wc counted 6 words"
+      },
+      "verdict": null
+    },
+    {
+      "unix_seconds": 1798520801,
+      "action": {
+        "op": "outcome",
+        "status": "shipped",
+        "revenue_cents": 250,
+        "minutes": 30,
+        "stars": 3,
+        "feedback": "Synthetic handoff accepted locally"
+      },
+      "verdict": null
+    }
+  ]
+}

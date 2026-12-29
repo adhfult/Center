@@ -1,0 +1,150 @@
+namespace center
+
+priv fn money_digits(d: str) -> str {
+    if d.len() == 1 { return "$$0.0$d" }
+    if d.len() == 2 { return "$$0.$d" }
+    let i = d.len() - 2
+    "$$${d[0..i]}.${d[i..]}"
+}
+
+priv fn money(n: u64) -> str { money_digits("$n") }
+
+// Rate can exceed u64 in cents even for a valid revenue. Round the magnitude
+// to the nearest cent, then restore its sign just like the signed Rust formula.
+priv fn hourly(revenue: u64, spent: u64, minutes: u64) -> str {
+    if minutes == 0 { return "n/a" }
+    let delta = if revenue >= spent { revenue - spent } else { spent - revenue }
+    let numerator = std.bigint.BigInt.from_u64(delta).mul(std.bigint.BigInt.from_u64(60))
+        .add(std.bigint.BigInt.from_u64(minutes / 2))
+    let n = numerator.div(std.bigint.BigInt.from_u64(minutes)) ?? std.bigint.BigInt.from_u64(0)
+    let digits = n.to_str()
+    let sign = if spent > revenue && digits != "0" { "-" } else { "" }
+    "$sign${money_digits(digits)}"
+}
+
+// Called only with validated ASCII enum names.
+pub fn label(key: str) -> str {
+    let out = ""
+    for part in std.text.split(key, "_") {
+        if part.len() > 0 {
+            out.push(std.text.upper(part[0..1]))
+            out.push(part[1..])
+        }
+    }
+    out
+}
+
+pub fn summary(t: Task, s: State) -> str {
+    let title = "Active"
+    let metrics = ""
+    if s.outcome is .Some(.Outcome { status, revenue_cents, minutes, stars, feedback }) {
+        title = label(status)
+        let rate = hourly(revenue_cents, s.spent, minutes)
+        metrics = "\n  revenue ${money(revenue_cents)}   $minutes min   net $rate/hr   $stars stars   feedback $feedback"
+    }
+    let out = "${t.spec.id}  $title  ${t.spec.goal}\n  budget ${money(t.spec.budget_cents)}"
+    out.push("   spent ${money(s.spent)}   reserved ${money(s.held)}   available ${money(remaining(t,s))}   pending ${s.pending.len()}")
+    out.push(metrics)
+    out
+}
+
+priv fn describe(t: Task, a: Action) -> str {
+    match a {
+        .Request { skill, role, tool, permission, target, ceiling_cents } => {
+            let route = model(t.spec.routes, role) ?? "?"
+            "$skill via $role ($route) | $tool ${label(permission)} | $target | max ${money(ceiling_cents)}"
+        },
+        .Approve { id, reason } => "approve #$id | $reason",
+        .Reject { id, reason } => "reject #$id | $reason",
+        .Settle { id, actual_cents } => "settle #$id | ${money(actual_cents)}",
+        .Evidence { kind, reference, detail } => "${label(kind)} | $reference | $detail",
+        .Outcome { status, revenue_cents, minutes, stars, feedback } =>
+            "${label(status)} | revenue ${money(revenue_cents)} | $minutes min | $stars stars | $feedback",
+        .Resume => "resume"
+    }
+}
+
+pub fn details(t: Task, s: State) -> str {
+    let out = summary(t,s)
+    let pending = s.pending.keys()
+    pending.sort()
+    for id in pending {
+        if s.pending.get_view(id) is .Some(a) {
+            out.push("\n  pending #$id  ${describe(t,a)}")
+        }
+    }
+    let holds = s.holds.keys()
+    holds.sort()
+    for id in holds {
+        let n = s.holds.get(id) ?? 0
+        out.push("\n  settle #$id  up to ${money(n)}")
+    }
+    out
+}
+
+pub fn history_text(t: Task) -> str {
+    let out = ""
+    for i in 0..t.history.len() {
+        out.push("    #${i+1} @ ${t.history[i].unix_seconds}  ${describe(t,t.history[i].action)}")
+        if t.history[i].verdict is .Some(v) { out.push(" -> ${label(v)}") }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn listing(names: Vec<str>, permissions: bool) -> str {
+    let parts: Vec<str> = []
+    for item in names {
+        parts.push(if permissions { label(item) } else { std.json.encode(item) })
+    }
+    "[${std.text.join(parts, ", ")}]"
+}
+
+pub fn spec_text(t: Task) -> str {
+    let out = "# Task ${t.spec.id}\n\n## Goal\n\n    ${t.spec.goal}\n\n## Constraints\n\n"
+    for item in t.spec.constraints { out.push("    - $item\n") }
+    out.push("\n## Policy\n\n    Budget ${money(t.spec.budget_cents)}\n    Task gates ${listing(t.spec.approval_gates,true)}\n")
+    out.push("    Always review Delete, Send, Spend, Publish and positive costs.\n")
+    let tools = t.spec.allowed_tools.keys()
+    tools.sort()
+    for tool in tools {
+        let grants = t.spec.allowed_tools.get(tool) ?? []
+        out.push("    $tool ${listing(grants,true)}\n")
+    }
+    out.push("\n## Model routes\n\n")
+    for role in ["triage", "coding", "red_team", "local"] {
+        let dest = model(t.spec.routes, role) ?? "?"
+        out.push("    $role -> $dest\n")
+    }
+    for pack in t.skills {
+        out.push("\n## Skill ${pack.name}\n\n    ${pack.purpose}\n")
+        out.push("    Inputs ${listing(pack.inputs,false)}\n    Outputs ${listing(pack.outputs,false)}\n")
+        out.push("    Tools ${listing(pack.tools,false)}\n    Permissions ${listing(pack.permissions,true)}\n")
+        out.push("    Estimate ${money(pack.cost_estimate_cents)} per request\n")
+    }
+    out
+}
+
+pub fn acceptance_text(t: Task, s: State) -> str {
+    let out = "# Acceptance\n\nLatest reported test result by exact reference. Unverified items remain open.\n\n"
+    let items = t.spec.acceptance.clone()
+    for pack in t.skills {
+        for item in pack.tests {
+            if !items.contains(item) { items.push(item.clone()) }
+        }
+    }
+    let results: Map<str, str> = Map.new()
+    for i in 0..t.history.len() {
+        if t.history[i].action is .Evidence { kind, reference, .. } {
+            if kind == "test_pass" { results.insert(reference.clone(), "PASS #${i+1}") }
+            if kind == "test_fail" { results.insert(reference.clone(), "FAIL #${i+1}") }
+        }
+    }
+    for item in items {
+        let result = results.get(item) ?? "OPEN"
+        out.push("    [$result] $item\n")
+    }
+    out.push("\n## Outcome and outstanding work\n\n")
+    for line in std.text.split(details(t,s), "\n") { out.push("    $line\n") }
+    out
+}

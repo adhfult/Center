@@ -1,0 +1,32 @@
+# Historical policy-only comparison
+
+The [complete two-CLI benchmark](full-comparison.md) supersedes this early experiment. These drivers measure only a predicate.
+
+The command center uses Rust for the complete CLI. Blood implements the same final permission and budget decision independently. Both produce a deterministic stream of verdicts. This gives a cross-check of the policy without requiring a second toolchain for normal use.
+
+## Local results
+
+Linux x86-64, Rust 1.98.1 and Blood 0.0.26 with Clang 20.1.2, both release builds. The comparison used local CPU only and incurred $0 in API charges.
+
+| Matrix driver | Median launch through exit | Executable size |
+|---|---:|---:|
+| Rust | 3.486 ms | 462,208 bytes |
+| Blood | 4.204 ms | 127,848 bytes |
+
+Both returned exactly 1,536 matching decisions. The counts were 1,056 forbidden, 144 over budget, 152 pending and 184 allowed. The matrix combines six permissions, four independent booleans and four values each for the requested ceiling and remaining budget. The booleans are action granted, spend granted, task gate and approval. The cent values are 0, 1, 100 and the unsigned 64-bit maximum.
+
+The runner warms each program once, then alternates order for 31 measured samples each. Timing includes process creation, computing the full matrix, collecting stdout and exit. OS scheduling and startup overhead matter at this scale. Binary sizes include the respective build defaults. The test covers the final decision predicate only. It excludes JSON, locking, routing and evidence handling. These results cannot establish which language would run a full command center faster.
+
+Rust had the lower median here and already supplies the CLI's storage and concurrency primitives. Blood produced the smaller driver. The later full-CLI results cover the workflows that determine the product choice.
+
+## Reproduce
+
+Install both compilers and a compatible Clang. Set `BLOOD_CC` to your Clang path if needed. From the project root, run the following with cached Rust dependencies.
+
+```bash
+cargo build --locked --offline --release --example matrix
+(cd comparison && timeout 70 blood build --release --offline -o ../target/release/blood-matrix)
+timeout 15 python3 -B comparison/compare.py
+```
+
+The comparison exits unsuccessfully on a disagreement, unexpected output length or missing verdict category. Agreement alone does not establish correctness. Run `cargo test --locked` for the independent expected outcomes and end-to-end state transitions.

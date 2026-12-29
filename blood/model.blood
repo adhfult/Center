@@ -1,0 +1,193 @@
+namespace center
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Spec {
+    id: str, goal: str, constraints: Vec<str>, budget_cents: u64,
+    allowed_tools: Map<str, Vec<str>>, approval_gates: Vec<str>,
+    acceptance: Vec<str>, routes: Routes
+}
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Routes { triage: str, coding: str, red_team: str, local: str }
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Skill {
+    name: str, purpose: str, inputs: Vec<str>, outputs: Vec<str>,
+    tools: Vec<str>, permissions: Vec<str>, tests: Vec<str>, cost_estimate_cents: u64
+}
+
+@derive(std.Json) @std.Json(tag: "op", rename_all: "snake_case", deny_unknown_fields)
+pub enum Action {
+    Request { skill: str, role: str, tool: str, permission: str, target: str, ceiling_cents: u64 },
+    Approve { id: u64, reason: str },
+    Reject { id: u64, reason: str },
+    Settle { id: u64, actual_cents: u64 },
+    Evidence { kind: str, reference: str, detail: str },
+    Outcome { status: str, revenue_cents: u64, minutes: u64, stars: u64, feedback: str },
+    Resume
+}
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Entry { unix_seconds: u64, action: Action, verdict: Option<str> }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Task { version: u64, spec: Spec, skills: Vec<Skill>, history: Vec<Entry> }
+
+pub struct Invalid { message: str }
+
+pub fn check(ok: bool, message: str) fails { Invalid } {
+    if !ok { fail Invalid { message: message.clone() } }
+}
+
+pub fn identifier(s: str) fails { Invalid } {
+    check(s.len() > 0 && s.len() <= 64, "invalid identifier length")?
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        check((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '-' || c == '_', "invalid identifier")?
+    }
+}
+
+pub fn field(s: str) fails { Invalid } {
+    check(s.len() <= 8192, "expected text up to 8192 bytes")?
+    let visible = false
+    for c in s.chars() {
+        check(c >= 32 && (c < 127 || c > 159), "control character in text")?
+        if !std.text.is_whitespace(c) { visible = true }
+    }
+    check(visible, "expected nonblank text")?
+}
+
+pub fn permission_name(p: str) fails { Invalid } {
+    check(p == "read" || p == "write" || p == "delete" || p == "send" || p == "spend" || p == "publish", "unknown permission")?
+}
+
+pub fn model(r: Routes, role: str) -> str fails { Invalid } {
+    match role {
+        "triage" => r.triage.clone(),
+        "coding" => r.coding.clone(),
+        "red_team" => r.red_team.clone(),
+        "local" => r.local.clone(),
+        _ => fail Invalid { message: "unknown role" }
+    }
+}
+
+pub fn skill_index(t: Task, name: str) -> u64 fails { Invalid } {
+    for i in 0..t.skills.len() {
+        if t.skills[i].name == name { return i }
+    }
+    fail Invalid { message: "unknown skill" }
+}
+
+pub fn validate(t: Task) fails { Invalid } {
+    check(t.version == 1, "unsupported history version")?
+    identifier(t.spec.id)?
+    field(t.spec.goal)?
+    check(t.spec.acceptance.len() > 0 && t.skills.len() > 0, "missing skill or acceptance criteria")?
+    for s in t.spec.constraints { field(s)? }
+    for s in t.spec.acceptance { field(s)? }
+    for role in ["triage", "coding", "red_team", "local"] { field(model(t.spec.routes, role)?)? }
+    for k in t.spec.allowed_tools.keys_view() {
+        identifier(k)?
+        let grants = t.spec.allowed_tools.get(k) ?? []
+        for p in grants { permission_name(p)? }
+    }
+    for p in t.spec.approval_gates { permission_name(p)? }
+    for i in 0..t.skills.len() {
+        let pack = t.skills[i].clone()
+        identifier(pack.name)?
+        check(skill_index(t, pack.name)? == i, "duplicate skill")?
+        field(pack.purpose)?
+        check(pack.tools.len() > 0 && pack.permissions.len() > 0 && pack.tests.len() > 0, "incomplete skill")?
+        for name in pack.tools { identifier(name)? }
+        for p in pack.permissions { permission_name(p)? }
+        for s in pack.inputs { field(s)? }
+        for s in pack.outputs { field(s)? }
+        for s in pack.tests { field(s)? }
+    }
+}
+
+pub struct State {
+    spent: u64 = 0, held: u64 = 0,
+    pending: Map<u64, Action>, holds: Map<u64, u64>, outcome: Option<Action> = .None
+}
+
+pub fn remaining(t: Task, s: State) -> u64 {
+    t.spec.budget_cents - s.spent - s.held
+}
+
+// Both intake and approval must pass the same policy against the current balance.
+pub fn decide(t: Task, mut s: State, seq: u64, a: Action, approved: bool) -> str fails { Invalid } {
+    let .Request { skill, role, tool, permission, target, ceiling_cents } = a else {
+        fail Invalid { message: "expected request" }
+    }
+    check(s.outcome is .None, "task closed")?
+    field(target)?
+    identifier(tool)?
+    permission_name(permission)?
+    let _ = model(t.spec.routes, role)?
+    let pack = t.skills[skill_index(t, skill)?].clone()
+    check(ceiling_cents >= pack.cost_estimate_cents, "ceiling below skill estimate")?
+    let grants = t.spec.allowed_tools.get(tool) ?? []
+    if !pack.tools.contains(tool) || !pack.permissions.contains(permission) || !grants.contains(permission) ||
+        (ceiling_cents > 0 && (!pack.permissions.contains("spend") || !grants.contains("spend"))) {
+        return "forbidden"
+    }
+    if ceiling_cents > remaining(t, s) { return "over_budget" }
+    if !approved && (ceiling_cents > 0 || t.spec.approval_gates.contains(permission) ||
+        (permission != "read" && permission != "write")) {
+        s.pending.insert(seq, a.clone())
+        return "pending"
+    }
+    if ceiling_cents > 0 {
+        s.held = s.held + ceiling_cents
+        s.holds.insert(seq, ceiling_cents)
+    }
+    "allowed"
+}
+
+pub fn apply(t: Task, mut s: State, seq: u64, a: Action) -> Option<str> fails { Invalid } {
+    match a {
+        .Request { .. } => return .Some(decide(t, mut s, seq, a, false)?),
+        .Approve { id, reason } => {
+            field(reason)?
+            let .Some(r) = s.pending.remove(id) else { fail Invalid { message: "no such pending request" } }
+            return .Some(decide(t, mut s, id, r, true)?)
+        },
+        .Reject { id, reason } => {
+            field(reason)?
+            check(s.pending.remove(id) is .Some(_), "no such pending request")?
+        },
+        .Settle { id, actual_cents } => {
+            let .Some(cap) = s.holds.remove(id) else { fail Invalid { message: "no such reservation" } }
+            check(actual_cents <= cap, "actual exceeds reservation")?
+            s.held = s.held - cap
+            s.spent = s.spent + actual_cents
+        },
+        .Evidence { kind, reference, detail } => {
+            check(kind == "source" || kind == "quote" || kind == "file" || kind == "test_pass" ||
+                  kind == "test_fail" || kind == "decision", "invalid evidence kind")?
+            field(reference)?
+            field(detail)?
+        },
+        .Outcome { status, feedback, .. } => {
+            field(feedback)?
+            check(status == "shipped" || status == "killed" || status == "parked", "invalid status")?
+            check(s.pending.len() == 0 && s.holds.len() == 0, "resolve all requests and reservations first")?
+            if s.outcome is .Some(.Outcome { status: old, .. }) { check(old == status, "outcome already set")? }
+            s.outcome = .Some(a.clone())
+        },
+        .Resume => {
+            check(s.outcome is .Some(.Outcome { status: "parked", .. }), "only parked tasks can resume")?
+            s.outcome = .None
+        }
+    }
+    .None
+}
+
+pub fn replay(t: Task) -> State fails { Invalid } {
+    validate(t)?
+    let s = State { pending: Map.new(), holds: Map.new() }
+    for i in 0..t.history.len() {
+        let v = apply(t, mut s, i + 1, t.history[i].action)?
+        check(v == t.history[i].verdict, "inconsistent decision at event ${i+1}")?
+    }
+    s
+}

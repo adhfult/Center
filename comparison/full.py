@@ -1,0 +1,235 @@
+"""Full CLI comparison. Run from the repository root with both release binaries."""
+import argparse
+import contextlib
+import difflib
+import fcntl
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+from statistics import median
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+RELEASE = ROOT / "target/release"
+BINS = {"rust": RELEASE / "center", "blood": RELEASE / "center-blood"}
+METER = ROOT / "target/measure"
+EX = ROOT / "examples"
+NEW = (0, "new", EX / "task.json", EX / "skill.json")
+WRITE = ("request", "brief", "briefing", "coding", "draft", "write")
+FLOW = [
+    NEW, (0, "route", "brief", "local"),
+    (0, "request", "brief", "briefing", "local", "notes", "read", "interview.txt"),
+    (0, "evidence", "brief", "source", "notes", "Synthetic line 1"),
+    (0, "evidence", "brief", "quote", "notes", 'A “quote” in café | 東京'),
+    (2, *WRITE, "brief.md", "75"), (0, "show", "brief"),
+    (0, "approve", "brief", "4", "Only this draft"),
+    (3, *WRITE, "second.md", "26"),
+    (3, "request", "brief", "briefing", "local", "draft", "publish", "public"),
+    (0, "settle", "brief", "4", "42"),
+    (0, "evidence", "brief", "file", "brief.md", "Six words"),
+    (0, "evidence", "brief", "decision", "review", "Keep it local"),
+    (0, "evidence", "brief", "test_pass", "quote matches notes", "Confirmed"),
+    (0, "evidence", "brief", "test_pass", "draft under 50 words", "6"),
+    (0, "outcome", "brief", "shipped", "250", "30", "3", "Synthetic result"),
+    (0, "log", "brief"), (0, "list"), (0, "inspect", "brief"),
+    (0, "handoff", "brief", "packet"),
+]
+SCALE = [
+    (0, "show", "brief"),
+    (0, "evidence", "brief", "decision", "review", "Append one more event"),
+    (0, "handoff", "brief", "packet"),
+]
+EDGE = [
+    NEW, (2, *WRITE, "a"), (0, "reject", "brief", "1", "hold off"),
+    (1, "approve", "brief", "1", "no replay"),
+    (0, "outcome", "brief", "parked", "0", "0", "0", "wait"),
+    (0, "resume", "brief"), (2, *WRITE, "b", "100"),
+    (0, "approve", "brief", "5", "full cap"), (1, "settle", "brief", "5", "101"),
+    (0, "settle", "brief", "5", "100"), (3, *WRITE, "c", "1"),
+    (0, "outcome", "brief", "killed", "0", "7", "0", "stopped"),
+    (0, "log", "brief"), (0, "handoff", "brief", "packet"),
+]
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+@contextlib.contextmanager
+def workspace(events=0):
+    with tempfile.TemporaryDirectory(prefix="center-pair-") as name:
+        root = Path(name)
+        state = root / "data"
+        state.mkdir(mode=0o700)
+        if events:
+            task = json.loads((EX / "sample/state/brief.json").read_text())
+            task["history"] = [
+                {"unix_seconds": 1700000000 + i, "action": {
+                    "op": "evidence", "kind": "decision", "reference": f"item-{i}",
+                    "detail": "Synthetic review for local replay and export testing."},
+                 "verdict": None} for i in range(events)
+            ]
+            (state / "brief.json").write_text(json.dumps(task, indent=2) + "\n")
+        yield root
+
+def settings(root):
+    return {"cwd": root, "env": {"CENTER_DIR": str(root / "data"), "LC_ALL": "C.UTF-8"}}
+
+def normalized(text):
+    return re.sub(r"(#\d+ @ )\d+", r"\1TIME", text)
+
+def history(text):
+    value = json.loads(text)
+    for entry in value["history"]:
+        require(type(entry["unix_seconds"]) is int and entry["unix_seconds"] > 0, "timestamp")
+        entry["unix_seconds"] = 0
+    return value
+
+def call(binary, root, case):
+    expected, *args = case
+    result = subprocess.run([binary, *args], **settings(root), capture_output=True,
+                            text=True, timeout=6)
+    require(result.returncode == expected,
+            f"{binary.name} {args}: expected {expected}, got {result.returncode}: {result.stderr} {result.stdout[:300]}")
+    if args[0] == "inspect":
+        return history(result.stdout)
+    return normalized(result.stdout)
+
+def snapshot(root):
+    files = {p.name: normalized(p.read_text()) for p in (root / "packet").iterdir()}
+    require(set(files) == {"SPEC.md", "EVIDENCE.md", "ACCEPTANCE.md"}, "packet filenames")
+    return history((root / "data/brief.json").read_text()), files
+
+def parity(cases, events=0):
+    baseline = None
+    for order in [("rust",), ("blood",), ("rust", "blood"), ("blood", "rust")]:
+        with workspace(events) as root:
+            outputs = [call(BINS[order[i % len(order)]], root, step)
+                       for i, step in enumerate(cases)]
+            end, packet = snapshot(root)
+            for binary in BINS.values():
+                require(call(binary, root, (0, "inspect", "brief")) == end, "reader mismatch")
+            if cases == FLOW:
+                require("net $4.16/hr" in packet["ACCEPTANCE.md"] and
+                        "available $0.58" in outputs[-3], "wrong settlement")
+            current = json.dumps([outputs, end, packet], sort_keys=True, indent=2)
+            if baseline is None:
+                baseline = current
+            if baseline != current:
+                diff = difflib.unified_diff(baseline.splitlines(), current.splitlines())
+                raise RuntimeError(f"{order} disagreement\n" + "\n".join(diff)[:1500])
+
+def races():
+    for iteration in range(12):
+        with workspace() as root:
+            call(BINS["rust" if iteration % 2 else "blood"], root, NEW)
+            for binary in BINS.values():
+                call(binary, root, (2, *WRITE, binary.name, "70"))
+            with (root / "data/.lock").open("a") as guard:
+                fcntl.flock(guard, fcntl.LOCK_EX)
+                procs = [subprocess.Popen([binary, "approve", "brief", str(i), "checked"],
+                                           **settings(root), stdout=subprocess.DEVNULL)
+                         for i, binary in enumerate(BINS.values(), 1)]
+                time.sleep(0.025)
+                blocked = all(p.poll() is None for p in procs)
+            codes = sorted(p.wait(timeout=6) for p in procs)
+            require(blocked and codes == [0, 3], f"lock mismatch {blocked} {codes}")
+            for binary in BINS.values():
+                result = call(binary, root, (0, "show", "brief"))
+                require("reserved $0.70   available $0.30   pending 0" in result, result)
+
+def malformed():
+    saved = (EX / "sample/state/brief.json").read_text()
+    changes = [
+        ('"goal": "Prepare', r'"goal": "\udfffPrepare'),
+        ('"version": 1', '"version": 2'),
+        ('"version": 1', '"version": 1, "version": 1'),
+        ('"op": "request"', '"op": "request", "rogue": true'),
+        ('"op": "request"', '"op": "request", "op": "request"'),
+        ('"kind": "quote"', '"kind": "untrusted"'),
+        ('"ceiling_cents": 0', '"ceiling_cents": -1'),
+        ('"ceiling_cents": 0', '"ceiling_cents": 0.0'),
+        ('"verdict": "pending"', '"verdict": "allowed"'),
+        ('"draft": [', '"dr\\u0061ft": [], "draft": ['),
+        ('"read"', '"shell"'),
+        ('"role": "local"', '"role": "missing"'),
+        ('"op": "settle"', '"op": "approve"'),
+    ]
+    with workspace() as root:
+        path = root / "data/brief.json"
+        for old, new in changes:
+            text = saved.replace(old, new, 1)
+            require(text != saved, old)
+            path.write_text(text)
+            for binary in BINS.values():
+                call(binary, root, (1, "show", "brief"))
+                require(path.read_text() == text, "invalid state mutated")
+    return len(changes)
+
+def verify():
+    parity(FLOW)
+    parity(EDGE)
+    parity(SCALE, 2000)
+    print("Parity passed for lifecycle, rejection/resume and 2,000-event cases in four writer orders")
+    races()
+    print("12 mixed lock races passed")
+    print(malformed(), "malformed histories rejected by each CLI")
+
+
+def measure(binary, events):
+    with workspace(events) as root:
+        steps = []
+        for expected, *args in (SCALE if events else FLOW):
+            report = subprocess.check_output([METER, binary, *args], **settings(root),
+                                             text=True, timeout=7)
+            ns, rss, code = map(int, report.split())
+            require(code == expected and ns > 0 and rss > 0, f"{binary} {args} {report}")
+            steps.append([args[0], ns, rss])
+        task, packet = snapshot(root)
+        require(len(task["history"]) == (events + 1 if events else 13), "incomplete run")
+        require("PASS #12" in packet["ACCEPTANCE.md"] if not events else
+                "Append one more event" in packet["EVIDENCE.md"], "incomplete export")
+        return {"steps": steps, "state_bytes": (root / "data/brief.json").stat().st_size}
+
+def summary(rows):
+    elapsed = sorted(sum(item[1] for item in r["steps"]) / 1e6 for r in rows)
+    peaks = [max(item[2] for item in r["steps"]) for r in rows]
+    return {"median_ms": round(median(elapsed), 3),
+            "p95_ms": round(elapsed[math.ceil(len(rows) * .95) - 1], 3),
+            "median_peak_kib": median(peaks), "max_peak_kib": max(peaks),
+            "state_bytes": median(r["state_bytes"] for r in rows)}
+
+def bench():
+    subprocess.run(["cc", "-O2", "-Wall", "-Werror", ROOT / "comparison/measure.c",
+                    "-o", METER], check=True, timeout=15)
+    result = {"bytes": {name: exe.stat().st_size for name, exe in BINS.items()},
+              "step_units": ["command", "nanoseconds", "peak_kib"], "runs": {}, "summary": {}}
+    print("Executable bytes", result["bytes"])
+    for scenario, size in [("lifecycle", 0), ("history2000", 2000)]:
+        samples = {key: [] for key in BINS}
+        for i in range(34):
+            for name in (list(BINS) if i % 2 == 0 else list(reversed(BINS))):
+                row = measure(BINS[name], size)
+                if i >= 2:
+                    samples[name].append(row)
+        stats = {k: summary(v) for k, v in samples.items()}
+        result["runs"][scenario] = samples
+        result["summary"][scenario] = stats
+        print(scenario, stats)
+    dest = ROOT / "comparison/results/full.json"
+    dest.parent.mkdir(exist_ok=True)
+    dest.write_text(json.dumps(result, indent=1) + "\n")
+
+if __name__ == "__main__":
+    signal.alarm(590)
+    p = argparse.ArgumentParser()
+    p.add_argument("--bench", action="store_true", help="also time verified release binaries")
+    options = p.parse_args()
+    verify()
+    if options.bench:
+        bench()
+

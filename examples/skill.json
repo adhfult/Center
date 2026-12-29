@@ -1,0 +1,10 @@
+{
+  "name": "briefing",
+  "purpose": "Turn interview notes into a short draft for human review.",
+  "inputs": ["interview notes"],
+  "outputs": ["brief.md"],
+  "tools": ["notes", "draft"],
+  "permissions": ["read", "write", "spend"],
+  "tests": ["draft under 50 words"],
+  "cost_estimate_cents": 0
+}
