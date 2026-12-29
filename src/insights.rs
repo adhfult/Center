@@ -124,13 +124,13 @@ fn observation(t: &Task, s: &State, point: &str) -> Result<Option<Observation>> 
             }
             _ => continue,
         };
-        let net = i128::from(revenue) - i128::from(s.spent) - i128::from(direct);
+        let net = i128::from(revenue) - i128::from(s.spent + s.loss) - i128::from(direct);
         return Ok(Some(Observation {
             id: t.spec.id.clone(),
             event: (i + 1).to_string(),
             point: label.to_owned(),
             revenue_cents: revenue.to_string(),
-            settled_cents: s.spent.to_string(),
+            settled_cents: (s.spent + s.loss).to_string(),
             direct_cents: direct.to_string(),
             net_cents: net.to_string(),
             minutes,
@@ -203,12 +203,13 @@ fn cohort(store: &Store, point: &str, ids: &[String], json: bool) -> Result<Stri
         ..Default::default()
     };
     let mut seen = BTreeSet::new();
+    let mut projection = crate::budget::Projection::new(store)?;
     // A cohort is bounded by argv length. i128 comfortably holds all sums and * 60.
     let (mut total, mut net, mut mins) = (0_i128, 0_i128, 0_i128);
     for id in ids {
         ensure!(seen.insert(id), "duplicate task in cohort");
-        let t = store.load(id)?;
-        let Some(row) = observation(&t, &t.replay()?, point)? else {
+        let (t, s) = projection.take(store, id)?;
+        let Some(row) = observation(&t, &s, point)? else {
             c.missing.push(id);
             continue;
         };

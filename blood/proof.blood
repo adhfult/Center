@@ -136,11 +136,14 @@ pub fn proof_valid(t: Task, seq: u64, kind: str, args: Vec<str>) fails { Invalid
             }
         },
         "proof_quote" if n == 3 || n == 5 => proof_ref(t,seq,args[0],["proof_source"])?,
-        "proof_claim" | "proof_decision" => {
-            let start: u64 = if kind == "proof_claim" { 1 } else { 4 }
+        "proof_claim" | "proof_critical" | "proof_decision" => {
+            let start: u64 = if kind == "proof_decision" { 4 } else { 1 }
             check(n > start && n <= start+32, "provide 1 to 32 supporting events")?
             let refs: Vec<str> = ["proof_source","proof_quote","proof_artifact","proof_check"]
-            if kind == "proof_decision" { refs.push("proof_claim") }
+            if kind == "proof_decision" {
+                refs.push("proof_claim")
+                refs.push("proof_critical")
+            }
             for i in start..n { proof_ref(t,seq,args[i],refs)? }
         },
         "proof_flag" if n == 4 || n == 5 => {
@@ -153,7 +156,7 @@ pub fn proof_valid(t: Task, seq: u64, kind: str, args: Vec<str>) fails { Invalid
         },
         "proof_resolve_flag" if n == 3 => open_problem(t,seq,args[0],false)?,
         "proof_correct" if n == 2 => {
-            proof_ref(t,seq,args[0],["proof_source","proof_quote","proof_artifact","proof_check","proof_claim","proof_decision","proof_waive"])?
+            proof_ref(t,seq,args[0],["proof_source","proof_quote","proof_artifact","proof_check","proof_claim","proof_critical","proof_decision","proof_waive"])?
         },
         "proof_check" | "proof_waive" => {
             let waive = kind == "proof_waive"
@@ -230,12 +233,15 @@ priv fn proof_result(t: Task, states: Vec<str>, kind: str, args: Vec<str>) -> st
         if states[source] != "current" { return "stale_source" }
         if t.history[source-1].action is .Record { args: src, .. } { return proof_match(src[4],args) }
     }
-    if kind == "proof_claim" || kind == "proof_decision" {
-        let start: u64 = if kind == "proof_claim" { 1 } else { 4 }
+    if kind == "proof_claim" || kind == "proof_critical" || kind == "proof_decision" {
+        let start: u64 = if kind == "proof_decision" { 4 } else { 1 }
         for i in start..args.len() {
             let state = states[proof_index(args[i])].clone()
-            if state != "current" && state != "unique" && state != "checked" { return "review_support" }
+            if state != "current" && state != "unique" && state != "checked" && state != "critical_current" {
+                return if kind == "proof_critical" { "critical_review" } else { "review_support" }
+            }
         }
+        if kind == "proof_critical" { return "critical_current" }
     }
     if kind == "proof_check" || kind == "proof_waive" {
         let target = proof_index(args[1])
@@ -430,11 +436,17 @@ priv fn proof_failure(state: str) -> bool {
         state == "ambiguous_quote" || state == "missing_quote"
 }
 
+pub fn proof_advisory(t: Task) -> bool {
+    for state in proof_states(t) { if state == "review_support" { return true } }
+    false
+}
+
 pub fn proof_counts(t: Task) -> (u64,u64) {
     let states = proof_states(t)
     let missing: u64 = 0
     let failed: u64 = 0
     for o in objections(t,states) { if o.resolution == "" { failed = failed+1 } }
+    for state in states { if state == "critical_review" { failed = failed+1 } }
     let shipped = false
     for e in t.history { if e.action is .Outcome {status: "shipped", ..} { shipped = true } }
     for item in proof_items(t) {
@@ -475,6 +487,7 @@ priv fn proof_review(t: Task, s: State, states: Vec<str>) -> ProofReview {
     let readiness = "verified"
     if waived > 0 { readiness = "waived" }
     if missing > 0 || failed > 0 || s.pending.len()+s.holds.len()+s.incidents.len() > 0 { readiness = "blocked" }
+    for state in states { if state == "critical_review" { readiness = "blocked" } }
     let problems = objections(t,states)
     for problem in problems { if problem.resolution == "" { readiness = "blocked" } }
     let shipment = "unreported"
@@ -490,6 +503,11 @@ priv fn proof_review(t: Task, s: State, states: Vec<str>) -> ProofReview {
 priv fn proof_summary(r: ProofReview, private: bool) -> str {
     let out = "    Readiness ${r.readiness} | reported outcome ${r.shipment}\n"
     out.push("    Missing ${r.missing} | failed ${r.failed} | waived ${r.waived} | approvals ${r.approvals} | holds ${r.holds} | incidents ${r.incidents}\n")
+    for line in r.observations {
+        if std.text.ends_with(line," critical_review") { out.push("    Required claim needs review | $line\n") }
+        else if std.text.ends_with(line," critical_current") { out.push("    Required claim has current links | $line\n") }
+        else if std.text.ends_with(line," review_support") { out.push("    Recheck support (advisory) | $line\n") }
+    }
     for problem in r.objections {
         out.push("    Problem #${problem.event}")
         if problem.criterion == "" {
@@ -556,9 +574,9 @@ priv fn proof_public(a: Action) -> str {
                 "proof_flag" => "problem ${args[0]} on #${args[1]} [removed reporter and reason]",
                 "proof_resolve_flag" => "resolution of #${args[0]} [removed reviewer and reason]",
                 "proof_correct" => "correction of #${args[0]} [removed reason]",
-                "proof_claim" | "proof_decision" => {
-                    let start: u64 = if kind == "proof_claim" { 1 } else { 4 }
-                    let out = if start == 1 { "claim [removed text]" } else { "decision [removed alternatives, reason, uncertainty and reversal]" }
+                "proof_claim" | "proof_critical" | "proof_decision" => {
+                    let start: u64 = if kind == "proof_decision" { 4 } else { 1 }
+                    let out = if kind == "proof_critical" { "required claim [removed text]" } else if start == 1 { "claim [removed text]" } else { "decision [removed alternatives, reason, uncertainty and reversal]" }
                     for i in start..args.len() { out.push(" #${args[i]}") }
                     out
                 },
@@ -580,10 +598,49 @@ priv fn proof_next(r: ProofReview) -> str {
     if r.holds != "0" { return "Confirm the actual charge before settling each hold." }
     if r.approvals != "0" { return "Review each exact pending request in the private store." }
     if problems_open(r) { return "Review unresolved problems and record a resolution for each one." }
+    for line in r.observations {
+        if std.text.ends_with(line," critical_review") {
+            return "Review required claims. Record fresh support and withdraw outdated claims with a reason."
+        }
+    }
     if r.shipment == "parked" { return "Ask the operator to resume the parked task before new requests." }
     if r.shipment != "unreported" { return "Review the reported outcome and outstanding evidence. The task is closed." }
     if r.readiness != "verified" { return "Resolve open criteria against current revisions and verify again." }
     "Review the verified evidence before recording an outcome."
+}
+
+// Reconstruct each original check result once, before later withdrawals.
+priv fn original_results(t: Task) -> Vec<str> {
+    let latest: Map<str,u64> = Map.new()
+    let states: Vec<str> = ["unused"]
+    let original: Vec<str> = ["unused"]
+    for i in 0..t.history.len() {
+        let status = ""
+        if t.history[i].action is .Record { kind, args } {
+            if kind == "proof_source" || kind == "proof_artifact" {
+                let key = "$kind/${args[0]}"
+                let prior = latest.get(key) ?? 0
+                if prior != 0 && states[prior] != "corrected" {
+                    states[prior] = if kind == "proof_source" { "stale_source" } else { "stale_artifact" }
+                }
+                latest.insert(key,i+1)
+                status = "current"
+            } else if kind == "proof_correct" {
+                states[proof_index(args[0])] = "corrected"
+            } else if kind == "proof_quote" {
+                status = proof_result(t,states,kind,args)
+            } else if kind == "proof_check" || kind == "proof_waive" {
+                let target = proof_index(args[1])
+                if states[target] != "corrected" && t.history[target-1].action is .Record {kind: "proof_quote", args: q} {
+                    if states[proof_index(q[0])] != "current" { states[target] = "stale_source" }
+                }
+                status = proof_result(t,states,kind,args)
+            }
+        }
+        states.push(status.clone())
+        original.push(move status)
+    }
+    original
 }
 
 priv fn proof_packet(t: Task, s: State, a: Vec<str>, r: ProofReview, states: Vec<str>) -> (u8,str)
@@ -615,7 +672,7 @@ priv fn proof_packet(t: Task, s: State, a: Vec<str>, r: ProofReview, states: Vec
     let header = "Purpose: operator handoff | revision #${t.history.len()} | $profile\n\n"
     let next = proof_next(r)
     let spec = "# Handoff\n\n$header"
-    spec.push("    Cap ${t.spec.budget_cents} cents | settled ${s.spent} | held ${s.held} | free ${available(t,s)}\n")
+    spec.push("    Cap ${t.spec.budget_cents} cents | settled ${s.spent} | external loss ${s.loss} | held ${s.held} | free ${available(t,s)}\n")
     spec.push("    Next step: $next\n    Scope is frozen. Anything outside explicit grants is excluded.\n\n")
     if private {
         spec.push(spec_text(t))
@@ -654,12 +711,23 @@ priv fn proof_packet(t: Task, s: State, a: Vec<str>, r: ProofReview, states: Vec
         if changed {
             acceptance.push("    Readiness ${old.readiness} -> ${r.readiness} | outcome ${old.shipment} -> ${r.shipment}\n")
         }
+        let original = original_results(t)
         for j in since..t.history.len() {
             let note = ""
             if t.history[j].action is .Record {kind,args} {
-                if kind == "proof_flag" { note = "Dispute opened on ${args[0]}" }
+                if kind == "proof_check" { note = "Check ${args[0]} on #${args[1]} via ${args[2]} | ${original[j+1]}" }
+                else if kind == "proof_waive" { note = "Waiver ${args[0]} on #${args[1]} | ${original[j+1]}" }
+                else if kind == "proof_critical" { note = "Required claim recorded" }
+                else if kind == "proof_flag" { note = "Dispute opened on ${args[0]}" }
                 else if kind == "proof_resolve_flag" { note = "Problem #${args[0]} resolved" }
-                else if kind == "proof_correct" { note = "Check #${args[0]} withdrawn" }
+                else if kind == "proof_correct" {
+                    let target = proof_index(args[0])
+                    let label = "Evidence"
+                    if t.history[target-1].action is .Record {kind: "proof_check", ..} { label = "Check" }
+                    if t.history[target-1].action is .Record {kind: "proof_waive", ..} { label = "Waiver" }
+                    note = "$label #${args[0]} withdrawn"
+                    if original[target] != "" { note.push(" | original ${original[target]}") }
+                }
             } else if t.history[j].action is .Evidence {kind: "test_fail", ..} { note = "Failure reported" }
             if note != "" {
                 changed = true

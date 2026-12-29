@@ -126,10 +126,55 @@ pub fn membership(
     Ok(Some(expected))
 }
 
+// Bind all committed member contents, including the exact request, to the
+// displayed budget. The store lock protects the comparison through append.
+fn group_stamp(g: &Envelope) -> String {
+    let mut key = format!("center/funding/1/group/{}/{}", g.name, g.cap);
+    for (i, member) in g.members.iter().enumerate() {
+        write!(
+            key,
+            "/{member}/{}",
+            g.heads.get(i).map_or("-", |h| &h.sha256)
+        )
+        .unwrap();
+    }
+    ledger::digest(key.as_bytes())
+}
+
+fn member_stamp(group: &str, id: &str) -> String {
+    ledger::digest(format!("{group}/{id}").as_bytes())
+}
+
+fn solo_stamp(raw: &[u8]) -> String {
+    ledger::digest(format!("center/funding/1/task/{}", ledger::digest(raw)).as_bytes())
+}
+
+pub fn funding(store: &Store, t: &Task) -> Result<(String, String)> {
+    for g in groups(store)? {
+        if g.members.contains(&t.spec.id) {
+            return Ok((
+                member_stamp(&group_stamp(&g), &t.spec.id),
+                format!(
+                    "Shared budget {} cap {}c tasks {}",
+                    g.name,
+                    g.cap,
+                    g.members.join(",")
+                ),
+            ));
+        }
+    }
+    Ok((
+        solo_stamp(&store.task_bytes(&t.spec.id)?),
+        format!("Task budget {} cap {}c", t.spec.id, t.spec.budget_cents),
+    ))
+}
+
 type Snapshot = (Task, State);
 fn load_group(store: &Store, g: &Envelope, migrate: bool) -> Result<(u64, Vec<Snapshot>)> {
     let mut free = g.cap;
     let mut children = vec![];
+    let mut losses = 0_u64;
+    let mut frozen = false;
     for (i, id) in g.members.iter().enumerate() {
         let bytes = store.task_bytes(id)?;
         let t = Store::decode_task(id, &bytes)?;
@@ -139,9 +184,18 @@ fn load_group(store: &Store, g: &Envelope, migrate: bool) -> Result<(u64, Vec<Sn
         free = free
             .checked_sub(state.spent + state.held)
             .context("envelope exceeded")?;
+        losses = losses.saturating_add(state.loss);
+        frozen |= !state.incidents.is_empty();
         children.push((t, state));
     }
-    Ok((free, children))
+    Ok((
+        if frozen {
+            0
+        } else {
+            free.saturating_sub(losses)
+        },
+        children,
+    ))
 }
 
 pub fn group_free(store: &Store, g: &Envelope, migrate: bool) -> Result<u64> {
@@ -160,7 +214,9 @@ impl Projection {
         let mut children = BTreeMap::new();
         for g in &groups {
             if let Ok((free, items)) = load_group(store, g, false) {
+                let stamp = group_stamp(g);
                 for (t, mut s) in items {
+                    s.funding = member_stamp(&stamp, &t.spec.id);
                     s.limit = Some(free);
                     children.insert(t.spec.id.clone(), Some((t, s)));
                 }
@@ -187,9 +243,11 @@ impl Projection {
         if let Some(child) = self.children.remove(id) {
             return child.context("incomplete shared budget");
         }
-        let t = store.load(id)?;
+        let raw = store.task_bytes(id)?;
+        let t = Store::decode_task(id, &raw)?;
         membership(&t, None, false)?;
-        let s = t.replay()?;
+        let mut s = t.replay()?;
+        s.funding = solo_stamp(&raw);
         Ok((t, s))
     }
 }
@@ -241,12 +299,35 @@ pub fn save_json(store: &Store, name: &str, value: &impl Serialize) -> Result<()
     Ok(())
 }
 
+fn exposure<'a>(cap: u64, states: impl Iterator<Item = &'a State>) -> String {
+    let (mut spent, mut loss, mut held, mut disputed) = (0_u128, 0_u128, 0_u128, 0_u128);
+    for s in states {
+        spent += u128::from(s.spent);
+        loss += u128::from(s.loss);
+        held += u128::from(s.held);
+        for (id, amount) in &s.incidents {
+            // Replace the disputed hold with the reported charge, never add both.
+            held -= u128::from(s.holds[id]);
+            disputed += u128::from(*amount);
+        }
+    }
+    if disputed == 0 && loss == 0 {
+        return String::new();
+    }
+    let total = spent + loss + held + disputed;
+    let deficit = total.saturating_sub(u128::from(cap));
+    let warning = if disputed > 0 { " PAUSED" } else { "" };
+    format!(
+        "authorized settled {spent}c external loss {loss}c disputed {disputed}c exposure {total}c deficit {deficit}c{warning}\n"
+    )
+}
+
 pub fn envelope(store: &Store, a: &[String]) -> Result<String> {
     let mut all = groups(store)?;
     let checked = a[0] == "envelope-checked";
     let mut out = String::new();
     for g in &all {
-        let free = group_free(store, g, false)?;
+        let (free, items) = load_group(store, g, false)?;
         writeln!(
             out,
             "{} cap {}c available {free}c tasks {}",
@@ -254,6 +335,7 @@ pub fn envelope(store: &Store, a: &[String]) -> Result<String> {
             g.cap,
             g.members.join(",")
         )?;
+        out.push_str(&exposure(g.cap, items.iter().map(|(_, s)| s)));
     }
     if !checked && a.len() == 1 {
         return Ok(out);
@@ -293,13 +375,19 @@ pub fn envelope(store: &Store, a: &[String]) -> Result<String> {
                 a[3 + i]
                     == format!(
                         "{id}:{revision}:{}:{}:{}",
-                        s.held, s.spent, child.spec.budget_cents
+                        s.held,
+                        s.spent + s.loss,
+                        child.spec.budget_cents
                     ),
                 "member changed, review again"
             );
         }
+        ensure!(
+            s.incidents.is_empty(),
+            "resolve disputed charges before enrollment"
+        );
         free = free
-            .checked_sub(s.spent + s.held)
+            .checked_sub(s.spent + s.held + s.loss)
             .context("envelope exceeded")?;
         g.enrolled_at.push(revision);
         child.enrollment = Some(marker(g, revision));
@@ -364,6 +452,29 @@ pub fn record(t: &Task, s: &mut State, seq: usize, kind: &str, args: &[String]) 
         }
         return Ok(());
     }
+    if kind == "loss" {
+        ensure!(
+            args.len() == 4,
+            "loss ID REQUEST ACTUAL_CENTS EVIDENCE REASON"
+        );
+        let actual: u64 = args[1].parse()?;
+        ensure!(
+            s.incidents.remove(&id) == Some(actual),
+            "amount must match open incident"
+        );
+        let cap = s.holds.remove(&id).context("no open hold")?;
+        let excess = actual - cap;
+        ensure!(
+            excess <= u64::MAX - s.spent - s.held - s.loss,
+            "external cost exceeds supported range"
+        );
+        s.held -= cap;
+        s.spent += cap;
+        s.loss += excess;
+        s.losses.insert(id, excess);
+        s.refundable.insert(id, actual);
+        return Ok(());
+    }
     ensure!(
         args.len() == 3,
         "expected request, amount and reason or receipt"
@@ -390,7 +501,11 @@ pub fn record(t: &Task, s: &mut State, seq: usize, kind: &str, args: &[String]) 
             let amount = s.refundable.get_mut(&id).context("invalid refund")?;
             ensure!(n > 0 && n <= *amount, "invalid refund");
             *amount -= n;
-            s.spent -= n;
+            let excess = s.losses.entry(id).or_default();
+            let credit = n.min(*excess);
+            *excess -= credit;
+            s.loss -= credit;
+            s.spent -= n - credit;
         }
         "receipt" => ensure!(
             s.refundable.get(&id) == Some(&n),
@@ -409,7 +524,7 @@ pub fn costs(t: &Task, s: &State, a: &[String], now: u64) -> Result<String> {
         .map(|r| u128::from(r.ceiling_cents))
         .sum();
     let cap = t.spec.budget_cents;
-    let used = s.spent + s.held;
+    let used = s.spent + s.held + s.loss;
     let level = [100, 80, 50, 0]
         .into_iter()
         .find(|p| u128::from(used) * 100 >= u128::from(cap) * p)
@@ -417,8 +532,10 @@ pub fn costs(t: &Task, s: &State, a: &[String], now: u64) -> Result<String> {
     let free = s.available(t);
     let mut out = format!(
         "cap {cap}c settled {}c held {}c pending {demand}c available {free}c threshold {level}%\n",
-        s.spent, s.held
+        s.spent + s.loss,
+        s.held
     );
+    out.push_str(&exposure(cap, std::iter::once(s)));
     if a.len() == 4 {
         let units = a[2].parse::<u64>()?;
         let unit = a[3].parse::<u64>()?;
@@ -445,7 +562,11 @@ pub fn costs(t: &Task, s: &State, a: &[String], now: u64) -> Result<String> {
                     r.ceiling_cents
                 )?;
                 if let Some(net) = s.refundable.get(&id) {
-                    write!(out, " net {net}c unused {}c", r.ceiling_cents - net)?;
+                    write!(
+                        out,
+                        " net {net}c unused {}c",
+                        r.ceiling_cents.saturating_sub(*net)
+                    )?;
                 }
                 if let Some(actual) = s.incidents.get(&id) {
                     write!(out, " INCIDENT {actual}c")?;

@@ -110,8 +110,20 @@ def history(text):
         entry["unix_seconds"] = 0
     return value
 
-def call(binary, root, case):
+def reviewed(binary, root, args, stamps):
+    # Capture once, outside timing. The exact retry must reuse the same view.
+    if args[:2] == ["--op", "hold"]:
+        if "hold" not in stamps:
+            state = json.loads(subprocess.check_output(
+                [binary, "summary", "--json"], **settings(root), text=True, timeout=6))
+            stamps["hold"] = state["tasks"][0]["funding"]
+        return [*args[:2], "--funding", stamps["hold"], *args[2:]]
+    return args
+
+
+def call(binary, root, case, stamps=None):
     expected, *args = case
+    args = reviewed(binary, root, args, stamps if stamps is not None else {})
     result = subprocess.run([binary, *args], **settings(root), capture_output=True,
                             text=True, timeout=6)
     require(result.returncode == expected,
@@ -134,7 +146,8 @@ def parity(cases, events=0):
     baseline = None
     for order in [("rust",), ("blood",), ("rust", "blood"), ("blood", "rust")]:
         with workspace(events) as root:
-            outputs = [call(BINS[order[i % len(order)]], root, step)
+            stamps = {}
+            outputs = [call(BINS[order[i % len(order)]], root, step, stamps)
                        for i, step in enumerate(cases)]
             end, packet = snapshot(root)
             for binary in BINS.values():
@@ -211,7 +224,9 @@ def verify():
 def measure(binary, events, cases):
     with workspace(events) as root:
         steps = []
+        stamps = {}
         for expected, *args in cases:
+            args = reviewed(binary, root, args, stamps)
             report = subprocess.check_output([METER, binary, *args], **settings(root),
                                              text=True, timeout=7)
             ns, rss, code = map(int, report.split())

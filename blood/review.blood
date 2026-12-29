@@ -121,12 +121,17 @@ priv fn dashboard_task(t: Task, s: State) -> str {
     for e in t.history {
         let action = match e.action {
             .Request { .. } | .Approve { .. } | .Reject { .. } | .Settle { .. } | .Outcome { .. } | .Resume => std.json.encode(e.action),
+            .Record { kind, args } if kind == "loss" || kind == "expire" || kind == "supersede" => {
+                let fields: u64 = if kind == "loss" { 2 } else { 1 }
+                std.json.encode(Action.Record { kind: kind.clone(), args: args.slice(0,fields) })
+            },
             .Record { kind, .. } if kind == "observe" || kind == "resolve" || kind == "refund" || kind == "incident" => std.json.encode(e.action),
             _ => "{\"op\":\"omitted\"}"
         }
         events.push("{\"unix_seconds\":${e.unix_seconds},\"action\":$action,\"verdict\":${std.json.encode(e.verdict)}}")
     }
     let out = "{\"version\":${t.version},\"spec\":${std.json.encode(t.spec)},\"skills\":${std.json.encode(t.skills)},"
+    out.push("\"funding\":\"${s.funding}\",\"loss\":\"${s.loss}\",")
     out.push("\"spent\":\"${s.spent}\",\"held\":\"${s.held}\",\"available\":\"${available(t,s)}\",")
     out.push("\"verify\":${proof_projection(t,s)},\"history\":[${std.text.join(events,",")}]}")
     out
@@ -153,6 +158,7 @@ priv fn row_set(t: Task, s: State, id: str, now: u64, query: str, kind: str, lab
         if i == t.history.len() {
             if query != "" { continue }
             if counts.1 > 0 { need = "failed" }
+            else if proof_advisory(t) { need = "review_support" }
             else if !added && s.outcome is .None { need = if counts.0 > 0 { "evidence" } else { "ready" } }
             else { continue }
             event = i

@@ -219,6 +219,12 @@ fn dashboard_task(t: &Task, s: &State) -> serde_json::Value {
         .map(|event| {
             let action = match &event.action {
                 Op::Evidence { .. } => json!({"op":"omitted"}),
+                Op::Record { kind, args }
+                    if matches!(kind.as_str(), "expire" | "supersede" | "loss") =>
+                {
+                    let fields = if kind == "loss" { 2 } else { 1 };
+                    json!({"op":"record","kind":kind,"args":&args[..fields]})
+                }
                 Op::Record { kind, .. }
                     if !matches!(kind.as_str(), "observe" | "resolve" | "refund" | "incident") =>
                 {
@@ -230,6 +236,7 @@ fn dashboard_task(t: &Task, s: &State) -> serde_json::Value {
         })
         .collect();
     json!({"version":t.version,"spec":t.spec,"skills":t.skills,"history":history,
+           "funding":s.funding,"loss":s.loss.to_string(),
            "spent":s.spent.to_string(),"held":s.held.to_string(),"available":s.available(t).to_string(),
            "verify":proof::projection(t,s)})
 }
@@ -333,9 +340,12 @@ fn rows(t: &Task, s: &State, now: u64, query: &str, kind: &str, label: &str) -> 
             ));
         }
     }
-    if query.is_empty() && (failed > 0 || (rows.is_empty() && s.outcome.is_none())) {
+    let advisory = proof::advisory(t);
+    if query.is_empty() && (failed > 0 || advisory || (rows.is_empty() && s.outcome.is_none())) {
         let need = if failed > 0 {
             "failed"
+        } else if advisory {
+            "review_support"
         } else if missing > 0 {
             "evidence"
         } else {

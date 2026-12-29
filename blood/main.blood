@@ -92,10 +92,12 @@ pub fn run(raw: Vec<str>, default_dir: str) -> (u8, str)
     let key = ""
     let rev: Option<u64> = .None
     let balance: Option<u64> = .None
+    let stamp: Option<str> = .None
     while index+1 < raw.len() {
         let flag = raw[index]
         if flag == "--op" && key == "" { key = raw[index+1].clone(); identifier(key)? }
         else if flag == "--at" && rev is .None { rev = .Some(number(raw[index+1])?) }
+        else if flag == "--funding" && stamp is .None { stamp = .Some(raw[index+1].clone()) }
         else if flag == "--balance" && balance is .None { balance = .Some(number(raw[index+1])?) }
         else { break }
         index = index+2
@@ -105,7 +107,7 @@ pub fn run(raw: Vec<str>, default_dir: str) -> (u8, str)
     if index > 0 {
         match a[0] {
             "request" | "approve" | "reject" | "settle" | "evidence" | "outcome" | "resume" |
-        "proof" | "expire" | "supersede" | "usage" | "incident" | "resolve" | "refund" | "receipt" | "observe" | "stop" => (),
+        "proof" | "expire" | "supersede" | "usage" | "incident" | "resolve" | "loss" | "refund" | "receipt" | "observe" | "stop" => (),
             _ => fail Invalid { message: "prefix flags require a task event" }
         }
     }
@@ -163,12 +165,13 @@ pub fn run(raw: Vec<str>, default_dir: str) -> (u8, str)
         "review-row" if a.len() == 3 => {
             check(s.pending.contains(number(a[2])?), "request is not pending")?
             let text = explain(t,s,a,false)?
-            return (0,"Revision ${t.history.len()} available ${available(t,s)} cents\n${t.spec.goal}\n$text")
+            let source = funding(dir,t)?
+            return (0,"Revision ${t.history.len()} available ${available(t,s)} cents\n${source.1}\n--funding ${source.0}\n${t.spec.goal}\n$text")
         },
         "preview" | "explain" => return (0,explain(t,s,a,json)?),
         "costs" => return (0,costs(t,s,a,now)?),
         "handoff" | "packet" | "verify" => return proof_report(t,s,a)?,
-        _ => update(dir,mut t,mut s,a,key,rev,balance)?
+        _ => update(dir,mut t,mut s,a,key,rev,balance,stamp)?
     }
 }
 

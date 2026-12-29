@@ -81,6 +81,7 @@ Keep sensitive material out of command history, terminal output and task files.
 | `artifact KEY REV DESCRIPTION LOCAL_REFERENCE TEXT` | A new revision of KEY replaces the applicable one. Use a unique REV for each KEY. |
 | `check CRITERION TARGET_EVENT METHOD EXPECTED [SUMMARY]` | Recompute a built-in on the captured revision, or attach a report. |
 | `claim TEXT EVENT …` | Link 1–32 sources, quotes, artifacts or checks. |
+| `critical TEXT EVENT …` | Adopt a required claim with 1–32 supporting sources, quotes, artifacts or checks. |
 | `decision ALTERNATIVES REASON UNCERTAINTY REVERSAL EVENT …` | Link 1–32 supporting records, including claims. |
 | `correct EVENT REASON` | Withdraw a prior proof record while retaining it and the correction for inspection. Append a new record to replace it. |
 | `waive CRITERION TARGET_EVENT REASON` | Record a separate, visible exception on a quote or artifact revision. |
@@ -120,6 +121,44 @@ Waived criteria have a separate status. A waiver never changes grants or funds.
 `waived`. A reported shipment remains independent. Verification covers only the
 supplied text and selected methods. The operator must judge whether the chosen
 method actually tests the criterion and whether the captured text is authentic.
+
+## Decide which claims matter for completion
+
+A regular claim or decision can need another review even when every selected
+test passes. In **Evidence**, choose **Add evidence**, then **Required claim**
+when work depends on that judgment. Select the records you actually reviewed.
+This is an explicit choice when adopting the claim. Existing ordinary claims
+remain advisory. To promote one, record a required claim against its original
+evidence after reviewing that material.
+
+For example, if record 8 is a unique quotation, adopt a required claim and
+later replace it after reviewing a new quotation at record 12. Substitute
+your own task's record numbers, including the original claim number.
+
+```bash
+center proof brief critical 'Launch timing was agreed' 8
+center verify brief --strict --json
+# After reviewing the replacement quote, record a fresh claim first.
+center proof brief critical 'Launch timing was agreed' 12
+center proof brief correct 9 'Reviewed again against quote 12'
+```
+
+- `critical_current` means the linked captures are current, quotes unique and
+  machine checks passing. You still judge whether the evidence supports the words.
+- `critical_review` blocks strict verification and dependent work, including
+  after shipment. The count of failed tests still describes the tests alone.
+- `review_support` is an advisory warning for a regular claim or decision.
+  A decision referencing a withdrawn claim stays flagged until you explicitly
+  withdraw that decision. A new capture with identical text cannot update any
+  existing judgment. Use the links on the Evidence page to inspect the chain.
+- A notebook fact keeps its original review date. The dashboard recalculates
+  the condition of its exact linked record on each load and refuses to verify
+  a stale or missing link. Replace the fact to select a new record. Tasks
+  and events without a machine assessment are references only.
+
+These are evidence checks. They never execute a task or change its grants.
+Version 1 histories remain read-only. Older builds that do not recognize
+`proof_critical` cannot replay tasks containing required claims.
 
 ## Dispute a result
 
@@ -172,10 +211,14 @@ before resuming. Use the previous packet's revision for `--since`. New events
 carry a plus sign. With a nonzero revision, **ACCEPTANCE.md** compares each
 changed check against its result at that revision. A missing result has event
 number zero. Review the separate list of problems and resolutions too.
+Every intervening check and waiver shows its result when recorded, including
+a failure later withdrawn or invalidated. The history shows current applicability.
+Both profiles flag required claims and advisory reviews by record number.
+Shareable packets omit claim text, the private reasoning and correction details.
 The full history stays visible so supporting links still make
 sense. Exports do not add events. `--deterministic` omits event timestamps.
 
-- **SPEC.md** gives the objective, frozen scope, routes, pack versions, cap, free balance and next step.
+- **SPEC.md** gives the objective, frozen scope, routes, pack versions, cap, settlements, external losses, holds, free balance and next step.
 - **EVIDENCE.md** links the original observations and decisions to their current status and costs.
 - **ACCEPTANCE.md** lists criteria, open requests, holds, incidents and stop conditions.
 

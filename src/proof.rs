@@ -185,8 +185,8 @@ pub fn valid(t: &Task, seq: usize, kind: &str, args: &[String]) -> Result<()> {
             }
         }
         "proof_quote" if n == 3 || n == 5 => prior(t, seq, &args[0], &["proof_source"])?,
-        "proof_claim" | "proof_decision" => {
-            let start = if kind == "proof_claim" { 1 } else { 4 };
+        "proof_claim" | "proof_critical" | "proof_decision" => {
+            let start = if kind == "proof_decision" { 4 } else { 1 };
             ensure!(
                 n > start && n <= start + 32,
                 "provide 1 to 32 supporting events"
@@ -198,7 +198,7 @@ pub fn valid(t: &Task, seq: usize, kind: &str, args: &[String]) -> Result<()> {
                 "proof_check",
             ];
             if kind == "proof_decision" {
-                refs.push("proof_claim");
+                refs.extend(["proof_claim", "proof_critical"]);
             }
             for arg in &args[start..] {
                 prior(t, seq, arg, &refs)?;
@@ -226,6 +226,7 @@ pub fn valid(t: &Task, seq: usize, kind: &str, args: &[String]) -> Result<()> {
                 "proof_artifact",
                 "proof_check",
                 "proof_claim",
+                "proof_critical",
                 "proof_decision",
                 "proof_waive",
             ],
@@ -338,13 +339,21 @@ fn result(t: &Task, states: &[&'static str], kind: &str, a: &[String]) -> &'stat
             }
             quote(text(source), a)
         }
-        "proof_claim" | "proof_decision" => {
-            let start = if kind == "proof_claim" { 1 } else { 4 };
-            if a[start..]
-                .iter()
-                .all(|link| matches!(states[index(link)], "current" | "unique" | "checked"))
-            {
-                "current"
+        "proof_claim" | "proof_critical" | "proof_decision" => {
+            let start = if kind == "proof_decision" { 4 } else { 1 };
+            if a[start..].iter().all(|link| {
+                matches!(
+                    states[index(link)],
+                    "current" | "unique" | "checked" | "critical_current"
+                )
+            }) {
+                if kind == "proof_critical" {
+                    "critical_current"
+                } else {
+                    "current"
+                }
+            } else if kind == "proof_critical" {
+                "critical_review"
             } else {
                 "review_support"
             }
@@ -610,6 +619,10 @@ fn failure(state: &str) -> bool {
             | "missing_quote"
     )
 }
+pub fn advisory(t: &Task) -> bool {
+    states(t).contains(&"review_support")
+}
+
 pub fn counts(t: &Task) -> (usize, usize) {
     let states = states(t);
     let mut missing = 0;
@@ -617,6 +630,7 @@ pub fn counts(t: &Task) -> (usize, usize) {
         .iter()
         .filter(|o| o.resolution.is_empty())
         .count();
+    failed += states.iter().filter(|&&s| s == "critical_review").count();
     let shipped = t
         .history
         .iter()
@@ -665,7 +679,8 @@ fn review(t: &Task, s: &State, states: &[&'static str]) -> Review {
         }
     }
     let objections = objections(t, states);
-    let readiness = if objections.iter().any(|o| o.resolution.is_empty())
+    let readiness = if states.contains(&"critical_review")
+        || objections.iter().any(|o| o.resolution.is_empty())
         || missing > 0
         || failed > 0
         || !s.pending.is_empty()
@@ -711,6 +726,18 @@ fn summary(r: &Review, private: bool) -> String {
         "    Readiness {} | reported outcome {}\n    Missing {} | failed {} | waived {} | approvals {} | holds {} | incidents {}\n",
         r.readiness, r.shipment, r.missing, r.failed, r.waived, r.approvals, r.holds, r.incidents
     );
+    for line in &r.observations {
+        let label = if line.ends_with(" critical_review") {
+            "Required claim needs review"
+        } else if line.ends_with(" critical_current") {
+            "Required claim has current links"
+        } else if line.ends_with(" review_support") {
+            "Recheck support (advisory)"
+        } else {
+            continue;
+        };
+        writeln!(out, "    {label} | {line}").unwrap();
+    }
     for problem in &r.objections {
         write!(out, "    Problem #{}", problem.event).unwrap();
         if problem.criterion.is_empty() {
@@ -819,9 +846,11 @@ fn public(a: &Op) -> String {
                 format!("resolution of #{} [removed reviewer and reason]", args[0])
             }
             "proof_correct" => format!("correction of #{} [removed reason]", args[0]),
-            "proof_claim" | "proof_decision" => {
+            "proof_claim" | "proof_critical" | "proof_decision" => {
                 let (mut out, start): (String, usize) = if kind == "proof_claim" {
                     ("claim [removed text]".into(), 1)
+                } else if kind == "proof_critical" {
+                    ("required claim [removed text]".into(), 1)
                 } else {
                     (
                         "decision [removed alternatives, reason, uncertainty and reversal]".into(),
@@ -864,6 +893,12 @@ fn next(r: &Review) -> &'static str {
         "Review each exact pending request in the private store."
     } else if r.objections.iter().any(|o| o.resolution.is_empty()) {
         "Review unresolved problems and record a resolution for each one."
+    } else if r
+        .observations
+        .iter()
+        .any(|line| line.ends_with(" critical_review"))
+    {
+        "Review required claims. Record fresh support and withdraw outdated claims with a reason."
     } else if r.shipment == "parked" {
         "Ask the operator to resume the parked task before new requests."
     } else if r.shipment != "unreported" {
@@ -873,6 +908,50 @@ fn next(r: &Review) -> &'static str {
     } else {
         "Review the verified evidence before recording an outcome."
     }
+}
+
+// Walk once in event order. Retain the result of each check or waiver at
+// recording time, even if a later correction or replacement invalidates it.
+fn original_results(t: &Task) -> Vec<&'static str> {
+    let mut latest = BTreeMap::new();
+    let mut out = vec!["unused"];
+    let mut original = vec!["unused"];
+    for (i, e) in t.history.iter().enumerate() {
+        let mut status = "";
+        if let Op::Record { kind, args } = &e.action {
+            match kind.as_str() {
+                "proof_source" | "proof_artifact" => {
+                    if let Some(prior) = latest.insert((kind, &args[0]), i + 1)
+                        && out[prior] != "corrected"
+                    {
+                        out[prior] = if kind == "proof_source" {
+                            "stale_source"
+                        } else {
+                            "stale_artifact"
+                        };
+                    }
+                    status = "current";
+                }
+                "proof_correct" => out[index(&args[0])] = "corrected",
+                "proof_quote" => status = result(t, &out, kind, args),
+                "proof_check" | "proof_waive" => {
+                    let target = index(&args[1]);
+                    if out[target] != "corrected"
+                        && let Op::Record { kind, args } = &t.history[target - 1].action
+                        && kind == "proof_quote"
+                        && out[index(&args[0])] != "current"
+                    {
+                        out[target] = "stale_source";
+                    }
+                    status = result(t, &out, kind, args);
+                }
+                _ => {}
+            }
+        }
+        out.push(status);
+        original.push(status);
+    }
+    original
 }
 
 fn packet(t: &Task, s: &State, a: &[String], r: &Review, states: &[&str]) -> Result<(u8, String)> {
@@ -911,9 +990,10 @@ fn packet(t: &Task, s: &State, a: &[String], r: &Review, states: &[&str]) -> Res
     let header = format!("Purpose: operator handoff | revision #{n} | {profile}\n\n");
     let next = next(r);
     let mut spec = format!(
-        "# Handoff\n\n{header}    Cap {} cents | settled {} | held {} | free {}\n    Next step: {next}\n    Scope is frozen. Anything outside explicit grants is excluded.\n\n",
+        "# Handoff\n\n{header}    Cap {} cents | settled {} | external loss {} | held {} | free {}\n    Next step: {next}\n    Scope is frozen. Anything outside explicit grants is excluded.\n\n",
         t.spec.budget_cents,
         s.spent,
+        s.loss,
         s.held,
         s.available(t)
     );
@@ -984,9 +1064,25 @@ fn packet(t: &Task, s: &State, a: &[String], r: &Review, states: &[&str]) -> Res
             )
             .unwrap();
         }
+        let original = original_results(t);
         // Report both events even when an issue was raised and resolved between reviews.
         for (i, e) in t.history.iter().enumerate().skip(since) {
             let note = match &e.action {
+                Op::Record { kind, args } if kind == "proof_check" => {
+                    format!(
+                        "Check {} on #{} via {} | {}",
+                        args[0],
+                        args[1],
+                        args[2],
+                        original[i + 1]
+                    )
+                }
+                Op::Record { kind, args } if kind == "proof_waive" => {
+                    format!("Waiver {} on #{} | {}", args[0], args[1], original[i + 1])
+                }
+                Op::Record { kind, .. } if kind == "proof_critical" => {
+                    "Required claim recorded".to_owned()
+                }
                 Op::Record { kind, args } if kind == "proof_flag" => {
                     format!("Dispute opened on {}", args[0])
                 }
@@ -994,7 +1090,17 @@ fn packet(t: &Task, s: &State, a: &[String], r: &Review, states: &[&str]) -> Res
                     format!("Problem #{} resolved", args[0])
                 }
                 Op::Record { kind, args } if kind == "proof_correct" => {
-                    format!("Check #{} withdrawn", args[0])
+                    let target = index(&args[0]);
+                    let label = match &t.history[target - 1].action {
+                        Op::Record { kind, .. } if kind == "proof_check" => "Check",
+                        Op::Record { kind, .. } if kind == "proof_waive" => "Waiver",
+                        _ => "Evidence",
+                    };
+                    let mut note = format!("{label} #{} withdrawn", args[0]);
+                    if !original[target].is_empty() {
+                        write!(note, " | original {}", original[target]).unwrap();
+                    }
+                    note
                 }
                 Op::Evidence {
                     kind: Kind::TestFail,

@@ -12,7 +12,7 @@ priv fn input_line(question: str) -> str needs { std.sys.Stdio } fails { Invalid
     std.text.trim(text)
 }
 
-priv fn ticket(dir: str, a: Vec<str>) -> (str,str,str)
+priv fn ticket(dir: str, a: Vec<str>) -> (str,str,str,str)
     needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
     let lock = std.sys.Fs.open("$dir/.lock",.ReadWriteCreateNoFollow)?
     defer std.sys.Fs.close_quiet(move lock)
@@ -24,7 +24,8 @@ priv fn ticket(dir: str, a: Vec<str>) -> (str,str,str)
     let text = explain(t,s,a,false)?
     let revision = "${t.history.len()}"
     let balance = "${available(t,s)}"
-    ("Revision $revision available $balance cents\n${t.spec.goal}\n$text",revision,balance)
+    let source = funding(dir,t)?
+    ("Revision $revision available $balance cents\n${source.1}\n${t.spec.goal}\n$text",revision,balance,source.0.clone())
 }
 
 // Never keep the store lock while waiting for input.
@@ -36,7 +37,7 @@ priv fn review_one(dir: str, a: Vec<str>) -> str
     if confirm != "APPROVE" && confirm != "REJECT" { return "Deferred\n" }
     let reason = input_line("Reason > ")?
     if reason == "" || reason == "quit" { return "Deferred\n" }
-    let command: Vec<str> = ["--at",review.1.clone(),"--balance",review.2.clone(),std.text.lower(confirm),
+    let command: Vec<str> = ["--at",review.1.clone(),"--balance",review.2.clone(),"--funding",review.3.clone(),std.text.lower(confirm),
         a[1].clone(),a[2].clone(),reason]
     run(command,dir)?.1.clone()
 }

@@ -15,7 +15,7 @@ fn prompt(text: &str) -> Result<String> {
     Ok(line.trim().to_string())
 }
 
-fn ticket(id: &str, event: &str) -> Result<(String, String, String)> {
+fn ticket(id: &str, event: &str) -> Result<(String, String, String, String)> {
     let store = crate::Store::open(true)?;
     let t = store.load(id)?;
     let mut state = t.replay()?;
@@ -28,13 +28,15 @@ fn ticket(id: &str, event: &str) -> Result<(String, String, String)> {
     let text = crate::review::explain(&t, &state, &a, false)?;
     let revision = t.history.len().to_string();
     let balance = state.available(&t).to_string();
+    let (stamp, source) = crate::budget::funding(&store, &t)?;
     Ok((
         format!(
-            "Revision {revision} available {balance} cents\n{}\n{text}",
+            "Revision {revision} available {balance} cents\n{source}\n{}\n{text}",
             t.spec.goal
         ),
         revision,
         balance,
+        stamp,
     ))
 }
 
@@ -43,7 +45,7 @@ fn page(line: &str) -> Result<String> {
     let words = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     match a.as_slice() {
         ["r", id, event] => {
-            let (review, revision, balance) = ticket(id, event)?;
+            let (review, revision, balance, stamp) = ticket(id, event)?;
             print!("{review}");
             let confirm = prompt("Type APPROVE or REJECT to decide, anything else defers > ")?;
             if !matches!(confirm.as_str(), "APPROVE" | "REJECT") {
@@ -58,6 +60,8 @@ fn page(line: &str) -> Result<String> {
                 &revision,
                 "--balance",
                 &balance,
+                "--funding",
+                &stamp,
                 &confirm.to_ascii_lowercase(),
                 id,
                 event,

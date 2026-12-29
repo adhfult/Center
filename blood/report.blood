@@ -39,13 +39,13 @@ pub fn summary(t: Task, s: State) -> str {
     let metrics = ""
     if s.outcome is .Some(.Outcome { status, revenue_cents, minutes, stars, feedback }) {
         title = label(status)
-        let rate = hourly(revenue_cents, s.spent, 0, minutes)
+        let rate = hourly(revenue_cents, s.spent+s.loss, 0, minutes)
         let latest = correction(t,s) catch { Invalid { message } => "Invalid observation ($message)" }
         metrics = "\n"
         if latest != "" {
             for i in 0..t.history.len() {
                 if t.history[i].action is .Outcome { status: "shipped", revenue_cents: first, minutes: time, stars: rating, feedback: note } {
-                    let original_rate = hourly(first,s.spent,0,time)
+                    let original_rate = hourly(first,s.spent+s.loss,0,time)
                     metrics.push("  Original shipment #${i+1}  revenue ${money(first)}   $time min   net $original_rate/hr   $rating stars   feedback $note")
                     break
                 }
@@ -55,7 +55,9 @@ pub fn summary(t: Task, s: State) -> str {
         else { metrics.push("  revenue ${money(revenue_cents)}   $minutes min   net $rate/hr   $stars stars   feedback $feedback") }
     }
     let out = "${t.spec.id}  $title  ${t.spec.goal}\n  budget ${money(t.spec.budget_cents)}"
-    out.push("   spent ${money(s.spent)}   reserved ${money(s.held)}   available ${money(available(t,s))}   pending ${s.pending.len()}")
+    out.push("   spent ${money(s.spent+s.loss)}   reserved ${money(s.held)}   available ${money(available(t,s))}   pending ${s.pending.len()}")
+    if s.loss > 0 { out.push("   includes external loss ${money(s.loss)}") }
+    if s.incidents.len() > 0 { out.push("   charge disputed") }
     out.push(metrics)
     out
 }

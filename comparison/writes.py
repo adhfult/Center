@@ -126,6 +126,10 @@ def measure(binary, root, grouped, contended, samples):
         with tempfile.TemporaryDirectory(dir=root) as temp:
             store = shutil.copytree(seed, Path(temp) / "store")
             for label, args, code in (("request", REQUEST, 2), ("approve", APPROVE, 0)):
+                if label == "approve":
+                    view = json.loads(invoke(binary, store, "summary", "--json"))
+                    stamp = next(t["funding"] for t in view["tasks"] if t["spec"]["id"] == "brief")
+                    args = ("--funding", stamp, *args)
                 dest = Path(temp) / label if contended else None
                 elapsed, writer_first = sample(binary, store, args, code, dest)
                 if trial:

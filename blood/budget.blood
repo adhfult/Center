@@ -64,11 +64,40 @@ pub fn membership(t: Task, g: Envelope, i: u64, migrate: bool) -> Option<str> fa
     .Some(expected)
 }
 
+// Only validated heads reach a decision. A shared stamp covers every child.
+priv fn group_stamp(g: Envelope) -> str {
+    let key = "center/funding/1/group/${g.name}/${g.cap}"
+    for i in 0..g.members.len() {
+        let hash = if g.heads.len() == 0 { "-" } else { g.heads[i].sha256.clone() }
+        key.push("/${g.members[i]}/$hash")
+    }
+    digest(std.bytes.of_str(key))
+}
+
+priv fn member_stamp(group: str, id: str) -> str {
+    digest(std.bytes.of_str("$group/$id"))
+}
+
+priv fn solo_stamp(raw: [u8]) -> str {
+    digest(std.bytes.of_str("center/funding/1/task/${digest(raw)}"))
+}
+
+pub fn funding(dir: str, t: Task) -> (str,str) needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
+    for g in groups(dir)? {
+        if g.members.contains(t.spec.id) {
+            return (member_stamp(group_stamp(g),t.spec.id),"Shared budget ${g.name} cap ${g.cap}c tasks ${std.text.join(g.members,",")}")
+        }
+    }
+    (solo_stamp(task_bytes(dir,t.spec.id)?),"Task budget ${t.spec.id} cap ${t.spec.budget_cents}c")
+}
+
 pub struct Snapshot { task: Task, state: State }
 
 pub fn load_group(dir: str, g: Envelope, migrate: bool) -> (u64,Vec<Snapshot>) needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
     let free = g.cap
     let children: Vec<Snapshot> = []
+    let losses: u64 = 0
+    let frozen = false
     for i in 0..g.members.len() {
         let raw = task_bytes(dir,g.members[i])?
         let t = decode_task(g.members[i],raw)?
@@ -77,8 +106,11 @@ pub fn load_group(dir: str, g: Envelope, migrate: bool) -> (u64,Vec<Snapshot>) n
         let s = replay(t)?
         check(s.spent + s.held <= free, "envelope exceeded")?
         free = free - s.spent - s.held
+        losses = if s.loss > std.u64.MAX-losses { std.u64.MAX } else { losses+s.loss }
+        if s.incidents.len() > 0 { frozen = true }
         children.push(Snapshot { task: move t, state: move s })
     }
+    if frozen || losses >= free { free = 0 } else { free = free-losses }
     (free, move children)
 }
 
@@ -128,9 +160,11 @@ pub fn projection(dir: str) -> Projection needs { std.sys.Fs } fails { Invalid, 
                 continue
             }
         }
+        let stamp = group_stamp(g)
         for i in 0..g.members.len() {
             let child = pair.1[i].clone()
             child.state.limit = .Some(pair.0)
+            child.state.funding = member_stamp(stamp,g.members[i])
             children.insert(g.members[i].clone(),move child)
         }
     }
@@ -143,10 +177,37 @@ pub fn projection(dir: str) -> Projection needs { std.sys.Fs } fails { Invalid, 
 pub fn take_snapshot(dir: str, id: str, mut p: Projection) -> Snapshot needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
     check(!p.broken.contains(id),"incomplete shared budget")?
     if p.children.remove(id) is .Some(c) { return c }
-    let t = open_task(dir,id)?
+    let raw = task_bytes(dir,id)?
+    let t = decode_task(id,raw)?
     ungrouped(t)?
     let state = replay(t)?
+    state.funding = solo_stamp(raw)
     Snapshot { task: move t, state }
+}
+
+priv struct Exposure {
+    spent: u64 = 0, held: u64 = 0, loss: std.bigint.BigInt = std.bigint.BigInt.zero(),
+    disputed: std.bigint.BigInt = std.bigint.BigInt.zero()
+}
+
+priv fn accumulate(mut e: Exposure, s: State) {
+    e.spent = e.spent + s.spent
+    e.held = e.held + s.held
+    e.loss = e.loss.add(std.bigint.BigInt.from_u64(s.loss))
+    // Replace the disputed hold with the reported charge, never add both.
+    for id in s.incidents.keys_view() {
+        e.held = e.held - (s.holds.get(id) ?? 0)
+        e.disputed = e.disputed.add(std.bigint.BigInt.from_u64(s.incidents.get(id) ?? 0))
+    }
+}
+
+priv fn exposure(cap: u64, e: Exposure) -> str {
+    if e.loss.to_str() == "0" && e.disputed.to_str() == "0" { return "" }
+    let total = e.loss.add(e.disputed).add(std.bigint.BigInt.from_u64(e.spent+e.held))
+    let delta = total.sub(std.bigint.BigInt.from_u64(cap))
+    let deficit = if delta.is_neg() { "0" } else { delta.to_str() }
+    let warning = if e.disputed.to_str() != "0" { " PAUSED" } else { "" }
+    "authorized settled ${e.spent}c external loss ${e.loss.to_str()}c disputed ${e.disputed.to_str()}c exposure ${total.to_str()}c deficit ${deficit}c$warning\n"
 }
 
 pub fn envelope(dir: str, a: Vec<str>) -> str needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
@@ -154,8 +215,12 @@ pub fn envelope(dir: str, a: Vec<str>) -> str needs { std.sys.Fs } fails { Inval
     let checked = a[0] == "envelope-checked"
     let out = ""
     for g in all {
-        let free = load_group(dir,g,false)?.0
+        let group = load_group(dir,g,false)?
+        let free = group.0
+        let e = Exposure {}
+        for child in group.1 { accumulate(mut e,child.state) }
         out.push("${g.name} cap ${g.cap}c available ${free}c tasks ${std.text.join(g.members,",")}\n")
+        out.push(exposure(g.cap,e))
     }
     if !checked && a.len() == 1 { return out }
     check(a.len() >= 4, "envelope NAME CAP_CENTS TASK [TASK...]")?
@@ -180,10 +245,11 @@ pub fn envelope(dir: str, a: Vec<str>) -> str needs { std.sys.Fs } fails { Inval
         let s = replay(t)?
         let revision = t.history.len()
         if checked {
-            check(a[3+i] == "$id:$revision:${s.held}:${s.spent}:${t.spec.budget_cents}", "member changed, review again")?
+            check(a[3+i] == "$id:$revision:${s.held}:${s.spent + s.loss}:${t.spec.budget_cents}", "member changed, review again")?
         }
-        check(s.spent + s.held <= free,"envelope exceeded")?
-        free = free - s.spent - s.held
+        check(s.incidents.len() == 0,"resolve disputed charges before enrollment")?
+        check(s.spent + s.held + s.loss <= free,"envelope exceeded")?
+        free = free - s.spent - s.held - s.loss
         all[n].enrolled_at.push(revision)
         t.enrollment = .Some(marker(all[n],revision))
         stage_member(mut all[n],i,t,before)?
@@ -223,6 +289,20 @@ pub fn account_record(t: Task, mut s: State, seq: u64, kind: str, args: Vec<str>
         }
         return
     }
+    if kind == "loss" {
+        check(args.len() == 4,"loss ID REQUEST ACTUAL_CENTS EVIDENCE REASON")?
+        let actual = number(args[1])?
+        check(s.incidents.remove(id) is .Some(amount) && amount == actual, "amount must match open incident")?
+        let .Some(cap) = s.holds.remove(id) else { fail Invalid { message: "no open hold" } }
+        let excess = actual - cap
+        check(excess <= std.u64.MAX-s.spent-s.held-s.loss, "external cost exceeds supported range")?
+        s.held = s.held - cap
+        s.spent = s.spent + cap
+        s.loss = s.loss + excess
+        s.losses.insert(id,excess)
+        s.refundable.insert(id,actual)
+        return
+    }
     check(args.len() == 3, "expected request, amount and reason or receipt")?
     let n = number(args[1])?
     match kind {
@@ -242,7 +322,11 @@ pub fn account_record(t: Task, mut s: State, seq: u64, kind: str, args: Vec<str>
         "refund" => {
             let amount = s.refundable.get(id) ?? 0
             check(n > 0 && n <= amount, "invalid refund")?
-            s.spent = s.spent - n
+            let excess = s.losses.get(id) ?? 0
+            let credit = if n < excess { n } else { excess }
+            s.losses.insert(id,excess-credit)
+            s.loss = s.loss - credit
+            s.spent = s.spent - (n-credit)
             s.refundable.insert(id,amount-n)
         },
         "receipt" => {
@@ -266,9 +350,12 @@ pub fn costs(t: Task, s: State, a: Vec<str>, now: u64) -> str fails { Invalid } 
         }
     }
     let cap = t.spec.budget_cents
-    let used = s.spent + s.held
-    let level: u64 = if used == cap { 100 } else if used >= threshold(cap,80) { 80 } else if used >= threshold(cap,50) { 50 } else { 0 }
-    let out = "cap ${cap}c settled ${s.spent}c held ${s.held}c pending ${demand.to_str()}c available ${available(t,s)}c threshold $level%\n"
+    let used = s.spent + s.held + s.loss
+    let level: u64 = if used >= cap { 100 } else if used >= threshold(cap,80) { 80 } else if used >= threshold(cap,50) { 50 } else { 0 }
+    let out = "cap ${cap}c settled ${s.spent+s.loss}c held ${s.held}c pending ${demand.to_str()}c available ${available(t,s)}c threshold $level%\n"
+    let exposure_totals = Exposure {}
+    accumulate(mut exposure_totals,s)
+    out.push(exposure(cap,exposure_totals))
     if a.len() == 4 {
         let units = number(a[2])?
         let unit = number(a[3])?
@@ -282,7 +369,7 @@ pub fn costs(t: Task, s: State, a: Vec<str>, now: u64) -> str fails { Invalid } 
             .Request { skill, ceiling_cents, .. } => {
                 let pack = t.skills[skill_index(t,skill)?].clone()
                 out.push("#$id estimate ${pack.cost_estimate_cents}c ceiling ${ceiling_cents}c")
-                if s.refundable.get_view(id) is .Some(net) { out.push(" net ${net}c unused ${ceiling_cents-net}c") }
+                if s.refundable.get_view(id) is .Some(net) { out.push(" net ${net}c unused ${if net < ceiling_cents { ceiling_cents-net } else { 0 }}c") }
                 if s.incidents.get_view(id) is .Some(actual) { out.push(" INCIDENT ${actual}c") }
                 out.push("\n")
             },

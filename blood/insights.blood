@@ -43,7 +43,7 @@ priv fn observation(t: Task, s: State, point: str) -> Option<Observation> fails 
     for offset in 0..t.history.len() {
         let i = t.history.len()-1-offset
         let row = Observation { id: t.spec.id.clone(), event: "${i+1}", point: "ship",
-            revenue_cents: "0", settled_cents: "${s.spent}", direct_cents: "0", net_cents: "0",
+            revenue_cents: "0", settled_cents: "${s.spent+s.loss}", direct_cents: "0", net_cents: "0",
             minutes: "?", elapsed_days: "?", stars: "?" }
         match t.history[i].action {
             .Outcome { status: "shipped", revenue_cents, minutes, stars, .. } if (point == "ship" || point == "latest") => {
@@ -62,7 +62,7 @@ priv fn observation(t: Task, s: State, point: str) -> Option<Observation> fails 
             _ => continue
         }
         let net = std.bigint.BigInt.from_u64(number(row.revenue_cents)?)
-            .sub(std.bigint.BigInt.from_u64(s.spent)).sub(std.bigint.BigInt.from_u64(number(row.direct_cents)?))
+            .sub(std.bigint.BigInt.from_u64(s.spent+s.loss)).sub(std.bigint.BigInt.from_u64(number(row.direct_cents)?))
         row.net_cents = net.to_str()
         return .Some(move row)
     }
@@ -86,7 +86,7 @@ pub fn correction(t: Task, s: State) -> str fails { Invalid } {
         _ => return ""
     }
     let mins: u64 = if r.minutes == "?" { 0 } else { number(r.minutes)? }
-    let rate = hourly(number(r.revenue_cents)?,s.spent,number(r.direct_cents)?,mins)
+    let rate = hourly(number(r.revenue_cents)?,s.spent+s.loss,number(r.direct_cents)?,mins)
     "Latest ${r.point} #${r.event}  revenue ${money(number(r.revenue_cents)?)}   direct costs ${money(number(r.direct_cents)?)}   ${r.minutes} min   net $rate/hr   ${r.stars} stars   feedback $comment"
 }
 
@@ -101,6 +101,7 @@ priv struct Cohort {
 priv fn cohort(dir: str, point: str, ids: Vec<str>, json: bool) -> str
     needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
     if point != "latest" { let _ = checkpoint(point)? }
+    let p = projection(dir)?
     let c = Cohort { checkpoint: point.clone(), rows: [], missing: [] }
     let seen: Map<str,bool> = Map.new()
     let total = std.bigint.BigInt.zero()
@@ -109,8 +110,8 @@ priv fn cohort(dir: str, point: str, ids: Vec<str>, json: bool) -> str
     for id in ids {
         check(!seen.contains(id), "duplicate task in cohort")?
         seen.insert(id.clone(), true)
-        let t = open_task(dir,id)?
-        let .Some(row) = observation(t,replay(t)?,point)? else { c.missing.push(id.clone()); continue }
+        let child = take_snapshot(dir,id,mut p)?
+        let .Some(row) = observation(child.task,child.state,point)? else { c.missing.push(id.clone()); continue }
         let delta = std.bigint.BigInt.parse(row.net_cents) catch { _ => fail Invalid { message: "invalid net" } }
         total = total.add(delta)
         if delta.is_neg() { c.losses = c.losses + 1 }

@@ -134,14 +134,17 @@ pub fn validate(t: Task) fails { Invalid } {
 }
 
 pub struct State {
-    spent: u64 = 0, held: u64 = 0,
+    spent: u64 = 0, held: u64 = 0, loss: u64 = 0, funding: str = "",
+    losses: Map<u64,u64> = Map.new(),
     incidents: Map<u64, u64> = Map.new(), refundable: Map<u64, u64> = Map.new(),
     limit: Option<u64> = .None, rule: str = "recorded",
     pending: Map<u64, Action>, holds: Map<u64, u64>, outcome: Option<Action> = .None
 }
 
 pub fn remaining(t: Task, s: State) -> u64 {
-    t.spec.budget_cents - s.spent - s.held
+    let used = s.spent + s.held + s.loss
+    if s.incidents.len() > 0 || used >= t.spec.budget_cents { return 0 }
+    t.spec.budget_cents - used
 }
 
 // Both intake and approval must pass the same policy against the current balance.

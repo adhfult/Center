@@ -198,6 +198,54 @@ def revisions(root, writers):
     proof("quote", "20", "quiet launch", "line 1")
     proof("check", "skill.1.1", "22", "quote", "unique")
     expect("checked", "ready", 23)
+    # Advisory claims remain visible without invalidating selected tests.
+    proof("claim", PRIVATE, "22")
+    proof("decision", PRIVATE, PRIVATE, PRIVATE, PRIVATE, "24")
+    proof("source", "draftB", PRIVATE, PRIVATE, "private", "Latest launch.")
+    proof("quote", "26", "Latest", PRIVATE)
+    proof("check", "skill.1.1", "27", "quote", "unique")
+    for binary in BINS:
+        status = json.loads(call(binary, "verify", "brief", "--strict", "--json"))
+        assert all(f"#{n} review_support" in status["observations"] for n in (24, 25))
+    # A required claim follows only its own selected support.
+    proof("critical", PRIVATE, "27")
+    proof("decision", PRIVATE, PRIVATE, PRIVATE, PRIVATE, "29")
+    proof("source", "draftB", PRIVATE, PRIVATE, "private", "Latest launch.")
+    proof("quote", "31", "Latest", PRIVATE)
+    proof("check", "skill.1.1", "32", "quote", "unique")
+    for binary in BINS:
+        status = json.loads(call(binary, "verify", "brief", "--strict", "--json", code=3))
+        assert all(row["status"] == "checked" for row in status["criteria"])
+        assert "#29 critical_review" in status["observations"]
+        assert "#30 review_support" in status["observations"]
+        packet = call(binary, "packet", "brief", "--preview", "--shareable")
+        assert PRIVATE not in packet and "Required claim needs review | #29" in packet
+        call(binary, "proof", "brief", "critical", PRIVATE, "30", code=1)
+    proof("critical", PRIVATE, "32")
+    proof("correct", "29", PRIVATE)
+    for binary in BINS:
+        status = json.loads(call(binary, "verify", "brief", "--strict", "--json"))
+        assert "#34 critical_current" in status["observations"]
+        assert "#30 review_support" in status["observations"]
+    # Identical endpoint checks cannot conceal a failure, waiver or dispute.
+    proof("check", "task.1", "4", "contains", PRIVATE)
+    proof("correct", "36", PRIVATE)
+    proof("waive", "task.1", "4", PRIVATE)
+    proof("correct", "38", PRIVATE)
+    proof("flag", "task.1", "4", PRIVATE, PRIVATE)
+    proof("resolve_flag", "40", PRIVATE, PRIVATE)
+    proof("check", "task.1", "27", "quote", "unique")
+    proof("correct", "42", PRIVATE)
+    for profile in ("--private", "--shareable"):
+        packets = [call(b, "packet", "brief", "--preview", profile, "--since", "35") for b in BINS]
+        assert len(set(packets)) == 1, packets
+        assert (PRIVATE in packets[0]) == (profile == "--private")
+        delta = packets[0].split("## Check changes since #35")[1]
+        for line in ("#36 Check task.1 on #4 via contains | failed", "#37 Check #36 withdrawn",
+                     "#38 Waiver task.1 on #4 | waived", "#39 Waiver #38 withdrawn",
+                     "#40 Dispute opened on task.1", "#41 Problem #40 resolved",
+                     "#42 Check task.1 on #27 via quote | stale_source"):
+            assert line in delta, delta
 
 
 def bindings(root, writers):

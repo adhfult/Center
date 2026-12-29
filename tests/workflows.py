@@ -438,6 +438,145 @@ def interrupted_damage(s, lib):
     assert "available 30c" in c("envelope")
 
 
+def cohort_integrity(s):
+    c = s.call
+    for name in ("sale", "sibling", "unrelated"):
+        s.create(name)
+    c("envelope", "week", 100, "sale", "sibling")
+    c("envelope", "separate", 100, "unrelated")
+    c("outcome", "unrelated", "shipped", 10, 60, 4, "intact")
+    c("outcome", "sale", "shipped", 5000, 60, 4, "original")
+    sale = s.db / "sale.json"
+    prior = sale.read_bytes()
+    c("outcome", "sale", "shipped", 125, 60, 4, "correction", other=True)
+    c("observe", "sale", "7d", 130, 0, 60, 7, 4, "week")
+    c("observe", "sale", "30d", 140, 0, 60, 30, 4, "month")
+    sibling = s.db / "sibling.json"
+    for path, contents in ((sale, prior), (sale, sale.read_bytes().replace(b"month", b"other")),
+                           (sibling, None)):
+        original = path.read_bytes()
+        assert original != contents
+        if contents is None:
+            path.unlink()
+        else:
+            path.write_bytes(contents)
+        for point in ("ship", "7d", "30d", "latest"):
+            for suffix in ((), ("--json",)):
+                assert not c("outcomes", point, "unrelated", "sale", *suffix, code=1)
+        assert s.data("outcomes", "latest", "unrelated")["total_net_cents"] == "10"
+        path.write_bytes(original)
+    assert s.data("outcomes", "latest", "sale")["total_net_cents"] == "140"
+
+
+def funding_review(s):
+    c = s.call
+    for name in ("a", "b"):
+        s.create(name)
+        s.ask(name, 80)
+    guard = ("--op", "choose", "--at", 1, "--balance", 100)
+    approve = ("approve", "a", 1, "reviewed")
+    def review():
+        token = s.data("summary")["tasks"][0]["funding"]
+        assert f"--funding {token}" in c("review-row", "a", 1, other=True)
+        return (*guard, "--funding", token, *approve)
+    old = review()
+    c("envelope", "team", 100, "a", "b", other=True)
+    c(*old, code=1)
+    c(*guard, *approve, code=1)
+    grouped = review()
+    sibling = s.data("summary", other=True)["tasks"][1]["funding"]
+    c(*guard, "--funding", sibling, *approve, code=1)
+    c("approve", "b", 1, "okay", other=True)
+    c("settle", "b", 1, 0, other=True)
+    c(*grouped, code=1)
+    assert s.data("inbox", "--needs", "approval")["rows"][0]["event"] == 1
+    current = review()
+    assert c(*current) == c(*current, other=True)
+    assert "available 20c" in c("envelope")
+
+
+def reviewed_loss(s):
+    s.create("a")
+    s.ask("a", 80)
+    c = s.call
+    c("approve", "a", 1, "approved")
+    c("incident", "a", 1, 130, "statement")
+    c("loss", "a", 1, 130, "invoice", "verified", other=True)
+    c("envelope-checked", "pool", 200, "a:4:0:80:100", code=1)
+    c("envelope-checked", "pool", 200, "a:4:0:130:100", other=True)
+    assert "available 70c" in c("envelope")
+
+
+def external_losses(s):
+    c = s.call
+    s.create("a")
+    s.create("b")
+    c("envelope", "team", 100, "a", "b")
+    s.ask("a", 80)
+    c("approve", "a", 1, "within cap")
+    s.ask("b", 20)
+    c("incident", "a", 1, 130, "disputed", other=True)
+    assert "disputed 130c exposure 130c deficit 30c PAUSED" in c("envelope")
+    assert all(t["available"] == "0" for t in s.data("summary")["tasks"])
+    c("approve", "b", 1, "frozen", code=3, other=True)
+    c("loss", "a", 1, 129, "wrong bill", "review", code=1)
+    c("loss", "a", 1, 130, "missing reason", code=1)
+    op = ("--op", "confirm", "loss", "a", 1, 130, "PRIVATE", "verified charge")
+    assert c(*op) == c(*op, other=True)
+    c("resolve", "a", 1, 80, "double settle", code=1)
+    assert "PRIVATE" not in c("summary", "--json")
+    assert "external loss 50c disputed 0c exposure 130c deficit 30c" in c("envelope")
+    assert "net 130c unused 0c" in c("costs", "a", other=True)
+    c("receipt", "a", 1, 130, "original")
+    c("outcome", "a", "shipped", 100, 60, 5, "done")
+    assert "net -$0.30/hr" in c("show", "a")
+    assert s.data("outcomes", "latest", "a", other=True)["total_net_cents"] == "-30"
+    c("backup", "copy")
+    c("doctor", db=s.root / "copy", other=True)
+    c("refund", "a", 1, 40, "credit", other=True)
+    t = s.data("summary")["tasks"][0]
+    assert (t["spent"], t["loss"], t["available"]) == ("80", "10", "10")
+    c("refund", "a", 1, 15, "second credit")
+    assert "settled 75c" in c("costs", "a", other=True)
+    c("refund", "a", 1, 75, "full credit", other=True)
+    c("refund", "a", 1, 1, "too much", code=1)
+    assert "available 100c" in c("envelope")
+    assert s.data("outcomes", "latest", "a")["total_net_cents"] == "100"
+    c("doctor")
+
+
+def wide_losses(s):
+    # Exposure can exceed the largest task balance. Do not wrap a loss to credit.
+    for name in ("a", "b"):
+        s.create(name, budget_cents=MAX)
+        s.ask(name, 1)
+        s.call("approve", name, 1, "reviewed")
+    s.call("envelope", "wide", MAX, "a", "b")
+    for name in ("a", "b"):
+        s.call("incident", name, 1, MAX, "disputed")
+        s.call("loss", name, 1, MAX, "statement", "verified", other=True)
+    expected = f"exposure {2*MAX}c deficit {MAX}c"
+    assert expected in s.call("envelope")
+    assert expected in s.call("envelope", other=True)
+    s.call("refund", "a", 1, MAX, "fully reversed")
+    assert "available 0c" in s.call("envelope")
+    s.call("refund", "b", 1, 1, "partial")
+    assert "available 1c" in s.call("envelope", other=True)
+
+
+def loss_restart(s, lib):
+    s.pair()
+    s.call("approve", "a", 1, "reviewed")
+    s.call("incident", "a", 1, 130, "disputed")
+    op = ("--op", "close", "loss", "a", 1, 130, "invoice", "verified")
+    injection = {} if lib is None else {"LD_PRELOAD": str(lib)}
+    s.call(*op, code=91, extra={**injection, "CENTER_TEST_STOP": "after-dir"})
+    s.call("doctor", other=True)
+    assert s.call(*op, other=True) == s.call(*op)
+    assert "exposure 130c deficit 30c" in s.call("envelope")
+    assert len(s.data("summary")["tasks"][0]["history"]) == 4
+
+
 def race(s):
     s.pair()
     jobs = [sp.Popen([exe, "approve", name, "1", "yes"], env={"CENTER_DIR": str(s.db)},
@@ -452,6 +591,21 @@ def race(s):
 def desk(s):
     s.pair()
     assert s.call("desk", stdin="r a 1\n\nr\n\nq\n").count("Deferred") == 2
+    desk_change(s, lambda: s.call("approve", "b", 1, "other", other=True), b"balance changed")
+    assert len(s.data("inbox", "--needs", "approval")["rows"]) == 1
+    s.call("desk", stdin="i\nr a 1\nREJECT\nexceeds cap\nq\n")
+    assert not s.data("inbox", "--needs", "approval")["rows"]
+
+
+def desk_enrollment(s):
+    s.create("a")
+    s.create("b")
+    s.ask("a")
+    desk_change(s, lambda: s.call("envelope", "team", 100, "a", "b", other=True), b"funding changed")
+    assert len(s.data("inbox", "--needs", "approval")["rows"]) == 1
+
+
+def desk_change(s, mutate, error):
     with sp.Popen([s.first, "desk"], env={"CENTER_DIR": str(s.db), "COLUMNS": "80",
                   "NO_COLOR": "1"}, stdin=sp.PIPE, stdout=sp.PIPE) as p:
         p.stdin.write(b"r a 1\n")
@@ -463,11 +617,8 @@ def desk(s):
             assert part, out
             out += part
         assert b"brief.md" in out and b"write" in out and b"70" in out
-        s.call("approve", "b", 1, "other", other=True)
-        assert b"balance changed" in p.communicate(b"APPROVE\nyes\nq\n", timeout=5)[0]
-    assert len(s.data("inbox", "--needs", "approval")["rows"]) == 1
-    s.call("desk", stdin="i\nr a 1\nREJECT\nexceeds cap\nq\n")
-    assert not s.data("inbox", "--needs", "approval")["rows"]
+        mutate()
+        assert error in p.communicate(b"APPROVE\nyes\nq\n", timeout=5)[0]
 
 
 def crash(s, lib, point, parent, nth=1):
@@ -477,7 +628,8 @@ def crash(s, lib, point, parent, nth=1):
         cmd = ("envelope", "group", 100, "a", "b")
     else:
         s.pair()
-        cmd = ("--op", "reserve", "--at", 1, "--balance", 100, "approve", "a", 1, "ok")
+        stamp = s.data("summary")["tasks"][0]["funding"]
+        cmd = ("--funding", stamp, "--op", "reserve", "--at", 1, "--balance", 100, "approve", "a", 1, "ok")
     # An emulator launcher injects its guest shim itself, after host startup.
     injection = {} if lib is None else {"LD_PRELOAD": str(lib)}
     s.call(*cmd, extra={**injection, "CENTER_TEST_STOP": point, "CENTER_TEST_NTH": str(nth)}, code=91)
@@ -516,12 +668,14 @@ if __name__ == "__main__":
             def fresh(name):
                 return Store(Path(tmp) / f"{i}-{name}", exe, BINS[1-i])
             for test in (decisions, recovery, damage, privacy, malformed, race, desk,
-                         enrollment, rollback, migrate_marked):
+                         enrollment, rollback, migrate_marked, cohort_integrity,
+                         funding_review, reviewed_loss, external_losses, wide_losses, desk_enrollment):
                 test(fresh(test.__name__))
+            loss_restart(fresh("loss-restart"), lib)
             interrupted_damage(fresh("interrupted-damage"), lib)
             for point in ("before-file", "after-file", "before-dir", "after-dir"):
                 for nth in (1,2,3):
                     crash(fresh(point+"reserve"+str(nth)), lib, point, False, nth)
                 for nth in (1,2,3,4):
                     crash(fresh(point + str(nth)), lib, point, True, nth)
-            print(exe.name, "decisions, recovery, privacy, sibling race, desk, rollback, 31 interruptions passed")
+            print(exe.name, "decisions, recovery, privacy, sibling race, desk, cohort integrity, funding, loss recovery, rollback, 32 interruptions passed")

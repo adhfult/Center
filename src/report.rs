@@ -25,11 +25,17 @@ pub fn summary(task: &Task, state: &State) -> String {
         status,
         task.spec.goal,
         money(task.spec.budget_cents),
-        money(state.spent),
+        money(state.spent + state.loss),
         money(state.held),
         money(state.available(task)),
         state.pending.len()
     );
+    if state.loss > 0 {
+        write!(s, "   includes external loss {}", money(state.loss)).unwrap();
+    }
+    if !state.incidents.is_empty() {
+        s.push_str("   charge disputed");
+    }
     if let Some(o) = &state.outcome {
         let o = if o.status == Status::Shipped {
             task.history
@@ -45,7 +51,7 @@ pub fn summary(task: &Task, state: &State) -> String {
         let rate = if o.minutes == 0 {
             "n/a".into()
         } else {
-            let n = (i128::from(o.revenue_cents) - i128::from(state.spent)) * 60;
+            let n = (i128::from(o.revenue_cents) - i128::from(state.spent + state.loss)) * 60;
             let d = i128::from(o.minutes);
             money((n + n.signum() * (d / 2)) / d)
         };

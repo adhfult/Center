@@ -279,6 +279,9 @@ pub struct State {
     pub limit: Option<u64>,
     pub rule: String,
     pub spent: u64,
+    pub loss: u64,
+    pub losses: BTreeMap<usize, u64>,
+    pub funding: String,
     pub held: u64,
     pub pending: BTreeMap<usize, Request>,
     pub holds: BTreeMap<usize, u64>,
@@ -372,7 +375,12 @@ impl State {
         self.remaining(task).min(self.limit.unwrap_or(u64::MAX))
     }
     pub fn remaining(&self, task: &Task) -> u64 {
-        task.spec.budget_cents - self.spent - self.held
+        if !self.incidents.is_empty() {
+            return 0;
+        }
+        task.spec
+            .budget_cents
+            .saturating_sub(self.spent + self.held + self.loss)
     }
 
     fn decide(&mut self, task: &Task, id: usize, r: &Request, approved: bool) -> Result<Verdict> {

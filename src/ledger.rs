@@ -25,7 +25,7 @@ pub struct Pending {
     body: String,
 }
 
-fn digest(raw: &[u8]) -> String {
+pub fn digest(raw: &[u8]) -> String {
     format!("{:x}", Sha256::digest(raw))
 }
 

@@ -109,7 +109,7 @@ Review     inbox [--needs N,N] [--sort oldest|newest] [--task ID] [--permission 
 Intake     init [--template TEMPLATE ID | --json INPUT] NEW_DIR
            validate TASK.json SKILL.json ...    pack diff OLD NEW
            pack import FILE NEW_DIR    repeat ID NEW_ID NEW_DIR
-Receipts   [--op KEY] [--at REVISION] [--balance CENTS] EVENT ...    inspect ID
+Receipts   [--op KEY] [--at REVISION] [--balance CENTS] [--funding HASH] EVENT ...    inspect ID
            expire|supersede ID REQUEST REASON
 Evidence   proof ID source|quote|artifact|claim|check|decision|waive|correct|flag|resolve_flag ...
            verify ID [--strict] [--json]
@@ -118,6 +118,7 @@ Accounts   costs ID [UNITS UNIT_CENTS]    envelope [NAME CAP_CENTS TASK ...]
            envelope-checked NAME CAP_CENTS ID:REVISION:HELD:SPENT:CAP ...
            envelope-status [--json]
            incident|resolve|receipt|refund ID REQUEST CENTS DETAIL
+           loss ID REQUEST ACTUAL_CENTS EVIDENCE REASON
            usage ID REQUEST INPUT_TOKENS OUTPUT_TOKENS COMPUTE_MS PRICE_VERSION MICROCENTS
 Insights   evaluate CASES RESULTS [--json]    outcomes ship|7d|30d|latest ID ... [--json]
            observe ID POINT REVENUE_CENTS DIRECT_CENTS MINUTES|? DAYS STARS FEEDBACK
@@ -143,6 +144,7 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
     let mut key = None;
     let mut rev = None;
     let mut balance = None;
+    let mut stamp = None;
     while let [flag, v, rest @ ..] = a {
         match flag.as_str() {
             "--op" if key.is_none() => {
@@ -150,6 +152,7 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
                 key = Some(v.as_str());
             }
             "--at" if rev.is_none() => rev = Some(v.parse::<usize>()?),
+            "--funding" if stamp.is_none() => stamp = Some(v.as_str()),
             "--balance" if balance.is_none() => balance = Some(v.parse::<u64>()?),
             _ => break,
         }
@@ -172,6 +175,7 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
                     | "supersede"
                     | "usage"
                     | "incident"
+                    | "loss"
                     | "resolve"
                     | "refund"
                     | "receipt"
@@ -276,8 +280,9 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
                 state.pending.contains_key(&number.parse::<usize>()?),
                 "request is not pending"
             );
+            let (stamp, source) = budget::funding(&store, &task)?;
             format!(
-                "Revision {} available {} cents\n{}\n{}",
+                "Revision {} available {} cents\n{source}\n--funding {stamp}\n{}\n{}",
                 task.history.len(),
                 state.available(&task),
                 task.spec.goal,
@@ -290,7 +295,7 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
         _ => {
             let op = match verb {
                 "proof" => proof::command(&task, a)?,
-                "expire" | "supersede" | "usage" | "incident" | "resolve" | "refund"
+                "expire" | "supersede" | "usage" | "incident" | "resolve" | "loss" | "refund"
                 | "receipt" | "observe" | "stop" => Op::Record {
                     kind: verb.into(),
                     args: tail.to_vec(),
@@ -322,6 +327,17 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
             }
             if let Some(n) = rev {
                 ensure!(n == task.history.len(), "stale revision, review again");
+            }
+            if let Some(expected) = stamp {
+                ensure!(
+                    budget::funding(&store, &task)?.0 == expected,
+                    "funding changed, review again"
+                );
+            } else if state.limit.is_some()
+                && (rev.is_some() || balance.is_some())
+                && matches!(&op, Op::Approve { .. } | Op::Reject { .. })
+            {
+                bail!("shared budget requires --funding, review again");
             }
             if matches!(&op, Op::Request(r) if r.ceiling_cents > 0)
                 || matches!(&op, Op::Approve {id,..} if state.pending.get(id).is_some_and(|r| r.ceiling_cents>0))

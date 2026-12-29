@@ -34,7 +34,7 @@ Run these commands individually. A pending request returns exit code 2. Preview 
 | `f draft` | Literal search |
 | `q` | Quit |
 
-Type uppercase `APPROVE` or `REJECT` followed by a nonempty reason. Enter alone defers. While the prompt waits, the store lock is released. A changed task revision or changed effective balance stops the decision. Use `r` to review again. Output uses no color or cursor escape codes. Long targets wrap in the terminal and appear in full as quoted text.
+Type uppercase `APPROVE` or `REJECT` followed by a nonempty reason. Enter alone defers. While the prompt waits, the store lock is released. Center checks the reviewed task, its funding source and all shared members again under lock. Changing a sibling or enrolling an independent task stops the decision even if the available amount stays the same. Use `r` to review again. Output uses no color or cursor escape codes. Long targets wrap in the terminal and appear in full as quoted text.
 
 ```sh
 center inbox --task brief --needs approval --permission write --min-age 60 --min-cents 5 --max-cents 90 --json
@@ -43,25 +43,37 @@ center verify brief --json
 center inspect brief
 ```
 
-The inbox returns one row per pending decision or hold. It also flags failed checks and tasks waiting for evidence. A ready row is a cue to check `verify --strict`. Waivers count as outstanding in the inbox. `--min-age` is in seconds. The ceiling filters are inclusive. A partial scan sets `incomplete`, names invalid records and returns exit 1. Never infer that an incomplete queue is empty. The version 1 review JSON contract uses decimal strings for amounts, independent of on-disk task version. Search matches case-sensitive literal text or a task ID. Labels select the exact legacy evidence reference or public source key. Only public captures are searchable among linked proof records. Legacy text, including feedback, has no sensitivity marker and remains searchable locally. Use `log` for private review.
+The inbox returns one row per pending decision or hold. It also flags failed checks and tasks waiting for evidence. The `review_support` row asks the operator to recheck stale advisory evidence even on a shipped task. A ready row is a cue to check `verify --strict`. Waivers count as outstanding in the inbox. `--min-age` is in seconds. The ceiling filters are inclusive. A partial scan sets `incomplete`, names invalid records and returns exit 1. Never infer that an incomplete queue is empty. The version 1 review JSON contract uses decimal strings for amounts, independent of on-disk task version. Search matches case-sensitive literal text or a task ID. Labels select the exact legacy evidence reference or public source key. Only public captures are searchable among linked proof records. Legacy text, including feedback, has no sensitivity marker and remains searchable locally. Use `log` for private review.
 
 ## Receipts and revisions
 
-Prefix an event command with `--op KEY` for a task-scoped retry identifier. A replay with the same parsed action returns the original receipt and exit status, even if `--at REVISION` or `--balance CENTS` has since changed. Changing an argument under that key fails. A pending request receipt always describes that original submission. Use `show` to see whether the request is still pending. Omitted keys become reserved `event-N` IDs. Specify keys on the first attempt if a response could be lost. After an ambiguous unkeyed write, inspect the log before submitting anything else.
+Prefix an event command with `--op KEY` for a task-scoped retry identifier. A replay with the same parsed action returns the original receipt and exit status, even if the revision, balance or funding context has since changed. Changing an argument under that key fails. A pending request receipt always describes that original submission. Use `show` to see whether the request is still pending. Omitted keys become reserved `event-N` IDs. Specify keys on the first attempt if a response could be lost. After an ambiguous unkeyed write, inspect the log before submitting anything else.
 
-`--at` requires the stated number of events. `--balance` checks the minimum of the remaining task and envelope budgets. These options apply to task events only. On a scope change, record `supersede ID REQUEST REASON` and submit a new request. `expire ID REQUEST REASON` explicitly closes abandoned proposals. Neither releases a reservation. The clock alone cannot invalidate or free a recorded decision.
+`--at` requires the stated number of events. `--balance` checks the minimum of the remaining task and envelope budgets. These options apply to task events only.
+
+For an approval or rejection, open `center review-row ID REQUEST` first. Review the target and the funding line, then pass its exact `--funding HASH` alongside `--at` and `--balance`. The dashboard and desk do this for you. The same value appears as `tasks[].funding` in `summary --json`. The versioned fingerprint covers the task file, including each request. For a shared budget it also covers the pool name, cap, membership and every committed member file. An unrelated change in the pool may require another review. A mismatch leaves the proposal pending. For grouped tasks Center requires the fingerprint when either numeric guard accompanies a decision. A direct unguarded CLI decision deliberately accepts current state. The fingerprint is a check against stale views, never an authorization credential.
+
+On a scope change, record `supersede ID REQUEST REASON` and submit a new request. `expire ID REQUEST REASON` explicitly closes abandoned proposals. Neither releases a reservation. The clock alone cannot invalidate or free a recorded decision.
 
 ## Cost reconciliation
 
 - `costs brief` displays settled, reserved, pending demand and effective free cents. Pending proposals can sum to more than the cap. Advisory levels use (settled + reserved) / task cap at 50%, 80% and 100%. A zero cap is exhausted. `costs brief 2 20` projects two more units at 20¢ each. Only a new policy decision can authorize them.
 - `usage brief 1 120 34 450 local-v1 41500000` records input tokens, output tokens, compute milliseconds, pricing version and 41.5¢. One annotation per authorized request. Divide by 1,000,000 and round up for comparison with the ceiling. This entry never debits funds. Reconcile against the actual bill in cents, for example `settle brief 1 42`. Use zero only after confirming cancellation. Holds older than 24 hours prompt review.
 - `refund brief 1 5 "Correction"` reduces the settled amount by 5¢. `receipt brief 1 37 "Invoice 7"` records a reference matching the current net. It cannot create another settlement.
-- If a 70¢ hold receives a reported charge of 75¢, record `incident brief 1 75 "Disputed"`. The hold stays in place and the task freezes further paid decisions. `resolve brief 1 70 "Corrected invoice"` settles only a corrected amount within the original ceiling. An unresolved overrun remains explicit. The ledger cannot enforce external billing.
+- If a 70¢ hold receives a reported charge of 75¢, record `incident brief 1 75 "Disputed"`. The hold stays in place. Center freezes further paid work on the task and every sibling until all disputes are resolved. `resolve brief 1 70 "Corrected invoice"` settles a correction within the original ceiling.
 - Create an immutable group with `envelope week52 100 first second` for existing v2 tasks. Each task retains its own cap. A paid approval must fit both. `envelope` lists balances. Week names are operator labels. Start a fresh group with fresh tasks for another period. Midnight never releases funds, and children cannot be moved into another week. Keep groups small because a balance lookup replays every sibling.
+
+### Confirm an external loss
+
+If the provider confirms the full disputed 75¢, use `center --op bill7 loss brief 1 75 "Invoice 7" "Reviewed statement with provider"`. Supply the exact reported amount, supporting reference and reason. This records the original authorized 70¢ and a separate 5¢ external loss. It never raises the ceiling, initiates payment or verifies the reference. Keep sensitive billing details outside Center. Older clients that predate the `loss` event cannot replay tasks containing it. Update both engines before use.
+
+- `costs ID` and `envelope` show disputed amounts, net external loss and any deficit. Exposure counts confirmed costs plus undisputed holds plus disputed charges, replacing each corresponding hold. On a 70¢ cap this example leaves a 5¢ deficit and zero available. A confirmed loss consumes remaining capacity on both the task and its group. Each task supports total confirmed costs plus holds up to 18,446,744,073,709,551,615¢. A larger reconciliation fails and leaves the dispute open.
+- A `refund` applies to that request's excess first. A 3¢ credit here leaves 70¢ authorized plus a 2¢ loss. A further 72¢ credit restores the full balance. The original approval and charge remain visible in history.
+- `summary --json` keeps the authorized net in `spent` and excess in `loss` as decimal cents. Add them for total cost. Human-readable spend and `outcomes` already include both. All outcome checkpoints validate the requested tasks and their shared siblings. An inconsistent group prevents its totals from appearing. Healthy unrelated groups remain readable unless the ledger itself is invalid.
 
 ### Confirm the starting balance
 
-Before enrolling existing work, review `center summary --json`. Check that each task is outside any current group. For each member note its event count and its held, settled and maximum amounts in cents. To bind a decision to that exact view, pass one `ID:REVISION:HELD:SPENT:CAP` argument per member. Use plain decimal integers without leading zeroes.
+Before enrolling existing work, review `center summary --json`. Check that each task is outside any current group and has no disputed charges. Include any `loss` in your capacity calculation. For each member note its event count, held amount, total paid (`spent` plus `loss`) and maximum amount in cents. To bind a decision to that exact view, pass one `ID:REVISION:HELD:SPENT:CAP` argument per member. Use plain decimal integers without leading zeroes.
 
 ```sh
 center envelope-checked week52 100 first:3:0:15:100 second:2:40:0:100

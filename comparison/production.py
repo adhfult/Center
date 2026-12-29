@@ -106,6 +106,8 @@ def expected(case):
     skilled = set(pack["permissions"]) if "item" in pack["tools"] else set()
     spend = "spend" in allowed & skilled
     available = spec["budget_cents"] - case["spent"] - case["held"]
+    if case["incident"]:
+        available = 0
     if case["limit"] is not None:
         available = min(available, case["limit"])
     maximum = pack.get("metadata", {}).get("max_cost_cents", MAX)
