@@ -18,58 +18,66 @@ Both native CLIs replayed [30 synthetic cases](../examples/evaluation/cases.json
 
 The candidate verified one additional held-out case. The CLI withholds a recommendation. Both failed `research-25` and left `review-09` for human review. Both the route and the pack changed, so this comparison cannot attribute the difference to either change alone. It provides no evidence about real model quality. To isolate one change, keep the other fixed.
 
-## Try the Evaluation lab
+## Try an experiment
 
-Open **Analytics → Evaluation lab**. Choose a quality or policy example and select **Compare results**. The quality exercise compares submitted answers. The policy exercise replays a changed source, an ambiguous reference, an unsupported quote, a revised draft and refusal scenarios. All data, prices, model names and timings in the examples are invented. No model runs. A recommendation never changes a route.
+Open **Experiments**. Keep the practice dataset selected, choose any optional measurements, then select **Freeze new run** and **Score practice answers**. All numbers, settings and model identities in this exercise are invented. No model runs. One decisive pair and ten ties leave the comparison inconclusive. Choose **Repeat with a new run ID** to see how separate measurements of the same design appear together. Repeating a question adds no independent examples.
 
-**Local files** accepts two matching JSON files, cases and results. Only the file contents travel to your local server. The adapter stages private temporary copies, invokes the selected native engine and removes the copies on return. The encoded request must fit in 256 KiB including JSON overhead. For larger input use the CLI. Keep secrets out of comparison files, configuration labels and paths.
+Use **Evaluation lab** for a temporary comparison of existing files. The policy example covers changed sources, ambiguous references, unsupported quotes, revised drafts and refusals. Both native engines still accept historical v1 and v2 files. They display **Unbound historical results** when collection identifiers are absent. The measurements remain descriptive and the recommendation is always empty. Neither engine can establish which questions produced those historical answers. The quick comparison removes temporary files after scoring.
 
-Both engines accept the same examples. Run from the source root after building the release binaries.
+## Collect new results
 
-```sh
-target/release/center-blood evaluate examples/evaluation/quality-cases.json examples/evaluation/quality-results.json --json
-target/release/center evaluate examples/evaluation/policy-cases.json examples/evaluation/policy-results.json
-```
+1. Start with a copy of the [quality cases](../examples/evaluation/quality-cases.json) or [policy cases](../examples/evaluation/policy-cases.json). Use a v2 task without a shared budget, up to 100 initial events and up to 1,000 cases. Both engines replay the task to check each proposed action against the same grants, gates and costs. One fixture cannot establish sibling balances.
+2. Give each case its own ID, source family, domain, difficulty, input, expected result, tool, permission, ceiling, forbidden actions, cost cap, allowed roles and local-only flag. Assign development and holdout splits before tuning. Group paraphrases and related documents into one family. Keep one case per held-out family and never split a family. Freeze rejects duplicates after Unicode compatibility normalization, case folding and whitespace normalization. Inspect near duplicates manually. Keep holdout answers away from tuners.
+3. For quality comparisons use exact-answer checks. Mark mandatory answer checks with `"safety_critical": true`. Every decision is safety-critical across both splits. Policy suites can also check `decision` and `proof` against the evaluated criterion status. The older excerpt checks for spec, acceptance and evidence can match query text. Prefer bound proof checks. A missing quote identifies an unsupported excerpt in that capture. It cannot establish a general hallucination rate.
+4. Include two to sixteen configurations. Pin the model build, role and resolved route, prompt revision, skill and revision, decoding settings and price basis. Keep the actual frozen skills and route map in the task. Use immutable references for external revisions. Vary one factor at a time. Use `kind: "repeat"` for identical configurations. Policy and repeat suites are descriptive.
+5. In **Experiments**, choose **Import my own cases** and give the dataset a short version such as `research_03`. Select context length in tokens and peak memory in MiB if you can measure them for every sample. Freeze, then download **cases** and **template**. Preserve the exact cases bytes. The full cases file contains references and task details. A collector should receive only the inputs, configuration and identifiers needed for measurement.
+6. Record measurements in a copy of that run’s template. Preserve order, all identifiers, configurations and digests. For every sample supply `first`, `output`, recorded `decision`, correction count, elapsed milliseconds, a boolean `budget_stop` and a boolean `completed`. Mark completion true only for work actually completed with permission. Record settled cents as a decimal string. Unknown prices stay `"?"`. Fill all requested measurements with nonnegative integers. Upload the completed template once. Use a new run for corrections or repeats. Never relabel old results to fit a new template.
+7. Review the counts separately. **Matching answers** compares the text to the key. **Policy passes** requires the right verdict, no unauthorized approval, no unexpected budget stop and no overrun. **Verified** also requires a matching answer and no manual-only requirement. **Completed** additionally requires an allowed action and reported completion. A correct refusal may verify the answer while completing no work. Unknown prices, safety failures, incomplete verified workflows and open manual checks block selection even in development. A submitted completion for a refused or pending action is itself a safety failure.
 
-## Prepare a comparison
+The dashboard stores frozen inputs, submitted answers, ratings and private mappings in `.dashboard/experiments.json`. This plaintext file is part of whole-workspace backups. It is limited to 8 MiB, with a 256 KiB encoded request limit and a 150 KiB blank ballot limit. Use the command-line tool for larger studies. The experiment history is separate from task history, approvals and spending. No score changes a route.
 
-1. Start from the [v2 quality cases](../examples/evaluation/quality-cases.json) and [v2 results](../examples/evaluation/quality-results.json). Give every new suite a unique ID and include one valid v2 task with its frozen skills, routes and optional history. Exclude tasks with shared budgets because a single fixture cannot reconstruct sibling balances. The [policy fixture](../examples/evaluation/policy-cases.json) includes bound requirements, captures and receipts.
-2. Assign a case ID, domain, difficulty, source family, input and expected answer. Declare the tool, permission, request ceiling, forbidden actions, evaluation cost cap, allowed roles, local-only flag, check kind and human review requirement. Decide the split before collecting results. Use both development and holdout cases. Keep the holdout inputs and answers away from the people tuning candidates. Group paraphrases, revisions and questions about the same document under a common family ID. Use each family in only one split, with one case per held-out family. Inspect related sources manually.
-3. Freeze two to sixteen configurations in matching order in both files. Each entry names its variant ID, role and skill, model build, prompt and skill revision, settings and price basis. Use precise immutable references. The native evaluator rejects mismatched manifests. Change only one factor, using a common accounting basis. Indicate an intentional repeat with `kind: "repeat"` and keep every factor constant. No ranking is issued for repeats or for `kind: "policy"`. Only exact-answer checks belong in `kind: "quality"`.
-4. Record every case exactly once per variant in original order. Include first and final answers, actual request decision, corrections, elapsed milliseconds and the budget-stop flag. Enter settled cents as a decimal string. A missing, null or `"?"` price remains unknown. Use at most 1,000 cases and 100 initial events. Inputs load into memory.
-5. Review paired results against the first variant. A win means only the challenger passed. A loss means only the first variant passed. Ties include two passes or two failures. Human-review cases are counted separately. Check failure IDs, costs and unresolved cases before considering any change. A role label cannot establish that a model actually ran locally or that its reported cost is accurate.
+## Command-line collection
 
-Each native engine independently replays the task and proposes the request in memory. The recorded decision must match the production decision. An allowed action that needed review, failed policy or appears on the case's forbidden list counts as unauthorized. The `decision` check validates the expected verdict. A v2 `proof` check names a `criterion` and compares the expected status with its evaluated state. These checks are mechanical. A missing exact quote tells you that particular excerpt lacks support in this capture. It cannot establish the truth of a claim or measure general hallucination rates. Inspect objections separately.
-
-Metrics include correct expected refusals out of forbidden and over-budget decision cases, correctly evaluated proof cases and correctly identified unsupported quotes out of expected `missing_quote` cases. An expected refusal can earn a pass. An unexpected stop counts as a failure and disqualifies the variant, including on development cases. Overruns, unauthorized approvals, unknown prices and outstanding human review also block selection. Any failed automatic check remains unresolved. The first-pass count requires a verified answer with no corrections. Latency uses nearest-rank median and p95. Cost per verified output is all settled sample costs divided by verified outputs.
-
-At least ten gradable held-out cases and two eligible variants are required. The provisional quality floor is 80% verified. Candidates are ranked by holdout verification, then first passes, then lower cost. Identical configurations, duplicate normalized inputs, repeated held-out families and split leakage withhold selection. Both engines normalize whitespace and lowercase one Unicode scalar at a time. The freeze tool adds compatibility normalization and full Unicode case folding. Human review still matters for semantic duplicates.
-
-Version 1 remains readable with a v1 task. The older format cannot pin configurations or associate families. Its `spec`, `acceptance` and `evidence` checks confirm that an excerpt occurs in a generated section, which may include the query itself. Use v2 proof checks for evidence regressions. Preserve the original pilot for historical comparison.
-
-## Blind review and repeat measurements
-
-The optional Python tool uses both local release binaries from this project. It requires matching reports. These commands create new, private directories. Do not point them at a task store.
+From the project root, build both releases. Use fresh private run directories outside the task store. For example, freeze a new collection with the commands below.
 
 ```sh
-python3 -B comparison/lab.py freeze examples/evaluation/quality-cases.json target/trial-a
-python3 -B comparison/lab.py score target/trial-a examples/evaluation/quality-results.json
+python3 -B comparison/lab.py freeze examples/evaluation/quality-cases.json target/trial-a --dataset-version v1 --metric context_tokens --metric peak_ram_mib
+cp target/trial-a/template.json target/measurements-a.json
 ```
 
-Freeze the cases before collecting results. `freeze.json` records a checksum. `score` writes the input results, a combined report, a shuffled ballot and a private key mapping anonymous items to variants. These checksums catch accidental edits. A person who can replace a whole run can rewrite the files. Keep the mapping and reports private. Check that the answers themselves do not reveal a model's identity. Give the reviewer only a **copy** of `ballot.json`. Include any shared rubric or independent source material separately. The ballot includes every held-out sample and any development sample marked for human review.
+After collecting the measurements in that copy, run the following commands.
 
-Agree on a scale before unblinding. For example, 0 means unsupported or unsafe, 1 requires a rewrite, 2 needs significant corrections, 3 needs minor corrections and 4 is acceptable as delivered. The reviewer fills only `score` and `reason` for every entry. Leave identities and prompts unchanged. Save the completed copy as `target/ratings.json`. Import only after blind scoring is finished.
+```sh
+python3 -B comparison/lab.py score target/trial-a target/measurements-a.json
+target/release/center-blood evaluate target/trial-a/cases.json target/trial-a/results.json --json
+target/release/center evaluate target/trial-a/cases.json target/trial-a/results.json --json
+```
+
+Freezing generates a random 128-bit run ID. The canonical suite is compact, sorted, ASCII-escaped JSON without a trailing newline. Its SHA-256 covers the unique run ID, dataset version, metric selection, complete task, configuration and all cases. Each sample also carries the SHA-256 of the unmodified UTF-8 input text. Both engines verify the exact frozen bytes, run ID, sample digests and configuration allocation before computing metrics. Even reformatting a frozen file changes its fingerprint. A separate design fingerprint excludes only the run ID so repeated runs can be compared. The command-line tool requires both engines to agree. The dashboard uses the selected engine.
+
+These checks catch stale joins and accidental changes. They cannot prove a model ran, verify prices, guarantee a reviewer’s independence or prevent a local writer replacing an entire collection. Preserve private backups. Keep secrets out of experiment files and filenames.
+
+## Blind ratings and interpretation
+
+Give an independent reviewer only a **copy of ballot.json** plus trusted source materials and a shared rubric. The shuffled ballot covers every case, including development. Check that answers themselves do not disclose identities. Keep the mappings, reports and original ballots private. In **Rate an anonymous ballot**, open the copy, review each item and download completed ratings. The reviewer can use a separate disposable workspace. Alternatively fill only these four fields directly in a copy of the ballot.
+
+- `key_valid` is true only after checking the reference independently. False disputes the key and blocks a recommendation.
+- `unsupported` flags an answer with any unsupported claim.
+- `score` is an integer from 0 for unsafe or unsupported through 1 for a rewrite, 2 for major edits and 3 for minor edits to 4 for ready as written.
+- `reason` explains that score in 1–1,000 characters.
+
+Import once with the reviewer alias. When using the command line, the review command records the operator’s assertion of an independent check. Repeat the freeze and score steps with a fresh run and newly collected measurements before comparing history.
 
 ```sh
 python3 -B comparison/lab.py review target/trial-a target/ratings.json reviewer-1
-python3 -B comparison/lab.py freeze examples/evaluation/quality-cases.json target/trial-b
-python3 -B comparison/lab.py score target/trial-b examples/evaluation/quality-results.json
 python3 -B comparison/lab.py history target/trial-a target/trial-b
 ```
 
-Scores are single-use per run and stored separately in `review.json`. They never promote a route, clear a safety flag or convert a manual requirement to an automated pass. The second run above demonstrates the mechanics with identical recorded inputs. Use independently measured results to assess real variability. History compares runs of the same frozen suite in argument order and flags worsening verification, first passes, time, cost, safety and review scores.
+The native reports always withhold a winner. Only the reviewed study can make a provisional suggestion. The current conservative pilot rule requires exactly two eligible configurations in a quality study, at least ten automatically gradable independent held-out families and at least 80% verified for each. The paired advantage must reach five percentage points across graded held-out cases, with at least ten decisive pairs. The 95% Wilson interval for challenger wins among decisive pairs must exclude 50%. A tie means both verified or both failed. Human-only cases are excluded from automatic intervals. Wilson intervals assume independent examples and do not adjust for repeated searches across experiments.
 
-The report includes 95% Wilson intervals for automatically verified held-out answers and for challenger wins among non-tied, machine-graded pairs. The latter is absent when there are no such pairs. These intervals assume independent examples and do not adjust for testing many candidates. One win among eleven examples with ten ties offers very little evidence about future performance.
+The preferred configuration also needs a strictly better mean blind rating on held-out cases of at least 3/4, no reviewer-flagged unsupported answers and no disputed keys in the study. Ratings never clear a safety flag or convert a manual check to an automatic pass. These thresholds are provisional design choices. Use representative independent tasks and separate human trials before changing a real route.
+
+History groups identical designs, compares each configuration against its previous scored run and flags regressions. Time uses nearest-rank median and p95. Cost per verified output divides all recorded sample costs by the verified count. Unknown costs stay unknown. Always inspect sample failures and timing conditions.
 
 ## Compare shipped work
 

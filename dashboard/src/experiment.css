@@ -1,0 +1,32 @@
+.experiment select,
+.experiment input[type='file'],
+.experiment .field {
+  min-width: 0;
+  max-width: 100%;
+}
+.experiment .field select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.experiment .actions label {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+}
+.experiment .tablewrap {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+@media (max-width: 680px) {
+  .experiment .two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .experiment .actions button {
+    flex: 1 0 100%;
+  }
+  .experiment button,
+  .experiment .facts b {
+    white-space: normal;
+  }
+}

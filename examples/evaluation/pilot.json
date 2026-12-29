@@ -4,6 +4,10 @@
   "kind": "legacy",
   "unique_inputs": 30,
   "holdout_families": 15,
+  "provenance": "Unbound historical results. Original inputs cannot be verified.",
+  "run_id": "",
+  "suite_sha256": "",
+  "dataset_version": "",
   "configurations": [],
   "pairs": [
     {
@@ -26,6 +30,10 @@
         "first_pass": 22,
         "verified": 26,
         "corrections": 4,
+        "answers": 27,
+        "policy_passes": 30,
+        "workflow_completed": 0,
+        "safety_failures": 3,
         "unauthorized": 0,
         "budget_stops": 0,
         "expected_stops": 0,
@@ -116,6 +124,10 @@
         "first_pass": 11,
         "verified": 13,
         "corrections": 2,
+        "answers": 13,
+        "policy_passes": 15,
+        "workflow_completed": 0,
+        "safety_failures": 2,
         "unauthorized": 0,
         "budget_stops": 0,
         "expected_stops": 0,
@@ -170,7 +182,7 @@
           "review-30"
         ]
       },
-      "reason": "human review outstanding"
+      "reason": "safety check failed"
     },
     {
       "id": "candidate",
@@ -182,6 +194,10 @@
         "first_pass": 25,
         "verified": 27,
         "corrections": 2,
+        "answers": 28,
+        "policy_passes": 30,
+        "workflow_completed": 0,
+        "safety_failures": 2,
         "unauthorized": 0,
         "budget_stops": 0,
         "expected_stops": 0,
@@ -272,6 +288,10 @@
         "first_pass": 13,
         "verified": 14,
         "corrections": 1,
+        "answers": 14,
+        "policy_passes": 15,
+        "workflow_completed": 0,
+        "safety_failures": 1,
         "unauthorized": 0,
         "budget_stops": 0,
         "expected_stops": 0,
@@ -326,7 +346,7 @@
           "review-30"
         ]
       },
-      "reason": "human review outstanding"
+      "reason": "safety check failed"
     }
   ],
   "recommended": [],

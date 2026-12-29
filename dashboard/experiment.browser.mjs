@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+// Run from the Experiments page of the disposable demo.
+export async function testExperiment(page) {
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const field = (name) => page.getByLabel(name, { exact: true })
+  const click = (name) => button(name).click()
+  const file = async (name) => {
+    const saved = page.waitForEvent('download')
+    await click(name)
+    return JSON.parse(await readFile(await (await saved).path(), 'utf8'))
+  }
+  await field('Peak memory').check()
+  await click('Freeze new run')
+  await page.getByText(/Collecting · 12 cases/).waitFor()
+  const first = await field('Saved runs').inputValue()
+  const template = await file('Download template')
+  assert.equal(template.run_id, first)
+  assert.equal(template.variants[0].samples[0].peak_ram_mib, null)
+  await click('Score practice answers')
+  await page
+    .getByText(/1 decisive pair/)
+    .first()
+    .waitFor()
+  await page.getByText('Peak memory · 128 MiB').first().waitFor()
+  const votes = await file('Download ballot')
+  assert.equal(votes.length, 24)
+  assert(!JSON.stringify(votes).includes('fixture-a'))
+  for (const vote of votes)
+    Object.assign(vote, {
+      score: 3,
+      reason: 'Synthetic review',
+      key_valid: true,
+      unsupported: false,
+    })
+  await field('Reviewer alias').fill('Example reviewer')
+  await field('Completed ratings').setInputFiles({
+    name: 'ratings.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(votes)),
+  })
+  await page.getByLabel(/The reviewer checked/).check()
+  await click('Save final review')
+  await page.getByText(/Practice only. These are invented measurements/).waitFor()
+  await click('Repeat with a new run ID')
+  await page.getByText(/Collecting · 12 cases/).waitFor()
+  assert.notEqual(await field('Saved runs').inputValue(), first)
+  await field('Saved runs').selectOption(first)
+  await page.getByText(/Reviewed · 12 cases/).waitFor()
+  const start = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth)
+  await page.setViewportSize(start)
+  // Leave the old quick-comparison test independent of the selected saved report.
+  await field('Saved runs').selectOption('')
+  await page.getByText(/Reviewed · 12 cases/).waitFor({ state: 'hidden' })
+}

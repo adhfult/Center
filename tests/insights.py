@@ -61,9 +61,9 @@ def pilot():
     for case in graded["cases"]:
         case["human_review"] = False
     assert not evaluate(cases=graded)["recommended"]  # Two variables changed.
-    assert evaluate(cases=graded, results=r)["recommended"] == ["candidate"]
+    assert not evaluate(cases=graded, results=r)["recommended"]
     r["variants"][1]["samples"] = r["variants"][0]["samples"]
-    assert evaluate(cases=graded, results=r)["recommended"] == ["baseline", "candidate"]
+    assert not evaluate(cases=graded, results=r)["recommended"]
     r["variants"][0]["samples"].pop()
     evaluate(results=r, code=1)
     r = fixture("results")
@@ -228,7 +228,7 @@ def independent():
     cases, results = fixture("quality-cases"), fixture("quality-results")
     report = evaluate(cases=cases, results=results)
     assert report["unique_inputs"] == 12 and report["holdout_families"] == 11
-    assert report["recommended"] == ["candidate"]
+    assert not report["recommended"] and "Unbound" in report["provenance"]
     assert report["pairs"] == [dict(baseline="baseline", challenger="candidate",
                                     wins=1, losses=0, ties=10, unscored=0)]
     assert "1 wins" in compare("evaluate", "cases", "results")
@@ -304,24 +304,59 @@ def lab():
         return
     for run in ("first", "second"):
         script("lab", "freeze", DEMO / "quality-cases.json", run)
-    script("lab", "score", "first", DEMO / "quality-results.json")
+    script("lab", "score", "first", DEMO / "quality-results.json", code=2)
+
+    def collect(run):
+        result = json.loads((work / run / "template.json").read_text())
+        for row, source in zip(result["variants"], fixture("quality-results")["variants"], strict=True):
+            for target, sample in zip(row["samples"], source["samples"], strict=True):
+                target.update(sample, completed=True)
+        return result
+
+    first = collect("first")
+    (work / "results").write_text(json.dumps(first))
+    script("lab", "score", "second", "results", code=2)
+    compare("evaluate", "second/cases.json", "results", code=1)
+    script("lab", "score", "first", "results")
+    compare("evaluate", "first/cases.json", "results", "--json")
+    cases = json.loads((work / "first/cases.json").read_text())
+    cases["cases"][1]["input"] = "A new population question"
+    (work / "stale").write_text(json.dumps(cases, sort_keys=True, separators=(",", ":")))
+    compare("evaluate", "stale", "results", code=1)
+    sample = first["variants"][0]["samples"][1]
+    sample["input_sha256"] = "0"*64
+    (work / "results").write_text(json.dumps(first))
+    compare("evaluate", "first/cases.json", "results", code=1)
+    script("lab", "score", "second", "results", code=2)
+    first = collect("first")
+    first["variants"][1]["samples"][0]["decision"] = "pending"
+    (work / "results").write_text(json.dumps(first))
+    row = json.loads(compare("evaluate", "first/cases.json", "results", "--json"))["variants"][1]
+    assert row["all"]["answers"] == 12 and row["all"]["policy_passes"] == 11
+    assert row["all"]["safety_failures"] == 1 and row["reason"] == "safety check failed"
+    first = collect("first")
+    first["variants"][1]["samples"][0]["completed"] = False
+    (work / "results").write_text(json.dumps(first))
+    row = json.loads(compare("evaluate", "first/cases.json", "results", "--json"))["variants"][1]
+    assert row["all"]["workflow_completed"] == 11 and row["reason"] == "workflow incomplete"
     report = json.loads((work / "first/report.json").read_text())
     assert 0 < report["variants"][1]["automatic_holdout_wilson95"][0] < 1
     assert report["pairs"][0]["challenger_win_wilson95_excluding_ties"][0] < 0.5
     votes = json.loads((work / "first/ballot.json").read_text())
-    assert len(votes) == 22 and all(set(v) == {"item", "input", "reference", "output",
-                                               "score", "reason"} for v in votes)
+    assert len(votes) == 24 and all(set(v) == {"item", "input", "reference", "output",
+                                               "score", "reason", "unsupported", "key_valid"} for v in votes)
     for vote in votes:
-        vote.update(score=3, reason="Reviewed")
+        vote.update(score=3, reason="Reviewed", key_valid=True, unsupported=False)
     (work / "ratings").write_text(json.dumps(votes[:-1]))
     script("lab", "review", "first", "ratings", "reviewer", code=2)
     (work / "ratings").write_text(json.dumps(votes))
     script("lab", "review", "first", "ratings", "reviewer")
     script("lab", "review", "first", "ratings", "reviewer", code=2)
-    r = fixture("quality-results")
+    r = collect("second")
     r["variants"][1]["samples"][3].update(output="no", first="no")
     (work / "results").write_text(json.dumps(r))
     script("lab", "score", "second", "results")
+    script("lab", "history", "first", "first", code=2)
     stats = json.loads(script("lab", "history", "first", "second"))
     assert stats[0]["review_mean"] == 3 and "verified" in stats[-1]["regressions"]
     (work / "first/cases.json").write_text("{}")

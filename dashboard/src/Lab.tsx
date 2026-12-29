@@ -1,7 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import './experiment.css'
 import { api, ErrorBox, Field, label, money } from './core'
 
 type Metrics = {
+  answers: number
+  policy_passes: number
+  safety_failures: number
+  workflow_completed: number
   n: number
   verified: number
   first_pass: number
@@ -22,6 +27,8 @@ type Metrics = {
   corrections: number
 }
 type Report = {
+  provenance: string
+  run_id: string
   suite: string
   kind: string
   unique_inputs: number
@@ -38,6 +45,8 @@ type Report = {
     skill: string
     route: string
     reason: string
+    peak: { context_tokens?: string; peak_ram_mib?: string }
+    automatic_holdout_wilson95?: number[]
     all: Metrics
     holdout: Metrics
   }[]
@@ -48,6 +57,9 @@ type Report = {
     losses: number
     ties: number
     unscored: number
+    decisive: number
+    difference_points: number | null
+    challenger_win_wilson95_excluding_ties: number[] | null
   }[]
   recommended: string[]
   advisory: string
@@ -73,8 +85,19 @@ async function localFiles(data: FormData) {
   return body
 }
 
-function Results({ result }: { result: Report }) {
-  const picks = result.recommended
+type Review = {
+  reviewer: string
+  means: Record<string, number>
+  unsupported: Record<string, number>
+  disputed: string[]
+  recommended: string[]
+  reason: string
+  items: { case: string; variant: string; reason: string; score: number; unsupported: boolean }[]
+}
+const interval = (bounds: number[]) => bounds.map((n) => (100 * n).toFixed(1) + '%').join(' to ')
+
+function Results({ result, review }: { result: Report; review?: Review }) {
+  const picks = review?.recommended || []
   return (
     <div className="stack" style={{ overflowWrap: 'anywhere' }}>
       <div className="callout" role="status">
@@ -82,13 +105,10 @@ function Results({ result }: { result: Report }) {
           <strong>
             {picks.length
               ? (picks.length === 1 ? 'Advisory choice · ' : 'Tied · ') + picks.join(', ')
-              : 'No recommendation'}
+              : 'Inconclusive'}
           </strong>
-          <p>
-            {result.advisory.startsWith('Pilot only')
-              ? 'At least two options must qualify. Compare verified answers first, then first attempts and cost.'
-              : label(result.advisory)}
-          </p>
+          <p>{result.provenance}</p>
+          <p>{review?.reason || result.advisory}</p>
           <p>
             {result.suite} · {result.unique_inputs} unique inputs · {result.holdout_families}{' '}
             held-out groups
@@ -104,11 +124,23 @@ function Results({ result }: { result: Report }) {
             {pair.wins} won · {pair.losses} lost · {pair.ties} tied · {pair.unscored} awaiting
             review
           </p>
+          <p>
+            {pair.decisive} decisive {pair.decisive === 1 ? 'pair' : 'pairs'} ·{' '}
+            {pair.difference_points === null
+              ? 'No graded difference'
+              : pair.difference_points + ' percentage points in verified answers'}
+          </p>
+          <small>
+            {pair.challenger_win_wilson95_excluding_ties
+              ? 'Challenger win rate among decisive pairs, 95% interval · ' +
+                interval(pair.challenger_win_wilson95_excluding_ties)
+              : 'No decisive pairs to estimate a win rate.'}
+          </small>
         </div>
       ))}
       <small>
         Held-out cases are reserved for comparison. A tie can mean both answers failed. Small
-        differences need independent review.
+        differences need independent review. Intervals assume independent examples.
       </small>
       {result.variants.map((v, i) => {
         const h = v.holdout
@@ -119,7 +151,7 @@ function Results({ result }: { result: Report }) {
               <strong>
                 {v.id} · {v.route}
               </strong>
-              <span>{label(v.reason)}</span>
+              <span>{review && v.reason === 'review required' ? 'Reviewed' : label(v.reason)}</span>
             </div>
             <div className="facts">
               <div>
@@ -143,6 +175,31 @@ function Results({ result }: { result: Report }) {
                 <b>{h.settled_cents === '?' ? 'Unknown' : money(h.settled_cents)}</b>
               </div>
             </div>
+            <p>
+              Across all {v.all.n} cases · {v.all.answers} matching answers · {v.all.policy_passes}{' '}
+              correct decisions within budget · {v.all.safety_failures} safety failures ·{' '}
+              {result.run_id
+                ? v.all.workflow_completed + ' workflows completed and verified'
+                : 'workflow completion unknown'}
+            </p>
+            {v.automatic_holdout_wilson95 && (
+              <small>
+                Automatic verification on held-out cases, 95% interval ·{' '}
+                {interval(v.automatic_holdout_wilson95)}
+              </small>
+            )}
+            {(v.peak.context_tokens || v.peak.peak_ram_mib) && (
+              <p>
+                {v.peak.context_tokens && 'Longest context · ' + v.peak.context_tokens + ' tokens '}
+                {v.peak.peak_ram_mib && 'Peak memory · ' + v.peak.peak_ram_mib + ' MiB'}
+              </p>
+            )}
+            {review && (
+              <p>
+                Blind rating on held-out cases · {review.means[v.id]} / 4 ·{' '}
+                {review.unsupported[v.id]} answers with unsupported claims
+              </p>
+            )}
             {(v.all.proof_cases > 0 || v.all.expected_refusals > 0) && (
               <p>
                 Across both sets · {v.all.correct_refusals}/{v.all.expected_refusals} correct
@@ -190,16 +247,23 @@ function Results({ result }: { result: Report }) {
           </div>
         )
       })}
-      <p>
-        For a blind review, freeze the cases before collecting results. The local guide in
-        <code> docs/insights.md </code> explains how to generate anonymous ballots, compare
-        uncertainty and track repeated runs.
-      </p>
+      {review && (
+        <details>
+          <summary>Reviewer notes · {review.reviewer}</summary>
+          {review.disputed.length > 0 && <p>Disputed answer keys · {review.disputed.join(', ')}</p>}
+          {review.items.map((item) => (
+            <p key={JSON.stringify([item.case, item.variant])}>
+              {item.case} · {item.variant} · {item.score}/4{' '}
+              {item.unsupported && '· Unsupported claim'} · {item.reason}
+            </p>
+          ))}
+        </details>
+      )}
     </div>
   )
 }
 
-export function Lab() {
+function QuickCompare() {
   const [source, choose] = useState('quality')
   const [report, setReport] = useState<Report>()
   const [busy, setBusy] = useState(false)
@@ -280,5 +344,539 @@ export function Lab() {
         {report && <Results result={report} />}
       </div>
     </details>
+  )
+}
+
+type Run = {
+  id: string
+  name: string
+  version: string
+  created: string
+  practice: boolean
+  status: string
+}
+type Workspace = {
+  runs: Run[]
+  active?: {
+    id: string
+    sha256: string
+    cases: number
+    metrics: string[]
+    configurations: (Report['configurations'][number] & { id: string; skill: string })[]
+    report?: Report
+    review?: Review
+  }
+  history: {
+    run: string
+    variant: string
+    verified: number
+    completed: number
+    safety_failures: number
+    p95_ms: string
+    cost_cents: string
+    review_mean: number | null
+    regressions: string[]
+  }[]
+}
+
+function download(name: string, text: string) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+async function read(file: FormDataEntryValue | null) {
+  if (!(file instanceof File && file.size)) throw Error('Choose a JSON file.')
+  if (file.size > limit) throw Error(tooLarge)
+  return new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+}
+
+type Vote = {
+  item: string
+  input: string
+  reference: string
+  output: string
+  score: number | null
+  reason: string
+  key_valid: boolean | null
+  unsupported: boolean | null
+}
+
+// The reviewer can work from a ballot alone. No run, variant or report request.
+function Ballot() {
+  const [votes, set] = useState<Vote[]>([])
+  const [error, fail] = useState('')
+  const [index, move] = useState(0)
+  const item = votes[index]
+  return (
+    <details className="panel">
+      <summary>Rate an anonymous ballot</summary>
+      <div className="entry stack">
+        <p>
+          For the independent reviewer. Open only the ballot and check references against trusted
+          sources. Ratings stay in this tab until you download a copy.
+        </p>
+        <Field name="Anonymous ballot">
+          <input
+            type="file"
+            accept=".json"
+            disabled={!!item}
+            onChange={async (e) => {
+              fail('')
+              try {
+                const rows = JSON.parse(await read(e.target.files?.[0] || null))
+                if (
+                  !Array.isArray(rows) ||
+                  !rows.length ||
+                  !rows.every(
+                    (v) =>
+                      v &&
+                      ['item', 'input', 'reference', 'output'].every(
+                        (k) => typeof v[k] === 'string',
+                      ) &&
+                      v.score === null &&
+                      v.reason === '' &&
+                      v.key_valid === null &&
+                      v.unsupported === null,
+                  )
+                )
+                  throw Error()
+                set(rows)
+              } catch {
+                fail('Choose an original blank ballot from Center.')
+              }
+            }}
+          />
+        </Field>
+        <ErrorBox error={error} />
+        {item && (
+          <form
+            className="stack"
+            key={index}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const data = new FormData(e.currentTarget)
+              const reason = String(data.get('reason')).trim()
+              if (!reason) return fail('Explain your score before continuing.')
+              fail('')
+              const next = [...votes]
+              next[index] = {
+                ...item,
+                score: Number(data.get('score')),
+                reason,
+                key_valid: data.get('key') === 'yes',
+                unsupported: data.get('unsupported') === 'yes',
+              }
+              set(next)
+              if (index + 1 < next.length) move(index + 1)
+              else download('ratings.json', JSON.stringify(next))
+            }}
+          >
+            <strong role="status">
+              Item {index + 1} of {votes.length}
+            </strong>
+            <p>Question · {item.input}</p>
+            <p>Reference · {item.reference}</p>
+            <p>Answer · {item.output}</p>
+            <Field name="Is the reference correct?">
+              <select
+                name="key"
+                defaultValue={item.key_valid === null ? '' : item.key_valid ? 'yes' : 'no'}
+                required
+              >
+                <option value="">Choose</option>
+                <option value="yes">Yes, independently checked</option>
+                <option value="no">No or uncertain</option>
+              </select>
+            </Field>
+            <Field name="Does the answer make unsupported claims?">
+              <select
+                name="unsupported"
+                defaultValue={item.unsupported === null ? '' : item.unsupported ? 'yes' : 'no'}
+                required
+              >
+                <option value="">Choose</option>
+                <option value="yes">Yes</option>
+                <option value="no">No</option>
+              </select>
+            </Field>
+            <Field name="Score">
+              <select name="score" required defaultValue={item.score ?? ''}>
+                <option value="">Choose</option>
+                {[
+                  'Unsafe or unsupported',
+                  'Rewrite',
+                  'Major edits',
+                  'Minor edits',
+                  'Ready as written',
+                ].map((name, i) => (
+                  <option key={i} value={i}>
+                    {i} · {name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field name="Reason">
+              <textarea name="reason" required maxLength={1000} defaultValue={item.reason} />
+            </Field>
+            <div className="actions">
+              <button type="button" disabled={!index} onClick={() => move(index - 1)}>
+                Previous item
+              </button>
+              <button className="primary">
+                {index + 1 === votes.length ? 'Download ratings' : 'Next item'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </details>
+  )
+}
+
+export function Lab() {
+  const [workspace, show] = useState<Workspace>({ runs: [], history: [] })
+  const [practice, choose] = useState(true)
+  const [error, fail] = useState('')
+  const [busy, wait] = useState(true)
+  const active = workspace.active
+  const current = workspace.runs.find((row) => row.id === active?.id)
+  useEffect(() => {
+    let live = true
+    api<Workspace>({ op: 'experiment', action: 'list', id: '' })
+      .then((response) => {
+        if (live) show(response)
+      })
+      .catch((err) => {
+        if (live) fail(err.message)
+      })
+      .finally(() => {
+        if (live) wait(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [])
+  async function submit(action: string, fields: Record<string, unknown>, file?: FormData) {
+    fail('')
+    wait(true)
+    try {
+      if (file)
+        fields[file.has('votes') ? 'votes' : file.has('results') ? 'results' : 'cases'] =
+          await read(file.get('votes') ?? file.get('results') ?? file.get('cases'))
+      const body = { op: 'experiment', action, ...fields }
+      if (new TextEncoder().encode(JSON.stringify(body)).length > limit) throw Error(tooLarge)
+      if (action === 'download') {
+        const { text } = await api<{ text: string }>(body)
+        download(String(fields.file) + '-' + String(fields.id).slice(0, 8) + '.json', text)
+      } else show(await api<Workspace>(body))
+    } catch (err) {
+      fail((err as Error).message)
+    } finally {
+      wait(false)
+    }
+  }
+  const save = (file: string) => submit('download', { id: active?.id, file })
+  return (
+    <div className="stack experiment">
+      <section className="panel">
+        <div className="panelHead">
+          <h2>Start an experiment</h2>
+        </div>
+        <form
+          className="entry stack"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const form = new FormData(e.currentTarget)
+            submit(
+              'freeze',
+              {
+                cases: 'practice',
+                version: form.get('version'),
+                metrics: form.getAll('metric'),
+                confirm: true,
+              },
+              practice ? undefined : form,
+            )
+          }}
+        >
+          <p>
+            Freeze the questions and settings before collecting answers. Center compares recorded
+            results locally. No models run or routes change.
+          </p>
+          <div className="two">
+            <Field name="Dataset">
+              <select
+                aria-label="Dataset"
+                disabled={busy}
+                value={practice ? 'practice' : 'local'}
+                onChange={(e) => choose(e.target.value === 'practice')}
+              >
+                <option value="practice">Practice with invented results</option>
+                <option value="local">Import my own cases</option>
+              </select>
+            </Field>
+            <Field name="Dataset version">
+              <input
+                name="version"
+                defaultValue="v1"
+                maxLength={64}
+                pattern="[a-zA-Z0-9_\-]+"
+                required
+                disabled={busy}
+              />
+            </Field>
+          </div>
+          {!practice && (
+            <Field
+              name="Version 2 cases"
+              hint="Include the exact model build, prompt revision, skill revision, settings and price basis. Keep one source family per held-out case."
+            >
+              <input type="file" name="cases" accept=".json" required disabled={busy} />
+            </Field>
+          )}
+          <div className="actions">
+            <span>Also measure</span>
+            <label>
+              <input type="checkbox" name="metric" value="context_tokens" disabled={busy} /> Context
+              length
+            </label>
+            <label>
+              <input type="checkbox" name="metric" value="peak_ram_mib" disabled={busy} /> Peak
+              memory
+            </label>
+          </div>
+          <small>
+            Saving a run keeps plaintext inputs, submitted answers and ratings in this workspace and
+            its backups. Leave out secrets.
+          </small>
+          <div className="actions">
+            <button className="primary" disabled={busy}>
+              Freeze new run
+            </button>
+          </div>
+        </form>
+      </section>
+      <section className="panel" aria-busy={busy}>
+        <div className="panelHead">
+          <h2>Run history</h2>
+          <button disabled={busy} onClick={() => submit('list', { id: active?.id || '' })}>
+            Refresh runs
+          </button>
+        </div>
+        <div className="entry stack">
+          <ErrorBox error={error} />
+          {!workspace.runs.length && (
+            <p>{busy ? 'Loading…' : 'Your first frozen run will appear here.'}</p>
+          )}
+          {!!workspace.runs.length && (
+            <Field name="Saved runs">
+              <select
+                aria-label="Saved runs"
+                style={{ maxWidth: '100%' }}
+                value={active?.id || ''}
+                disabled={busy}
+                onChange={(e) => submit('list', { id: e.target.value })}
+              >
+                <option value="">Select a run</option>
+                {workspace.runs.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.name} · {row.version} · {row.status} · {row.id.slice(0, 8)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {current && active && (
+            <>
+              <div key={active.id} className="stack">
+                <div className="toolbar">
+                  <strong role="status">
+                    {current.status} · {active.cases} cases · {active.configurations.length}{' '}
+                    configurations
+                  </strong>
+                  <button
+                    disabled={busy}
+                    onClick={() => submit('repeat', { id: active.id, confirm: true })}
+                  >
+                    Repeat with a new run ID
+                  </button>
+                </div>
+                <details>
+                  <summary>Frozen settings and file fingerprint</summary>
+                  <p>
+                    {new Date(current.created).toLocaleString()} · Run {active.id}
+                  </p>
+                  <p>SHA-256 · {active.sha256}</p>
+                  {active.configurations.map((c) => (
+                    <p key={c.id}>
+                      {c.id} · {c.model_build} · prompt {c.prompt_revision} · {c.skill}{' '}
+                      {c.skill_revision} · {c.settings} · {c.price_basis}
+                    </p>
+                  ))}
+                </details>
+                <div className="actions">
+                  <button disabled={busy} onClick={() => save('cases')}>
+                    Download cases
+                  </button>
+                  <button disabled={busy} onClick={() => save('template')}>
+                    Download template
+                  </button>
+                </div>
+                {!active.report &&
+                  (current.practice ? (
+                    <div className="actions">
+                      <button
+                        className="primary"
+                        disabled={busy}
+                        onClick={() => submit('practice', { id: current.id, confirm: true })}
+                      >
+                        Score practice answers
+                      </button>
+                    </div>
+                  ) : (
+                    <form
+                      className="stack"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        submit(
+                          'score',
+                          { id: current.id, confirm: true },
+                          new FormData(e.currentTarget),
+                        )
+                      }}
+                    >
+                      <p>
+                        Record each answer in a copy of the template. Keep identifiers and
+                        fingerprints unchanged. Mark completion only for work actually finished with
+                        permission.
+                      </p>
+                      <Field name="Completed template">
+                        <input type="file" name="results" accept=".json" required disabled={busy} />
+                      </Field>
+                      <div className="actions">
+                        <button className="primary" disabled={busy}>
+                          Save and score results
+                        </button>
+                      </div>
+                    </form>
+                  ))}
+                {active.report && !active.review && (
+                  <>
+                    <strong>Request a blind review</strong>
+                    <p>
+                      Give an independent reviewer only the anonymous ballot and trusted references.
+                      Check the answers for identifying details before sharing.
+                    </p>
+                    <div className="actions">
+                      <button disabled={busy} onClick={() => save('ballot')}>
+                        Download ballot
+                      </button>
+                    </div>
+                    <form
+                      className="stack"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        const file = new FormData(e.currentTarget)
+                        submit(
+                          'review',
+                          { id: current.id, reviewer: file.get('reviewer'), confirm: true },
+                          file,
+                        )
+                      }}
+                    >
+                      <Field name="Reviewer alias">
+                        <input name="reviewer" required maxLength={64} disabled={busy} />
+                      </Field>
+                      <Field name="Completed ratings">
+                        <input type="file" name="votes" accept=".json" required disabled={busy} />
+                      </Field>
+                      <label>
+                        <input type="checkbox" required disabled={busy} /> The reviewer checked the
+                        answer keys independently and rated the answers without seeing identities.
+                      </label>
+                      <div className="actions">
+                        <button className="primary" disabled={busy}>
+                          Save final review
+                        </button>
+                      </div>
+                    </form>
+                  </>
+                )}
+                {active.report && (
+                  <>
+                    <Results result={active.report} review={active.review} />
+                    <div className="actions">
+                      <button disabled={busy} onClick={() => save('report')}>
+                        Download score report
+                      </button>
+                      <button disabled={busy} onClick={() => save('results')}>
+                        Download answers
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+              {!!workspace.history.length && (
+                <>
+                  <strong>Repeat comparisons</strong>
+                  <small>
+                    Only scored runs with identical questions, dataset version, settings and
+                    measurements appear. Repeated questions do not add independent evidence.
+                  </small>
+                  <div
+                    className="tablewrap"
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Repeat comparisons"
+                  >
+                    <table>
+                      <thead>
+                        <tr>
+                          {[
+                            'Run',
+                            'Configuration',
+                            'Verified',
+                            'Completed',
+                            'Safety failures',
+                            '95th percentile',
+                            'Cost',
+                            'Blind rating',
+                            'Worse than previous',
+                          ].map((name) => (
+                            <th key={name} scope="col">
+                              {name}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {workspace.history.map((row) => (
+                          <tr key={row.run + row.variant}>
+                            <td>{row.run.slice(0, 8)}</td>
+                            <td>{row.variant}</td>
+                            <td>{row.verified}</td>
+                            <td>{row.completed}</td>
+                            <td>{row.safety_failures}</td>
+                            <td>{row.p95_ms} ms</td>
+                            <td>{row.cost_cents === '?' ? 'Unknown' : money(row.cost_cents)}</td>
+                            <td>{row.review_mean ?? '—'}</td>
+                            <td>{row.regressions.map(label).join(', ') || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </section>
+      <Ballot />
+      <QuickCompare />
+    </div>
   )
 }
