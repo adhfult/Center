@@ -9,11 +9,45 @@ ROLES = ("local", "coding", "triage", "red_team")
 ACTIONS = ("read", "write", "delete", "send", "spend", "publish")
 
 
+def paid(task):
+    return int(task["spent"]) + int(task["loss"])
+
+
+def disputed_excess(task):
+    open_charges = {}
+    for event in task["history"]:
+        action = event["action"]
+        if action["op"] == "record" and action["kind"] in ("incident", "loss", "resolve"):
+            n = int(action["args"][0])
+            if action["kind"] == "incident":
+                held = int(task["history"][n-1]["action"]["ceiling_cents"])
+                open_charges[n] = int(action["args"][1]) - held
+            else:
+                open_charges.pop(n, None)
+    return sum(open_charges.values())
+
+
+def results(state, work, plans, groups, rows, mode, skipped, notes, frozen=False):
+    totals, forecast = [], {}
+    for k,t in work.items():
+        estimate = plans.get(k,{}).get("estimate")
+        used = paid(t) + int(t["held"]) + disputed_excess(t)
+        forecast[k] = max(int(estimate or 0), used)
+        pending = [r["event"] for r in state["inbox"]["rows"]
+                   if r["task"] == k and r["need"] == "approval"]
+        totals.append(dict(id=k, spent=str(paid(t)), loss=t["loss"], held=t["held"],
+                           available=t["available"], pending=pending, incidents=t["verify"]["incidents"],
+                           estimate=estimate or "", short=str(max(0, forecast[k]-int(t["spec"]["budget_cents"])))))
+    gaps = [str(max(0, sum(forecast[k] for k in ids) - cap)) for ids,cap in groups]
+    return dict(version=1, mode=mode, frozen=frozen, notes=notes, rows=rows, totals=totals,
+                skipped=len(skipped), omissions=skipped, sharedGaps=gaps)
+
+
 def replay(center, data, identifier, unsigned, problem):
     deadline = time.monotonic() + 23
     state = center.state()
     task_id = identifier(data.get("id"))
-    task = center.snapshot(task_id, data)
+    task = center.snapshot(task_id, data, state)
     if task not in state["tasks"]:
         raise problem("Refresh the task before replaying.", 409)
     if state["inbox"]["incomplete"] or state["planning"].get("error"):
@@ -55,18 +89,60 @@ def replay(center, data, identifier, unsigned, problem):
                     raise problem("Choose another version of an assigned skill.")
                 skills[index] = deepcopy(replacement)
         proposals[k] = spec, skills
+    changed = bool(gates or route or data.get("skill") is not None or
+                   int(proposals[task_id][0]["budget_cents"]) != int(task["spec"]["budget_cents"]))
+    mode = data.get("mode", "proposed" if changed else "history")
+    if mode not in ("history", "proposed") or (mode == "history" and changed):
+        raise problem("Use the comparison from the beginning for changed settings.")
+    groups, notes, memberships = [], [], []
+    frozen = False
+    if len(work) > 1:
+        notes.append("Different tasks have no common event sequence. Ties use task ID order only in a comparison.")
+    for group in state["groups"]:
+        ids = [k for k in group["members"] if k in work]
+        if not ids:
+            continue
+        outside = [all_tasks[k] for k in group["members"] if k not in work]
+        room = int(group["cap"]) - sum(int(t["held"]) + paid(t) + disputed_excess(t) for t in outside)
+        if mode == "history" and any(int(t["verify"]["incidents"]) for t in outside):
+            frozen = True
+            notes.append(f'{group["name"]} is paused by a cost dispute outside this selection.')
+        groups.append((ids, room))
+        memberships.append((group["name"], ids, room))
+        if mode == "proposed" and (room < 0 or any(int(t["verify"]["incidents"]) for t in outside)):
+            raise problem("An outside task has a disputed cost or deficit. Include all members or use history.", 409)
+        if mode == "history":
+            revisions = group.get("enrolled_at", [])
+            for name, revision in zip(group["members"], revisions):
+                if name in ids:
+                    notes.append(f'{name} entered {group["name"]} after {revision} events.')
+            if not revisions:
+                notes.append("This older group has no enrollment revisions. Exact enrollment time is unknown.")
+    if mode == "history":
+        # Native summary is validated under the ledger lock. Preserve its terminal
+        # state and actual receipt rules instead of inferring global order.
+        rows = []
+        for k in work:
+            if time.monotonic() >= deadline:
+                raise problem("History took too long. Try one task.", 409)
+            for n,event in enumerate(center.query("inspect", k)["history"], 1):
+                a = event["action"]
+                op = a.get("kind", a["op"])
+                if op not in ("request","approve","reject","expire","supersede","settle","incident","resolve","refund","loss"):
+                    continue
+                verdict = event.get("verdict") or op
+                route = work[k]["spec"]["routes"][a["role"]] if op == "request" else op
+                rows.append(dict(id=k, event=n, original=verdict, verdict=verdict,
+                                 rule=(event.get("receipt") or {}).get("rule",""), route=route))
+        center.check_snapshot()
+        return results(state, work, plans, groups, rows, mode, [], notes, frozen)
+    notes.append("Current shared limits apply from the first request. Outside members keep their current commitments.")
     with tempfile.TemporaryDirectory() as tmp:
         trial = type(center)(Path(tmp) / "trial", center.backend)
         for spec, skills in proposals.values():
             trial.intake("new", dict(spec=spec, skills=skills))
-        groups = []
-        for group in state["groups"]:
-            ids = [k for k in group["members"] if k in work]
-            if ids:
-                room = int(group["cap"]) - sum(int(all_tasks[k]["held"])+int(all_tasks[k]["spent"])
-                                               for k in group["members"] if k not in work)
-                trial.run("envelope", group["name"], str(room), *ids)
-                groups.append((ids, room))
+        for name, ids, room in memberships:
+            trial.run("envelope", name, str(room), *ids)
         # Keep each original event order even after a clock adjustment.
         def stream(k):
             stamp = 0
@@ -74,7 +150,7 @@ def replay(center, data, identifier, unsigned, problem):
                 stamp = max(stamp, event["unix_seconds"])
                 yield stamp, k, n, event
         pending, allowed, seq, rows = {}, {}, dict.fromkeys(work, 0), []
-        skipped = 0
+        skipped = []
         for _, k, n, event in heapq.merge(*(stream(k) for k in work)):
             if time.monotonic() >= deadline:
                 raise problem("Replay took too long. Try one task.", 409)
@@ -93,7 +169,7 @@ def replay(center, data, identifier, unsigned, problem):
             elif verb in ("approve", "reject"):
                 ref = (k, action["id"])
                 if ref not in pending:
-                    skipped += 1
+                    skipped.append(f"{k} #{n} · {action.get('kind', verb)} has no matching request in this comparison.")
                     continue
                 num = pending.pop(ref)
                 code, _ = trial.run(verb, k, str(num), "Historical decision", accept=(0,3))
@@ -101,13 +177,24 @@ def replay(center, data, identifier, unsigned, problem):
                 if code == 0 and verb == "approve":
                     allowed[ref] = num
                 rows.append(dict(id=k, event=n, simulated=seq[k], original=event["verdict"] or verb, route=verb))
-            elif verb == "settle" or (verb == "record" and action["kind"] in ("incident","resolve","refund")):
+            elif verb == "record" and action["kind"] in ("expire", "supersede"):
+                op = action["kind"]
+                ref = (k, int(action["args"][0]))
+                if ref not in pending:
+                    skipped.append(f"{k} #{n} · {op} needs a pending request.")
+                    continue
+                trial.run(op, k, str(pending.pop(ref)), "Historical decision")
+                seq[k] += 1
+                rows.append(dict(id=k, event=n, simulated=seq[k], original=op, route=op))
+            elif verb == "settle" or (verb == "record" and action["kind"] in ("incident","resolve","refund","loss")):
                 op = "settle" if verb == "settle" else action["kind"]
                 ref = (k, action["id"] if verb == "settle" else int(action["args"][0]))
                 if ref not in allowed:
-                    skipped += 1
+                    skipped.append(f"{k} #{n} · {action.get('kind', verb)} has no matching request in this comparison.")
                     continue
                 args = [str(action["actual_cents"])] if verb == "settle" else [action["args"][1], "Historical cost"]
+                if op == "loss":
+                    args.append("Historical reconciliation")
                 trial.run(op, k, str(allowed[ref]), *args)
                 seq[k] += 1
         report = trial.state()
@@ -115,17 +202,10 @@ def replay(center, data, identifier, unsigned, problem):
         histories = {key: trial.query("inspect", key)["history"] for key in work}
         for row in rows:
             record = histories[row["id"]][row.pop("simulated") - 1]
-            row.update(verdict=record["verdict"] or record["action"]["op"],
+            row.update(verdict=record["verdict"] or record["action"].get("kind", record["action"]["op"]),
                        rule=(record.get("receipt") or {}).get("rule", ""))
-        totals, forecast = [], {}
-        for k,t in after.items():
-            estimate = plans.get(k,{}).get("estimate")
-            used = int(t["spent"]) + int(t["held"])
-            forecast[k] = max(int(estimate or 0), used)
-            totals.append(dict(id=k, spent=t["spent"], held=t["held"], available=t["available"],
-                               estimate=estimate or "", short=str(max(0, forecast[k]-int(t["spec"]["budget_cents"])))))
-        gaps = [str(max(0, sum(forecast[k] for k in ids) - cap)) for ids,cap in groups]
+        output = results(report, after, plans, groups, rows, mode, skipped, notes)
     center.check_snapshot()
     if center.state()["planning"] != state["planning"]:
         raise problem("The project changed. Review it again.", 409)
-    return dict(rows=rows, totals=totals, skipped=skipped, sharedGaps=gaps)
+    return output

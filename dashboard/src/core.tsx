@@ -1,4 +1,12 @@
-import { createContext, useContext, ReactNode, useState, useEffect, useRef } from 'react'
+import {
+  createContext,
+  useContext,
+  ReactNode,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react'
 import {
   LayoutDashboard,
   CalendarDays,
@@ -162,6 +170,8 @@ export type Task = {
   spec: Spec
   skills: Pack[]
   history: Entry[]
+  funding: string
+  loss: string
   spent: string
   held: string
   available: string
@@ -225,6 +235,7 @@ export type Modal = {
     | 'create'
     | 'review'
     | 'money'
+    | 'refund'
     | 'request'
     | 'outcome'
     | 'pack'
@@ -365,7 +376,8 @@ function validTask(t: Task, full: boolean) {
     typeof t.spec.goal === 'string' &&
     Array.isArray(t.skills) &&
     t.skills.length > 0 &&
-    [t.spec.budget_cents, t.available, t.held, t.spent].every(amount) &&
+    [t.spec.budget_cents, t.available, t.held, t.spent, t.loss].every(amount) &&
+    /^[a-f0-9]{64}$/.test(t.funding) &&
     Array.isArray(t.verify?.criteria) &&
     Array.isArray(t.history) &&
     t.history.every(({ action: a, unix_seconds }) => {
@@ -407,16 +419,24 @@ function validTask(t: Task, full: boolean) {
 export function useTaskDetail(t: Task | undefined) {
   const [attempt, setAttempt] = useState(0)
   const source =
-    t && [t.spec.id, t.history.length, t.available, JSON.stringify(t.work), attempt].join('/')
+    t &&
+    [t.spec.id, t.history.length, t.available, t.funding, JSON.stringify(t.work), attempt].join('/')
   const [view, set] = useState<{ source?: string; task?: Task; error: string }>({ error: '' })
   useEffect(() => {
     if (!t) return
     let current = true
-    api<Task>({ op: 'detail', id: t.spec.id, revision: t.history.length, balance: t.available })
+    api<Task>({
+      op: 'detail',
+      id: t.spec.id,
+      revision: t.history.length,
+      balance: t.available,
+      funding: t.funding,
+    })
       .then((task) => {
         if (
           task.spec.id !== t.spec.id ||
           task.history.length !== t.history.length ||
+          task.funding !== t.funding ||
           task.available !== t.available
         )
           throw Error('This task changed. Refresh to see the latest version.')
@@ -437,6 +457,7 @@ export const eventBody = (t: Task, verb: string, args: string[], key: string) =>
   id: t.spec.id,
   revision: t.history.length,
   balance: t.available,
+  funding: t.funding,
   key,
   verb,
   args,
@@ -487,6 +508,10 @@ export const title = (s: string) => label(s).replace(/\b[a-z]/g, (c) => c.toUppe
 const plainStatus = new Map(
   Object.entries({
     stale_source: 'Source changed',
+    review_support: 'Recheck support',
+    critical_review: 'Required claim needs review',
+    critical_current: 'Required claim supported',
+    proof_critical: 'Required claim',
     stale_artifact: 'Draft changed',
     conflict: 'Results disagree',
     reported: 'Reported pass',
@@ -503,6 +528,8 @@ const plainStatus = new Map(
     forbidden: 'Not allowed',
     over_budget: 'Over budget',
     incident: 'Cost overrun',
+    loss: 'Confirmed excess cost',
+    critical: 'Required claim',
     settlement: 'Cost on hold',
     approval: 'Needs approval',
     unique: 'One match',
@@ -551,10 +578,11 @@ export function describe(a: Action) {
           return 'Record #' + first + ' · ' + second
         case 'proof_waive':
           return 'Exception for record #' + second + ' · ' + third
+        case 'loss':
         case 'refund':
         case 'resolve':
         case 'incident':
-          return 'Request #' + first + ' · ' + money(second) + ' · ' + third
+          return 'Request #' + first + ' · ' + money(second) + (third ? ' · ' + third : '')
         case 'observe':
           return (
             (first === 'ship' ? 'Shipment' : first === '7d' ? '7 days' : '30 days') +
@@ -586,6 +614,8 @@ const recordNames = new Map(
     correct: 'Correction',
     waive: 'Exception',
     incident: 'Cost overrun',
+    loss: 'Confirmed excess cost',
+    critical: 'Required claim',
     resolve: 'Cost corrected',
     approve: 'Approval',
     reject: 'Rejection',
@@ -795,32 +825,52 @@ export function ErrorBox({ error }: { error: string }) {
     </div>
   ) : null
 }
-export function Overlay({
-  name,
-  children,
-  wide = false,
-}: {
-  name: string
-  children: ReactNode
-  wide?: boolean
-}) {
+export const actual = (t: Task) => BigInt(t.spent) + BigInt(t.loss)
+export function disputedExcess(t: Task) {
+  const open = new Map<string, bigint>()
+  for (const { action: a } of t.history) {
+    if (a.op !== 'record') continue
+    if (a.kind === 'incident') {
+      const req = t.history[Number(a.args[0]) - 1].action
+      if (req.op === 'request') open.set(a.args[0], BigInt(a.args[1]) - BigInt(req.ceiling_cents))
+    }
+    if (['loss', 'resolve'].includes(a.kind)) open.delete(a.args[0])
+  }
+  return sum([...open.values()])
+}
+export function pool(members: Task[], cap: string) {
+  const frozen = members.some((t) => Number(t.verify.incidents) > 0)
+  const losses = sum(members.map((t) => t.loss))
+  const room = BigInt(cap) - sum(members.map((t) => actual(t) + BigInt(t.held) + disputedExcess(t)))
+  const usable = sum(members.map((t) => t.available))
+  return { frozen, losses, room, free: frozen || room < 0n ? 0n : room < usable ? room : usable }
+}
+export function refundable(t: Task) {
+  const amounts = new Map<number, bigint>()
+  for (const { action: a } of t.history) {
+    if (a.op === 'settle') amounts.set(a.id, BigInt(a.actual_cents))
+    if (a.op !== 'record') continue
+    const id = Number(a.args[0])
+    if (['loss', 'resolve'].includes(a.kind)) amounts.set(id, BigInt(a.args[1]))
+    if (a.kind === 'refund') amounts.set(id, (amounts.get(id) ?? 0n) - BigInt(a.args[1]))
+  }
+  return [...amounts].filter(([, amt]) => amt > 0n)
+}
+const Dismiss = createContext<() => void>(() => {})
+export function DialogShell({ children }: { children: ReactNode }) {
   const { close: exit } = useCenter()
+  const ref = useRef<HTMLDialogElement>(null)
   function close() {
     if (!ref.current?.querySelector('form[aria-busy=true]')) exit()
   }
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current!
     el.showModal()
-    el.querySelector<HTMLElement>('input:not([disabled]),textarea,select')?.focus({
-      preventScroll: true,
-    })
     return () => el.close()
   }, [])
   return (
     <dialog
       aria-labelledby="modalTitle"
-      className={wide ? 'wide' : ''}
       ref={ref}
       onCancel={(e) => {
         e.preventDefault()
@@ -830,16 +880,41 @@ export function Overlay({
         if (e.target === ref.current) close()
       }}
     >
-      <div className="dialogframe">
-        <header>
-          <h2 id="modalTitle">{name}</h2>
-          <button aria-label="Close" className="icon" onClick={close}>
-            <X />
-          </button>
-        </header>
-        {children}
-      </div>
+      <Dismiss.Provider value={close}>{children}</Dismiss.Provider>
     </dialog>
+  )
+}
+export function Overlay({
+  name,
+  children,
+  wide = false,
+}: {
+  name: string
+  children: ReactNode
+  wide?: boolean
+}) {
+  const close = useContext(Dismiss)
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    ref.current?.closest('dialog')?.classList.toggle('wide', wide)
+  }, [wide])
+  useEffect(() => {
+    const frame = ref.current!
+    const first = Array.from(
+      frame.querySelectorAll<HTMLElement>('input:enabled, textarea:enabled, select:enabled'),
+    ).find((el) => el.getClientRects().length > 0)
+    ;(first || frame.querySelector<HTMLElement>('header button'))?.focus({ preventScroll: true })
+  }, [])
+  return (
+    <div ref={ref} className="dialogframe">
+      <header>
+        <h2 id="modalTitle">{name}</h2>
+        <button aria-label="Close" className="icon" onClick={close}>
+          <X />
+        </button>
+      </header>
+      {children}
+    </div>
   )
 }
 export function Form({

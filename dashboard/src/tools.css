@@ -1,0 +1,109 @@
+.pageTools,
+.customize label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pageTools {
+  padding: 8px 0;
+  font-size: 13px;
+}
+.pageTools select,
+.pageTools button {
+  width: auto;
+  min-width: 36px;
+  padding: 6px;
+}
+.customize {
+  color: var(--muted);
+  margin: 12px 0;
+  max-width: 480px;
+}
+.customize summary,
+.path summary {
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--action);
+}
+.customize .between {
+  margin-top: 8px;
+}
+.customize input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue);
+}
+.todayCell {
+  min-width: 0;
+}
+.todayCell > section {
+  height: 100%;
+  align-content: start;
+}
+.workNode {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+.path {
+  padding: 12px 16px;
+  background: var(--soft);
+  border-radius: 10px;
+}
+.path button,
+.path small {
+  display: block;
+  margin-top: 8px;
+  text-align: left;
+  white-space: normal;
+}
+.inspector {
+  position: sticky;
+  top: 80px;
+  max-height: calc(100dvh - 100px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 24px 16px;
+  align-self: start;
+}
+.inspector button.plain {
+  display: block;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+.inspector small {
+  display: block;
+}
+.inspector select {
+  max-width: 100%;
+}
+.withInspector {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 22vw);
+}
+.withInspector main {
+  min-width: 0;
+}
+@media (max-width: 1350px) {
+  .withInspector {
+    display: flex;
+    flex-direction: column-reverse;
+  }
+  .inspector {
+    position: static;
+    max-height: 36vh;
+    width: calc(100% - 32px);
+    margin: 16px;
+  }
+  .withInspector main {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
+}

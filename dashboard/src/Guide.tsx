@@ -1,3 +1,4 @@
+import { actual } from './core'
 import { useState, useRef, useEffect } from 'react'
 import { ArrowRight, ListChecks, Search } from 'lucide-react'
 import {
@@ -245,7 +246,13 @@ function ModelGuide({ task: t }: { task: Task }) {
     set(true)
     fail('')
     report(undefined)
-    const snapshot = { id: t.spec.id, revision: t.history.length, balance: t.available, include }
+    const snapshot = {
+      id: t.spec.id,
+      revision: t.history.length,
+      balance: t.available,
+      funding: t.funding,
+      include,
+    }
     const job = crypto.randomUUID()
     current.current = job
     let timer: number | undefined
@@ -457,7 +464,7 @@ function Brief({ task: t }: { task: Task }) {
   const missing = t.verify.criteria.filter((c) => c.status !== 'checked')
   const disputes = t.verify.objections.filter((o) => !o.resolution)
   const demand = sum(pending.map((r) => r.ceiling_cents))
-  const used = BigInt(t.spent) + BigInt(t.held)
+  const used = BigInt(actual(t)) + BigInt(t.held)
   const estimate = plan?.estimate
     ? BigInt(plan.estimate)
     : sum(t.skills.map((p) => p.cost_estimate_cents))
@@ -539,7 +546,7 @@ function Brief({ task: t }: { task: Task }) {
         <div className="guideAmounts">
           <div>
             <small>Spent</small>
-            <strong>{money(t.spent)}</strong>
+            <strong>{money(actual(t))}</strong>
           </div>
           <div>
             <small>Reserved</small>

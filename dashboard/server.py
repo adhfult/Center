@@ -23,7 +23,7 @@ BINARIES = {"blood": "center-blood", "rust": "center"}
 ROUTES = dict(triage="economy-classifier", coding="strong-coder",
               red_team="independent-critic", local="local-instruct")
 EVENTS = frozenset("request approve reject settle evidence proof outcome resume stop observe "
-                   "incident resolve".split())
+                   "incident resolve loss refund".split())
 FILES = ("SPEC.md", "EVIDENCE.md", "ACCEPTANCE.md")
 MAX_BODY = 256 * 1024
 MAX_STORE = 32 * 1024 * 1024
@@ -284,10 +284,13 @@ class Center:
                 continue
         raise Problem("Workspace changed during refresh. Try again.", 409)
 
-    def snapshot(self, task, data):
-        view = next((t for t in self.state()["tasks"] if t["spec"]["id"] == task), None)
+    def snapshot(self, task, data, state=None):
+        if state is None:
+            state = self.state()
+        view = next((t for t in state["tasks"] if t["spec"]["id"] == task), None)
         require(view and len(view["history"]) == unsigned(data.get("revision"))
-                and view["available"] == str(unsigned(data.get("balance"))),
+                and view["available"] == str(unsigned(data.get("balance")))
+                and data.get("funding", view["funding"]) == view["funding"],
                 "The task or its available budget changed. Refresh and review it again.", 409)
         return view
 
@@ -418,7 +421,13 @@ class Center:
         if op == "event":
             verb = data.get("verb")
             require(isinstance(verb, str) and verb in EVENTS, "Unsupported task event.")
-            code, text = self.run("--at", str(unsigned(data.get("revision"))),
+            funding = data.get("funding")
+            require(isinstance(funding, str) and re.fullmatch("[a-f0-9]{64}", funding),
+                    "Refresh and review the current funding before recording this decision.", 409)
+            state = self.state()
+            require(not state["inbox"]["incomplete"] and not state["planning"].get("error"),
+                    "Workspace incomplete. Check recovery before recording a decision.", 409)
+            code, text = self.run("--funding", funding, "--at", str(unsigned(data.get("revision"))),
                                   "--balance", str(unsigned(data.get("balance"))),
                                   "--op", identifier(data.get("key")), verb, task,
                                   *arguments(data), accept=(0, 2, 3))

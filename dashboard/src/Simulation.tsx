@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   api,
+  actual,
   Task,
   TaskSelect,
   money,
@@ -17,10 +18,17 @@ import {
 import { lookup } from './Planning'
 import { signature } from './Intake'
 type Replay = {
+  mode: string
+  frozen: boolean
+  notes: string[]
+  omissions: string[]
   skipped: number
   sharedGaps: string[]
   totals: {
     id: string
+    pending: number[]
+    loss: string
+    incidents: string
     spent: string
     held: string
     available: string
@@ -40,6 +48,7 @@ export function Simulation({ t }: { t: Task }) {
   const { data, open } = useCenter()
   const plan = lookup(data.planning.plan, t.spec.id)
   const [role, pick] = useState<(typeof roles)[number]>('local')
+  const [mode, modeChange] = useState('history')
   const [reply, show] = useState<Replay>()
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
@@ -68,7 +77,9 @@ export function Simulation({ t }: { t: Task }) {
         </p>
         <form
           className="workStack"
-          onChange={() => {
+          onChange={(e) => {
+            const name = e.target.getAttribute('name')
+            if (name !== 'mode' && name !== 'scope') modeChange('proposed')
             show(undefined)
             fail('')
           }}
@@ -82,6 +93,8 @@ export function Simulation({ t }: { t: Task }) {
               show(
                 await api<Replay>({
                   op: 'simulate',
+                  mode,
+                  funding: t.funding,
                   id: t.spec.id,
                   revision: t.history.length,
                   balance: t.available,
@@ -101,6 +114,27 @@ export function Simulation({ t }: { t: Task }) {
           }}
         >
           <fieldset className="workStack" disabled={busy}>
+            <Field name="Replay rules">
+              <select
+                name="mode"
+                value={mode}
+                onChange={(e) => {
+                  modeChange(e.target.value)
+                  if (e.target.value === 'history') {
+                    e.target.form?.reset()
+                    pick('local')
+                  }
+                }}
+              >
+                <option value="history">History · as recorded</option>
+                <option value="proposed">Apply settings from the beginning</option>
+              </select>
+            </Field>
+            <small>
+              {mode === 'history'
+                ? 'Uses verified decisions and the original timing of shared budgets. Editing a setting switches to a comparison.'
+                : 'Replays requests with shared budgets from day one. Choose History to discard edits.'}
+            </small>
             <div className="two">
               <Field name="Replay scope">
                 <select name="scope">
@@ -169,17 +203,26 @@ export function Simulation({ t }: { t: Task }) {
       </section>
       {reply && (
         <section className="panel workStack" aria-live="polite">
+          <h3>{reply.mode === 'history' ? 'Verified history' : 'Comparison from the beginning'}</h3>
+          {reply.notes.map((n, i) => (
+            <small key={i}>{n}</small>
+          ))}
+          {reply.omissions.map((n) => (
+            <small key={n}>{n}</small>
+          ))}
           <h2>
-            {gap
-              ? 'Estimated costs exceed a limit'
-              : reply.totals.some((x) => !x.estimate)
-                ? 'Cost estimates incomplete'
-                : 'Estimates fit the proposed limits'}
+            {reply.frozen || reply.totals.some((t) => Number(t.incidents))
+              ? 'Open cost dispute · estimates provisional'
+              : gap
+                ? 'Estimated costs exceed a limit'
+                : reply.totals.some((x) => !x.estimate)
+                  ? 'Cost estimates incomplete'
+                  : 'Estimates fit the proposed limits'}
           </h2>
           <small>
-            Forecast uses the higher of the plan estimate and simulated spending plus holds. This
-            tests budget fit only. Ties use task ID order. Other members keep their current
-            commitments. {reply.skipped} follow-up events skipped.
+            Forecast uses the higher of the plan estimate and spending plus holds, replacing
+            disputed holds with reported charges. This tests budget fit only. {reply.skipped}{' '}
+            follow-up events skipped.
           </small>
           {reply.sharedGaps
             .filter((g) => BigInt(g) > 0n)
@@ -195,7 +238,10 @@ export function Simulation({ t }: { t: Task }) {
                 {x.id}
               </button>
               <p>
-                Recorded {money(tasks.get(x.id)!.spent)} spent · Simulated {money(x.spent)} spent,{' '}
+                {reply.mode === 'proposed' && (
+                  <>Recorded {money(actual(tasks.get(x.id)!))} spent · Simulated </>
+                )}
+                {money(x.spent)} spent ({money(x.loss)} excess), {x.pending.length} pending,{' '}
                 {money(x.held)} held, {money(x.available)} free ·{' '}
                 {x.estimate ? money(x.estimate) + ' estimated' : 'No estimate'}{' '}
                 {BigInt(x.short) > 0n && ' · Short ' + money(x.short)}
@@ -209,7 +255,8 @@ export function Simulation({ t }: { t: Task }) {
                 {r.id} #{r.event} · {r.route}
               </span>
               <strong>
-                {label(r.original)} → {label(r.verdict)} · {label(r.rule)}
+                {reply.mode === 'proposed' && label(r.original) + ' → '}
+                {label(r.verdict)} {r.rule && ' · ' + label(r.rule)}
               </strong>
             </div>
           ))}

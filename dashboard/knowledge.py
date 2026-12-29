@@ -49,16 +49,44 @@ def load(folder):
     return book
 
 
+def link_index(center):
+    # The summary contains native observations, never the private proof text.
+    return {t["spec"]["id"]: (len(t["history"]), dict(
+        line.split(" ", 1) for line in t["verify"]["observations"]))
+            for t in center.state()["tasks"]}
+
+
+def support(item, tasks):
+    if not item["task"]:
+        return "unlinked"
+    size, states = tasks.get(item["task"], (-1, {}))
+    if item["event"] > size:
+        return "missing"
+    status = states.get(f'#{item["event"]}')
+    if not status:
+        return "reference"  # Task or history event without machine-checkable support.
+    if status in ("current", "unique", "checked", "critical_current"):
+        return "current"
+    return "review"
+
+
+def annotate(book, tasks):
+    # Do not cache freshness or overwrite a human review date in the notebook.
+    return dict(book, facts=[dict(f, support=support(f, tasks)) for f in book["facts"]])
+
+
 def dispatch(center, data, lock, problem):
     action = data.get("action")
     try:
         if action == "list":
             shape(data, "op action")
+            tasks = link_index(center)
             with lock(center.store) as folder:
-                return load(folder)
+                center.check_snapshot()
+                return annotate(load(folder), tasks)
         shape(data, "op action revision id confirm" + (" value" if action == "save" else ""))
         check(action in ("save", "remove", "verify") and data["confirm"] is True)
-        tasks = {t["spec"]["id"]:len(t["history"]) for t in center.state()["tasks"]}
+        tasks = link_index(center)
         with lock(center.store, create=True) as folder:
             center.check_snapshot()
             book = load(folder)
@@ -80,6 +108,8 @@ def dispatch(center, data, lock, problem):
                 check(not target or not prior["superseded"],
                       "This fact has been superseded.")
                 if action == "verify":
+                    if support(prior, tasks) in ("review", "missing"):
+                        raise problem("Linked evidence needs review. Replace the fact with a current link.", 409)
                     prior["verified"] = now
                     item = prior
                 else:
@@ -93,11 +123,11 @@ def dispatch(center, data, lock, problem):
                     items.append(item)
                 validate(book)
                 if item["task"]:
-                    check(tasks.get(item["task"], -1) >= item["event"],
+                    check(support(item, tasks) != "missing",
                           "Choose an existing task and event number.")
             raw = json.dumps(book, ensure_ascii=False, indent=2).encode("utf-8")
             check(len(raw) <= LIMIT, "The project notebook is full.")
             save(folder, "knowledge.json", raw)
-            return book
+            return annotate(book, tasks)
     except (ValueError, RecursionError, TypeError) as exc:
         raise problem("Check the fact, reference and notebook format.") from exc

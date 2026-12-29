@@ -63,7 +63,7 @@ class API(unittest.TestCase):
         t = self.state()["tasks"][0]
         rev = len(t["history"])
         event = dict(op="event", id=t["spec"]["id"], verb=verb, revision=rev,
-                     balance=t["available"], key=f"test-{rev}", args=list(args))
+                     balance=t["available"], funding=t["funding"], key=f"test-{rev}", args=list(args))
         event.update(overrides)
         return self.send(event, status)
 

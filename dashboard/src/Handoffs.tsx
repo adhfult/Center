@@ -14,7 +14,7 @@ import {
   TaskSelect,
 } from './core'
 
-import { Coverage } from './Evidence'
+import { Coverage, SupportReview } from './Evidence'
 const files = ['SPEC.md', 'EVIDENCE.md', 'ACCEPTANCE.md']
 type Packet = { files: Record<string, string> }
 export function Handoffs({ t }: { t: Task }) {
@@ -31,7 +31,7 @@ function HandoffPreview({ t }: { t: Task }) {
   const [packet, show] = useState<(Packet & { tag: string }) | null>(null),
     [error, fail] = useState('')
   const profile = privateMode ? 'private' : 'shareable',
-    tag = [t.spec.id, t.history.length, t.available, since, profile, retry].join('/')
+    tag = [t.spec.id, t.history.length, t.available, t.funding, since, profile, retry].join('/')
   const contents = packet?.tag === tag ? packet.files : null
   const active = useRef('')
   async function readPacket() {
@@ -42,6 +42,7 @@ function HandoffPreview({ t }: { t: Task }) {
       since: +since,
       revision: t.history.length,
       balance: t.available,
+      funding: t.funding,
     })
     if (!files.every((file) => typeof packet.files?.[file] === 'string'))
       throw Error('Some handoff files are missing. Refresh the preview before downloading.')
@@ -158,6 +159,7 @@ function HandoffPreview({ t }: { t: Task }) {
                 countLabel(t.work.incomplete, 'open subtask')}
           </small>
         </p>
+        <SupportReview t={t} />
         {contents && +since > 0 && (
           <div className="proof-review">
             <strong>

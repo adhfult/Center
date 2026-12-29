@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react'
 import { ChevronRight, ArrowRight, ShieldCheck } from 'lucide-react'
 import {
   useCenter,
+  actual,
+  pool,
+  refundable,
   Task,
   Modal,
   Decision,
@@ -32,6 +35,7 @@ import {
   Empty,
   ErrorBox,
 } from './core'
+import { useWindow } from './WorkspaceTools'
 import { plans } from './Planning'
 
 function approvalTab() {
@@ -88,6 +92,10 @@ export function Approvals() {
     )
     .sort((a, b) => b.e.unix_seconds - a.e.unix_seconds)
   const decisions = history.filter(({ e, t, n }) => matches(t, n + 1, e.unix_seconds))
+  const view = useWindow(
+    tab === 'History' ? decisions.length : rows.length,
+    JSON.stringify([tab, age, cost, permission]),
+  )
   const filtered = permission || cost || age
   function reset() {
     filterAge('')
@@ -147,7 +155,8 @@ export function Approvals() {
         </section>
       ) : tab === 'History' ? (
         <section className="panel">
-          {decisions.map(({ e, t, n }) => (
+          {view.controls}
+          {view.slice(decisions).map(({ e, t, n }) => (
             <button
               className="plain reviewlist"
               key={t.spec.id + ':' + n}
@@ -189,56 +198,55 @@ export function Approvals() {
         </section>
       ) : (
         <section className="panel">
-          {rows
-            .sort((a, b) => b.since - a.since)
-            .map((r) => {
-              const t = tasks.get(r.task)!,
-                a = t.history[r.event - 1].action
-              if (a.op !== 'request') return null
-              return (
-                <button
-                  key={t.spec.id + ':' + r.event}
-                  className="plain reviewlist"
-                  onClick={() => {
-                    open({ kind: tab === 'Review' ? 'review' : 'money', row: r, task: t })
-                  }}
-                >
-                  <ActionMark permission={a.permission} />
-                  <span className="truncate">
-                    <strong>{taskName(t)}</strong>
-                    <small>
-                      #{r.event} · {label(a.permission)} · {a.tool}
+          {view.controls}
+          {view.slice(rows.sort((a, b) => b.since - a.since)).map((r) => {
+            const t = tasks.get(r.task)!,
+              a = t.history[r.event - 1].action
+            if (a.op !== 'request') return null
+            return (
+              <button
+                key={t.spec.id + ':' + r.event}
+                className="plain reviewlist"
+                onClick={() => {
+                  open({ kind: tab === 'Review' ? 'review' : 'money', row: r, task: t })
+                }}
+              >
+                <ActionMark permission={a.permission} />
+                <span className="truncate">
+                  <strong>{taskName(t)}</strong>
+                  <small>
+                    #{r.event} · {label(a.permission)} · {a.tool}
+                  </small>
+                  <small className="reviewTarget">
+                    {['publish', 'send'].includes(a.permission) && <b>External · </b>}
+                    <bdi>{a.target}</bdi>
+                  </small>
+                </span>
+                <span className="end">
+                  <b>{money(r.ceiling_cents)}</b>
+                  <small>
+                    {r.need === 'approval'
+                      ? 'Maximum'
+                      : r.need === 'incident'
+                        ? 'Held · overrun'
+                        : 'Held'}
+                  </small>
+                  {r.need === 'approval' && BigInt(r.ceiling_cents) > 0n && (
+                    <small className="afterCost">
+                      {BigInt(r.ceiling_cents) > BigInt(t.available)
+                        ? 'Over budget'
+                        : money(BigInt(t.available) - BigInt(r.ceiling_cents)) + ' left'}
                     </small>
-                    <small className="reviewTarget">
-                      {['publish', 'send'].includes(a.permission) && <b>External · </b>}
-                      <bdi>{a.target}</bdi>
-                    </small>
-                  </span>
-                  <span className="end">
-                    <b>{money(r.ceiling_cents)}</b>
-                    <small>
-                      {r.need === 'approval'
-                        ? 'Maximum'
-                        : r.need === 'incident'
-                          ? 'Held · overrun'
-                          : 'Held'}
-                    </small>
-                    {r.need === 'approval' && BigInt(r.ceiling_cents) > 0n && (
-                      <small className="afterCost">
-                        {BigInt(r.ceiling_cents) > BigInt(t.available)
-                          ? 'Over budget'
-                          : money(BigInt(t.available) - BigInt(r.ceiling_cents)) + ' left'}
-                      </small>
-                    )}
-                  </span>
-                  <small>{ago(r.since)}</small>
-                  <span className="pillbtn">
-                    {tab === 'Review' ? 'Review' : 'Check cost'}
-                    <ChevronRight size={16} />
-                  </span>
-                </button>
-              )
-            })}
+                  )}
+                </span>
+                <small>{ago(r.since)}</small>
+                <span className="pillbtn">
+                  {tab === 'Review' ? 'Review' : 'Check cost'}
+                  <ChevronRight size={16} />
+                </span>
+              </button>
+            )
+          })}
           {!rows.length &&
             (data.inbox.incomplete ? (
               <Empty
@@ -509,6 +517,7 @@ export function TaskAction({ m }: { m: Modal }) {
     req = r ? t.history[r.event - 1].action : null
   const [key] = useState(receipts)
   const [choice, choose] = useState('')
+  const [creditFor, creditTask] = useState('')
   const [unknown, setUnknown] = useState(false)
   const [amount, setAmount] = useState('')
   const [explanation, setExplanation] = useState<Explanation>()
@@ -521,7 +530,10 @@ export function TaskAction({ m }: { m: Modal }) {
     commit(eventBody(t, verb, args, key), message)
   const stale = data.tasks.find((x) => x.spec.id === t.spec.id)
   const changed =
-    !stale || stale.history.length !== t.history.length || stale.available !== t.available
+    !stale ||
+    stale.funding !== t.funding ||
+    stale.history.length !== t.history.length ||
+    stale.available !== t.available
   useEffect(() => {
     if (m.kind !== 'review') return
     let active = true
@@ -552,6 +564,57 @@ export function TaskAction({ m }: { m: Modal }) {
       active = false
     }
   }, [m.kind, t, r])
+  if (m.kind === 'refund') {
+    const credits = refundable(t)
+    const id = Number(creditFor || credits[0]?.[0])
+    const max = credits.find(([n]) => n === id)?.[1] || 0n
+    let valid = false
+    try {
+      const n = BigInt(cents(amount))
+      valid = n > 0n && n <= max
+    } catch {}
+    return (
+      <Overlay name="Record a credit">
+        <Form
+          button="Confirm recorded credit"
+          disabled={changed || !valid || !reason.trim()}
+          submit={() =>
+            send('refund', [String(id), cents(amount), reason.trim()], 'Credit recorded')
+          }
+        >
+          <h3>{taskName(t)}</h3>
+          <Field name="Original charge">
+            <select value={id} onChange={(e) => creditTask(e.target.value)}>
+              {credits.map(([n, v]) => (
+                <option value={n} key={n}>
+                  #{n} · {money(v)} · {t.history[n - 1].action.target}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field name="Credit ($)" hint={'Up to ' + money(max) + ' for this charge.'}>
+            <input
+              required
+              value={amount}
+              inputMode="decimal"
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </Field>
+          <Field name="Credit reference or reason">
+            <input required value={reason} onChange={(e) => setReason(e.target.value)} />
+          </Field>
+          <small>
+            Record only a credit you have received. This reduces excess cost first. Center does not
+            request a refund.
+          </small>
+          {amount && !valid && (
+            <ErrorBox error="Enter a positive credit within the remaining charge." />
+          )}
+          {changed && <ErrorBox error="The charge changed. Refresh and review it again." />}
+        </Form>
+      </Overlay>
+    )
+  }
   if (m.kind === 'log') return <DecisionHistory t={t} n={Number(m.action)} />
   if (m.kind === 'start')
     return (
@@ -676,7 +739,16 @@ export function TaskAction({ m }: { m: Modal }) {
     const review = m.kind === 'review',
       incident = r.need === 'incident'
     const canApprove = preview?.current.verdict === 'pending'
-    const { error, released } = settlement(amount, r.ceiling_cents, choice === 'incident', incident)
+    const group = data.groups.find((g) => g.members.includes(t.spec.id))
+    const members = data.tasks.filter((x) => group?.members.includes(x.spec.id))
+    const { room, frozen } = pool(members, group?.cap || '0')
+    const loss = choice === 'loss'
+    const { error, released } = settlement(
+      amount,
+      r.ceiling_cents,
+      choice === 'incident' || loss,
+      incident,
+    )
     const incidentRecord =
       incident &&
       t.history.find(
@@ -698,15 +770,22 @@ export function TaskAction({ m }: { m: Modal }) {
                 ? 'Confirm rejection'
                 : 'Confirm approval'
               : incident
-                ? 'Resolve incident'
+                ? loss
+                  ? 'Confirm excess cost'
+                  : 'Resolve incident'
                 : choice === 'incident'
                   ? 'Report overrun'
                   : 'Settle reservation'
           }
-          danger={choice === 'reject'}
+          danger={choice === 'reject' || loss}
           disabled={
             changed ||
             t.version === 1 ||
+            (loss &&
+              (!incidentRecord ||
+                incidentRecord.op !== 'record' ||
+                released === null ||
+                BigInt(incidentRecord.args[1]) !== BigInt(r.ceiling_cents) - released)) ||
             (!review && released === null) ||
             (review &&
               (!choice ||
@@ -723,10 +802,11 @@ export function TaskAction({ m }: { m: Modal }) {
                   choice === 'approve' ? 'Request approved' : 'Request rejected',
                 )
               : send(
-                  incident ? 'resolve' : choice || 'settle',
+                  loss ? 'loss' : incident ? 'resolve' : choice || 'settle',
                   [
                     String(r.event),
                     cents(value(d, 'amount')),
+                    ...(loss ? [value(d, 'evidence')] : []),
                     ...(incident || choice === 'incident' ? [value(d, 'reason')] : []),
                   ],
                   'Reservation updated',
@@ -750,6 +830,39 @@ export function TaskAction({ m }: { m: Modal }) {
           <small>
             {skillName(req.skill)} · {roleNames[req.role]} · {t.spec.routes[req.role]}
           </small>
+          {group ? (
+            <div className="callout">
+              <strong>Shared budget · {group.name}</strong>
+              <p>
+                {money(group.cap)} limit ·{' '}
+                {room < 0n
+                  ? money(-room) + (frozen ? ' provisional deficit' : ' deficit')
+                  : money(room) + ' after outstanding charges'}
+              </p>
+              {members.some((x) => Number(x.verify.incidents) > 0) ? (
+                <p>Cost review open. New paid requests are paused.</p>
+              ) : (
+                review &&
+                canApprove && (
+                  <p>
+                    {money(room - BigInt(req.ceiling_cents))} would remain for {members.length}{' '}
+                    tasks.
+                  </p>
+                )
+              )}
+              <details>
+                <summary>See each task’s balance</summary>
+                {members.map((x) => (
+                  <p key={x.spec.id}>
+                    {x.spec.id} · {money(actual(x))} spent · {money(x.held)} held ·{' '}
+                    {money(x.available)} available now
+                  </p>
+                ))}
+              </details>
+            </div>
+          ) : (
+            <small>Individual budget · {money(t.spec.budget_cents)} limit</small>
+          )}
           {t.spec.constraints.map((s, i) => (
             <div className="line" key={i}>
               <ShieldCheck size={16} />
@@ -804,6 +917,19 @@ export function TaskAction({ m }: { m: Modal }) {
                   Reported cost {money(incidentRecord.args[1])} · {incidentRecord.args[2]}
                 </p>
               )}
+              {incident && (
+                <Field name="Resolution">
+                  <select value={choice || 'resolve'} onChange={(e) => choose(e.target.value)}>
+                    <option value="resolve">Correct the charge within the limit</option>
+                    <option value="loss">Confirm the full charge as reported</option>
+                  </select>
+                </Field>
+              )}
+              {loss && (
+                <Field name="Evidence for this charge">
+                  <input required name="evidence" placeholder="Receipt or statement reference" />
+                </Field>
+              )}
               {!incident && (
                 <Field name="Action">
                   <select onChange={(e) => choose(e.target.value)}>
@@ -815,9 +941,11 @@ export function TaskAction({ m }: { m: Modal }) {
               <Field
                 name="Actual cost ($)"
                 hint={
-                  incident
-                    ? 'The corrected amount must fit the approved maximum.'
-                    : 'Enter zero only after cancellation is confirmed.'
+                  loss
+                    ? 'Enter the reported amount exactly. The excess remains visible until credited.'
+                    : incident
+                      ? 'The corrected amount must fit the approved maximum.'
+                      : 'Enter zero only after cancellation is confirmed.'
                 }
               >
                 <input
@@ -837,8 +965,17 @@ export function TaskAction({ m }: { m: Modal }) {
                   </small>
                 ) : released < 0n ? (
                   <p className="callout">
-                    {money(-released)} over the approved amount. The hold stays in place and new
-                    paid requests pause until this is resolved.
+                    {money(-released)} over the approved amount.{' '}
+                    {loss
+                      ? 'Records the full paid cost without increasing the approved limit.'
+                      : 'The hold stays in place and new paid requests pause until this is resolved.'}
+                  </p>
+                ) : incident ||
+                  BigInt(t.loss) > 0n ||
+                  members.some((x) => Number(x.verify.incidents) > 0 || BigInt(x.loss) > 0n) ? (
+                  <p>
+                    {money(released)} released. Available funds will be recalculated after
+                    reconciliation.
                   </p>
                 ) : (
                   <div className="facts costPreview">

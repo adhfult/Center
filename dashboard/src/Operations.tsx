@@ -1,3 +1,5 @@
+import { Rows, TodayLayout, CriticalPath, useWindow } from './WorkspaceTools'
+import { actual } from './core'
 import { useState } from 'react'
 import { ArrowRight, CalendarDays, GitBranch, ShieldCheck, Clock3 } from 'lucide-react'
 import {
@@ -28,7 +30,7 @@ function reasons(t: Task, summary: ReturnType<ReturnType<typeof plans>>) {
     flags.push('Shipment needs proof review')
   if (Number(t.verify.incidents)) flags.push('Unresolved cost')
   if (summary.date && isActive(t)) flags.push(summary.date + ' · ' + summary.plan?.due)
-  if (summary.plan?.estimate && BigInt(summary.plan.estimate) < BigInt(t.spent) + BigInt(t.held))
+  if (summary.plan?.estimate && BigInt(summary.plan.estimate) < BigInt(actual(t)) + BigInt(t.held))
     flags.push('Above estimate')
   if (
     BigInt(t.spec.budget_cents) > 0n &&
@@ -45,7 +47,7 @@ function returns(t: Task) {
   const a = entry?.action
   const obs = a?.args
   const revenue = BigInt(obs?.[1] ?? a?.revenue_cents ?? 0)
-  const cost = BigInt(t.spent) + BigInt(obs?.[2] ?? 0)
+  const cost = BigInt(actual(t)) + BigInt(obs?.[2] ?? 0)
   const duration = obs?.[3] ?? (a?.minutes ? String(a.minutes) : '?')
   return {
     time: entry?.unix_seconds || 0,
@@ -174,13 +176,15 @@ export function Today() {
           ))}
         </div>
       </div>
-      <div className="workGrid">
+      <TodayLayout>
         <section className="panel workStack">
           <h2>
             <ShieldCheck /> Decisions and costs
           </h2>
           {queue.length ? (
-            queue.map((r) => <RowButton key={r.task + r.need + r.event} row={r} />)
+            <Rows items={queue}>
+              {(r) => <RowButton key={r.task + r.need + r.event} row={r} />}
+            </Rows>
           ) : (
             <p>No open requests, reservations or incidents.</p>
           )}
@@ -189,7 +193,7 @@ export function Today() {
           </h3>
           <p>
             {money(sum(planned.map((t) => find(t.spec.id).plan!.estimate)))} planned ·{' '}
-            {money(sum(planned.map((t) => t.spent)))} spent ·{' '}
+            {money(sum(planned.map((t) => actual(t))))} spent ·{' '}
             {money(sum(planned.map((t) => t.held)))} held
           </p>
           <button className="link" onClick={() => go('Budgets')}>
@@ -201,33 +205,41 @@ export function Today() {
             <CalendarDays /> Deadlines
           </h2>
           {due.length ? (
-            due.map((t) => (
-              <TaskLine
-                key={t.spec.id}
-                t={t}
-                reason={find(t.spec.id).date + ' · ' + find(t.spec.id).plan!.due}
-              />
-            ))
+            <Rows items={due}>
+              {(t) => (
+                <TaskLine
+                  key={t.spec.id}
+                  t={t}
+                  reason={find(t.spec.id).date + ' · ' + find(t.spec.id).plan!.due}
+                />
+              )}
+            </Rows>
           ) : (
             <p>No deadlines in the next seven days or overdue.</p>
           )}
           <h3>Needs evidence review</h3>
           {review.length ? (
-            review.map((t) => (
-              <TaskLine
-                key={t.spec.id}
-                t={t}
-                evidence
-                reason={
-                  t.verify.objections.some((o) => !o.resolution)
-                    ? 'Resolve an open dispute'
-                    : t.verify.criteria
-                        .filter((c) => c.status !== 'checked')
-                        .map((c) => c.criterion + ' · ' + c.status.replaceAll('_', ' '))
-                        .join(', ') || t.verify.readiness
-                }
-              />
-            ))
+            <Rows items={review}>
+              {(t) => (
+                <TaskLine
+                  key={t.spec.id}
+                  t={t}
+                  evidence
+                  reason={
+                    t.verify.observations.some((s) => s.endsWith(' review_support'))
+                      ? 'Recheck supporting evidence'
+                      : t.verify.observations.some((s) => s.endsWith(' critical_review'))
+                        ? 'Required claim needs review'
+                        : t.verify.objections.some((o) => !o.resolution)
+                          ? 'Resolve an open dispute'
+                          : t.verify.criteria
+                              .filter((c) => c.status !== 'checked')
+                              .map((c) => c.criterion + ' · ' + c.status.replaceAll('_', ' '))
+                              .join(', ') || t.verify.readiness
+                  }
+                />
+              )}
+            </Rows>
           ) : (
             <p>No disputed, failed or outdated checks.</p>
           )}
@@ -237,18 +249,30 @@ export function Today() {
             <GitBranch /> Work at risk
           </h2>
           {!risk.length && <p>No project warnings.</p>}
-          {risk.map(([p, tasks]) => (
-            <div key={p}>
-              <h3>{p || 'No project assigned'}</h3>
-              {tasks.map((t) => {
-                const why = reasons(t, find(t.spec.id))
-                if (issues.has(t)) why.push('Evidence needs review')
-                return why.length ? (
-                  <TaskLine key={t.spec.id} t={t} reason={why.join(' · ')} />
-                ) : null
-              })}
-            </div>
-          ))}
+          {
+            <Rows items={risk}>
+              {([p, tasks]) => (
+                <div key={p}>
+                  <h3>{p || 'No project assigned'}</h3>
+                  {
+                    <Rows
+                      items={tasks.filter(
+                        (t) => issues.has(t) || reasons(t, find(t.spec.id)).length,
+                      )}
+                    >
+                      {(t) => {
+                        const why = reasons(t, find(t.spec.id))
+                        if (issues.has(t)) why.push('Evidence needs review')
+                        return why.length ? (
+                          <TaskLine key={t.spec.id} t={t} reason={why.join(' · ')} />
+                        ) : null
+                      }}
+                    </Rows>
+                  }
+                </div>
+              )}
+            </Rows>
+          }
           <button className="link" onClick={() => go('Projects')}>
             See all projects <ArrowRight />
           </button>
@@ -271,7 +295,7 @@ export function Today() {
             <p>Outcomes appear when work closes.</p>
           )}
         </section>
-      </div>
+      </TodayLayout>
     </>
   )
 }
@@ -383,6 +407,14 @@ export function Projects() {
   const [filter, set] = useState('')
   const groups = projectMap(data)
   const state = plans(data)
+  const ordered = [...groups].filter(([p]) => !filter || filter === p)
+  for (const [, rows] of ordered)
+    rows.sort((a, b) =>
+      (state(a.spec.id).plan?.due || 'z').localeCompare(state(b.spec.id).plan?.due || 'z'),
+    )
+  const list = ordered.flatMap(([, rows]) => rows)
+  const view = useWindow(list.length, filter)
+  const visible = new Set(view.slice(list))
   const tasks = new Map(data.tasks.map((t) => [t.spec.id, t]))
   return (
     <>
@@ -403,109 +435,108 @@ export function Projects() {
           <p>Add a task, then give it a project and milestone in its plan.</p>
         </section>
       )}
-      {[...groups]
-        .filter(([p]) => !filter || filter === p)
-        .map(([p, group]) => {
-          const milestones = new Map<string, Task[]>()
-          for (const t of group.sort((a, b) =>
-            (state(a.spec.id).plan?.due || 'z').localeCompare(state(b.spec.id).plan?.due || 'z'),
-          )) {
-            const key = state(t.spec.id).plan?.milestone || 'No milestone'
-            if (!milestones.has(key)) milestones.set(key, [])
-            milestones.get(key)!.push(t)
-          }
-          return (
-            <section className="panel workStack" key={p}>
-              <div className="toolbar">
-                <h2>{p || 'No project assigned'}</h2>
-                <span className="tag">
-                  {group.filter((t) => t.work.complete).length} of {group.length} delivered and
-                  verified
-                </span>
-              </div>
-              <Metrics tasks={group} />
-              {[...milestones].map(([name, rows]) => (
-                <div key={name} className="milestone">
-                  <h3>{name}</h3>
-                  {rows.map((t) => {
-                    const key = t.spec.id
-                    const { plan } = state(key)
-                    const flags = reasons(t, state(key))
-                    const decisions = t.history.filter((e) => e.action.op === 'request')
-                    return (
-                      <article key={key} className="workNode">
-                        <div className="toolbar">
-                          <small>
-                            {plan?.due
-                              ? 'Due ' + plan.due
-                              : latest(t)
-                                ? 'Last activity ' + date(latest(t))
-                                : 'No due date'}
-                          </small>
-                          <Status value={status(t)} />
-                        </div>
-                        <button className="plain" onClick={() => open({ kind: 'task', task: t })}>
-                          <strong>{taskName(t)}</strong>
-                        </button>
-                        {flags.length > 0 && <p className="riskText">{flags.join(' · ')}</p>}
-                        <div className="choices">
-                          {plan?.depends.map((id) => (
-                            <button
-                              key={id}
-                              className="dependency"
-                              disabled={!tasks.has(id)}
-                              onClick={() => open({ kind: 'task', task: tasks.get(id) })}
-                            >
-                              <GitBranch />
-                              {tasks.get(id)?.work.complete ? 'Verified' : 'Waiting on'} · {id}
-                            </button>
-                          ))}
-                        </div>
+      {view.controls}
+      {ordered.map(([p, group]) => {
+        const milestones = new Map<string, Task[]>()
+        for (const t of group.filter((t) => visible.has(t))) {
+          const key = state(t.spec.id).plan?.milestone || 'No milestone'
+          if (!milestones.has(key)) milestones.set(key, [])
+          milestones.get(key)!.push(t)
+        }
+        if (!milestones.size) return null
+        return (
+          <section className="panel workStack" key={p}>
+            <div className="toolbar">
+              <h2>{p || 'No project assigned'}</h2>
+              <span className="tag">
+                {group.filter((t) => t.work.complete).length} of {group.length} delivered and
+                verified
+              </span>
+            </div>
+            <Metrics tasks={group} />
+            <CriticalPath group={group} all={tasks} />
+            {[...milestones].map(([name, rows]) => (
+              <div key={name} className="milestone">
+                <h3>{name}</h3>
+                {rows.map((t) => {
+                  const key = t.spec.id
+                  const { plan } = state(key)
+                  const flags = reasons(t, state(key))
+                  const decisions = t.history.filter((e) => e.action.op === 'request')
+                  return (
+                    <article key={key} className="workNode">
+                      <div className="toolbar">
                         <small>
-                          {t.skills
-                            .map((s) => s.name + ' ' + (s.metadata?.version || ''))
-                            .join(' · ')}{' '}
-                          · {decisions.length} requests · {money(t.spent)} spent of{' '}
-                          {money(t.spec.budget_cents)} · {money(t.held)} held
+                          {plan?.due
+                            ? 'Due ' + plan.due
+                            : latest(t)
+                              ? 'Last activity ' + date(latest(t))
+                              : 'No due date'}
                         </small>
-                        <details>
-                          <summary>Routes, permissions and outcomes</summary>
-                          {Object.entries(t.spec.routes).map(([role, model]) => (
-                            <p key={role}>
-                              {role.replace('_', ' ')} → {model}
-                            </p>
-                          ))}
-                          {Object.entries(t.spec.allowed_tools).map(([tool, grants]) => (
-                            <p key={tool}>
-                              {tool} · {grants.join(', ')}
-                            </p>
-                          ))}
-                          <p>
-                            {money(returns(t).revenue)} revenue · {money(returns(t).net)} net ·{' '}
-                            {rate([t])}
+                        <Status value={status(t)} />
+                      </div>
+                      <button className="plain" onClick={() => open({ kind: 'task', task: t })}>
+                        <strong>{taskName(t)}</strong>
+                      </button>
+                      {flags.length > 0 && <p className="riskText">{flags.join(' · ')}</p>}
+                      <div className="choices">
+                        {plan?.depends.map((id) => (
+                          <button
+                            key={id}
+                            className="dependency"
+                            disabled={!tasks.has(id)}
+                            onClick={() => open({ kind: 'task', task: tasks.get(id) })}
+                          >
+                            <GitBranch />
+                            {tasks.get(id)?.work.complete ? 'Verified' : 'Waiting on'} · {id}
+                          </button>
+                        ))}
+                      </div>
+                      <small>
+                        {t.skills
+                          .map((s) => s.name + ' ' + (s.metadata?.version || ''))
+                          .join(' · ')}{' '}
+                        · {decisions.length} requests · {money(actual(t))} spent of{' '}
+                        {money(t.spec.budget_cents)} · {money(t.held)} held
+                      </small>
+                      <details>
+                        <summary>Routes, permissions and outcomes</summary>
+                        {Object.entries(t.spec.routes).map(([role, model]) => (
+                          <p key={role}>
+                            {role.replace('_', ' ')} → {model}
                           </p>
-                        </details>
-                        <div className="actions">
-                          <button className="link" onClick={() => go('Evidence', key)}>
-                            Evidence ·{' '}
-                            {t.verify.criteria.filter((c) => c.status === 'checked').length}/
-                            {t.verify.criteria.length} checks
-                          </button>
-                          <button className="link" onClick={() => go('Handoffs', key)}>
-                            Handoff
-                          </button>
-                          <button className="link" onClick={() => go('Simulation', key)}>
-                            Simulate
-                          </button>
-                        </div>
-                      </article>
-                    )
-                  })}
-                </div>
-              ))}
-            </section>
-          )
-        })}
+                        ))}
+                        {Object.entries(t.spec.allowed_tools).map(([tool, grants]) => (
+                          <p key={tool}>
+                            {tool} · {grants.join(', ')}
+                          </p>
+                        ))}
+                        <p>
+                          {money(returns(t).revenue)} revenue · {money(returns(t).net)} net ·{' '}
+                          {rate([t])}
+                        </p>
+                      </details>
+                      <div className="actions">
+                        <button className="link" onClick={() => go('Evidence', key)}>
+                          Evidence ·{' '}
+                          {t.verify.criteria.filter((c) => c.status === 'checked').length}/
+                          {t.verify.criteria.length} checks
+                        </button>
+                        <button className="link" onClick={() => go('Handoffs', key)}>
+                          Handoff
+                        </button>
+                        <button className="link" onClick={() => go('Simulation', key)}>
+                          Simulate
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            ))}
+          </section>
+        )
+      })}
     </>
   )
 }

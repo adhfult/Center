@@ -34,6 +34,7 @@ import {
   Mark,
   Empty,
   Overlay,
+  DialogShell,
   ErrorBox,
   Status,
   status,
@@ -65,7 +66,8 @@ import { Lab } from './Lab'
 import { Guide, SearchHistory } from './Guide'
 import { Recovery } from './Recovery'
 import { PlanAlerts, plans } from './Planning'
-import { ListChecks } from 'lucide-react'
+import { Inspector } from './WorkspaceTools'
+import { Clock3, ListChecks } from 'lucide-react'
 
 function Logo() {
   return (
@@ -85,7 +87,7 @@ function Logo() {
     </span>
   )
 }
-function LocalSettings() {
+function LocalSettings({ blocked }: { blocked: boolean }) {
   const { theme, toggle, data, open } = useCenter()
   return (
     <Overlay name="Workspace settings">
@@ -114,7 +116,7 @@ function LocalSettings() {
             {theme === 'dark' ? <Sun /> : <Moon />}Use {theme === 'dark' ? 'light' : 'dark'} mode
           </button>
         </div>
-        <button onClick={() => open({ kind: 'routes' })}>
+        <button disabled={blocked} onClick={() => open({ kind: 'routes' })}>
           Choose models for new tasks <ArrowRight />
         </button>
         <Recovery />
@@ -263,7 +265,7 @@ function OtherModal({ m }: { m: Modal }) {
     </Overlay>
   )
 }
-function Dialogs({ m }: { m: Modal }) {
+function Dialogs({ m, blocked }: { m: Modal; blocked: boolean }) {
   const { task, error } = useTaskDetail(m.task)
   if (m.task && !task)
     return (
@@ -307,7 +309,7 @@ function Dialogs({ m }: { m: Modal }) {
     case 'guide':
       return <Guide />
     case 'settings':
-      return <LocalSettings />
+      return <LocalSettings blocked={blocked} />
     case 'agents':
     case 'alerts':
       return <OtherModal m={m} />
@@ -371,6 +373,7 @@ function App() {
   const [modal, show] = useState<Modal | null>(null),
     [message, notice] = useState(''),
     [selected, setSelected] = useState('')
+  const [inspect, inspectActivity] = useState(false)
   const [clock, tick] = useState(Date.now())
   const names = useMemo(() => displayNames(data), [data])
   const sequence = useRef(0)
@@ -480,9 +483,14 @@ function App() {
     await refresh()
     if ('op' in body && body.op === 'new') go('Task board')
   }
-  const count = data?.inbox.rows.filter((r) => r.need === 'approval').length || 0
+  const blocked = !!(err || data?.inbox.incomplete || data?.planning.error)
+  useEffect(() => {
+    if (blocked && modal && modal.kind !== 'settings') show(null)
+  }, [blocked, modal])
+  const count = (!blocked && data?.inbox.rows.filter((r) => r.need === 'approval').length) || 0
   const planState = data && plans(data)
   const alerts =
+    blocked ||
     (planState &&
       data?.tasks.some(
         (t) =>
@@ -544,7 +552,26 @@ function App() {
           {nav(['Analytics', 'Experiments', 'Simulation'])}
         </nav>
         <div className="sidebottom">
-          <button className="plain" title="Task guide" onClick={() => open({ kind: 'guide' })}>
+          <button
+            className="plain"
+            title="Activity"
+            aria-label="Activity"
+            aria-pressed={inspect}
+            disabled={blocked || !data?.tasks.length}
+            onClick={() => {
+              inspectActivity(!inspect)
+              mob(false)
+            }}
+          >
+            <Clock3 />
+            <span>Activity</span>
+          </button>
+          <button
+            disabled={blocked}
+            className="plain"
+            title="Task guide"
+            onClick={() => open({ kind: 'guide' })}
+          >
             <ListChecks />
             <span>Task guide</span>
           </button>
@@ -557,7 +584,7 @@ function App() {
             title="Workspace details"
             aria-label="Workspace details"
             disabled={!data}
-            data-offline={!!err}
+            data-offline={blocked}
             onClick={() => open({ kind: 'settings' })}
           >
             <div className="engineIcon">
@@ -567,7 +594,7 @@ function App() {
               <strong>{data?.demo ? 'Practice mode' : 'On this device'}</strong>
               <small>
                 <i />
-                {err
+                {blocked
                   ? 'Refresh needed'
                   : !data
                     ? 'Opening…'
@@ -603,7 +630,7 @@ function App() {
           </button>
           <div className="spacer" />
           <button
-            disabled={!data}
+            disabled={!data || blocked}
             className="find"
             aria-label="Search"
             onClick={() => open({ kind: 'search' })}
@@ -621,7 +648,7 @@ function App() {
             {theme === 'light' ? <Moon /> : <Sun />}
           </button>
           <button
-            disabled={!data}
+            disabled={!data || blocked}
             className="icon bell"
             aria-label="Notifications"
             onClick={() => open({ kind: 'alerts' })}
@@ -656,122 +683,162 @@ function App() {
               setSelected,
             }}
           >
-            <main key={page}>
-              <div className="heading">
-                <div>
-                  <h1>{page}</h1>
-                  <p>
-                    {subtitles[page] ||
-                      new Date(clock).toLocaleDateString('en-US', {
-                        weekday: 'long',
-                        month: 'long',
-                        day: 'numeric',
-                        year: 'numeric',
-                      })}
-                  </p>
-                </div>
-                <div className="actions">
-                  <button
-                    className="refresh"
-                    aria-label="Refresh workspace"
-                    onClick={() => refresh()}
-                    disabled={busy}
-                  >
-                    <RefreshCw className={busy ? 'spin' : ''} /> <span>Refresh</span>
-                  </button>
-                  {![
-                    'Handoffs',
-                    'Analytics',
-                    'Approvals',
-                    'Experiments',
-                    'Simulation',
-                    'Knowledge',
-                    'Budgets',
-                  ].includes(page) && (
-                    <button className="primary" onClick={create}>
-                      <Plus />
-                      {button}
+            <div className={inspect && !blocked ? 'withInspector' : undefined}>
+              <main key={page}>
+                <div className="heading">
+                  <div>
+                    <h1>{page}</h1>
+                    <p>
+                      {subtitles[page] ||
+                        new Date(clock).toLocaleDateString('en-US', {
+                          weekday: 'long',
+                          month: 'long',
+                          day: 'numeric',
+                          year: 'numeric',
+                        })}
+                    </p>
+                  </div>
+                  <div className="actions">
+                    <button
+                      className="refresh"
+                      aria-label="Refresh workspace"
+                      onClick={() => refresh()}
+                      disabled={busy}
+                    >
+                      <RefreshCw className={busy ? 'spin' : ''} /> <span>Refresh</span>
                     </button>
-                  )}
+                    {!blocked &&
+                      ![
+                        'Handoffs',
+                        'Analytics',
+                        'Approvals',
+                        'Experiments',
+                        'Simulation',
+                        'Knowledge',
+                        'Budgets',
+                      ].includes(page) && (
+                        <button className="primary" onClick={create}>
+                          <Plus />
+                          {button}
+                        </button>
+                      )}
+                  </div>
                 </div>
-              </div>
-              <ErrorBox error={err} />
-              {data.inbox.incomplete && (
-                <ErrorBox
-                  error={
-                    'Some tasks could not be opened. Check these files and refresh. Affected tasks · ' +
-                    data.inbox.errors.join(', ')
-                  }
-                />
-              )}
-              {(data.usage.size >= data.usage.limit * 0.75 || data.usage.tasks >= 1500) && (
-                <div className="callout">
-                  Approaching the dashboard limit · {data.usage.tasks} of 2,000 tasks ·{' '}
-                  {(data.usage.size / 1048576).toFixed(1)} of 32 MiB. Back up before adding more
-                  work.{' '}
-                  <button className="link" onClick={() => open({ kind: 'settings' })}>
-                    Check workspace
-                  </button>
-                </div>
-              )}
-              {page === 'Today' ? (
-                <Today />
-              ) : page === 'Projects' ? (
-                <Projects />
-              ) : page === 'Knowledge' ? (
-                <Knowledge />
-              ) : page === 'Experiments' ? (
-                <Lab />
-              ) : page === 'Budgets' ? (
-                <BudgetPlanner expanded />
-              ) : page === 'Simulation' && task ? (
-                <Simulation
-                  key={[
-                    task.spec.id,
-                    task.history.length,
-                    task.available,
-                    data.planning.revision,
-                  ].join('/')}
-                  t={task}
-                />
-              ) : page === 'Overview' ? (
-                <Overview />
-              ) : page === 'Task board' ? (
-                <Board />
-              ) : page === 'Approvals' ? (
-                <Approvals />
-              ) : page === 'Skill library' ? (
-                <Skills />
-              ) : page === 'Analytics' ? (
-                <>
-                  <Analytics />
-                  <Cohorts />
-                </>
-              ) : task ? (
-                page === 'Evidence' ? (
-                  <Evidence key={task.spec.id} t={task} />
+                {blocked ? (
+                  <section className="panel workStack">
+                    <h2>Workspace needs attention</h2>
+                    <ErrorBox
+                      error={
+                        err ||
+                        data.planning.error ||
+                        'Some records could not be verified. Affected tasks · ' +
+                          data.inbox.errors.join(', ')
+                      }
+                    />
+                    <p>
+                      Decisions and totals are unavailable. Check the workspace, reconcile any later
+                      costs against a separate record, then refresh.
+                    </p>
+                    <Recovery />
+                  </section>
                 ) : (
-                  <Handoffs key={task.spec.id} t={task} />
-                )
-              ) : selected ? (
-                <section className="panel dialogbody">
-                  <h2>Selected task unavailable</h2>
-                  <p>
-                    We couldn’t open “{selected}”. Refresh after checking its file or choose another
-                    task.
-                  </p>
-                  {!!data.tasks.length && <TaskSelect tasks={data.tasks} />}
-                </section>
-              ) : (
-                <Empty
-                  heading="No tasks yet"
-                  detail="Create a task to collect evidence and prepare handoffs."
-                  action="New task"
-                  onClick={create}
-                />
-              )}
-            </main>
-            {modal && <Dialogs m={modal} key={modal.kind} />}
+                  <>
+                    {!data.tasks.length && ['Today', 'Overview'].includes(page) && (
+                      <section className="panel workStack">
+                        <h2>Start with one small task</h2>
+                        <p>
+                          Choose the goal, limit and tools. Add a test for each requirement, review
+                          a request, then collect the evidence for a handoff. Approvals only record
+                          your decision.
+                        </p>
+                        <small>
+                          {data.demo
+                            ? 'Practice changes disappear when the demo stops.'
+                            : 'Work stays on this device. Save a backup in Settings.'}
+                        </small>
+                        <div className="actions">
+                          <button onClick={create}>Set up a task</button>
+                          <button onClick={() => go('Skill library')}>Explore skills</button>
+                        </div>
+                      </section>
+                    )}
+                    {(data.usage.size >= data.usage.limit * 0.75 || data.usage.tasks >= 1500) && (
+                      <div className="callout">
+                        Approaching the dashboard limit · {data.usage.tasks} of 2,000 tasks ·{' '}
+                        {(data.usage.size / 1048576).toFixed(1)} of 32 MiB. Back up before adding
+                        more work.{' '}
+                        <button className="link" onClick={() => open({ kind: 'settings' })}>
+                          Check workspace
+                        </button>
+                      </div>
+                    )}
+                    {page === 'Today' ? (
+                      <Today />
+                    ) : page === 'Projects' ? (
+                      <Projects />
+                    ) : page === 'Knowledge' ? (
+                      <Knowledge />
+                    ) : page === 'Experiments' ? (
+                      <Lab />
+                    ) : page === 'Budgets' ? (
+                      <BudgetPlanner expanded />
+                    ) : page === 'Simulation' && task ? (
+                      <Simulation
+                        key={[
+                          task.spec.id,
+                          task.history.length,
+                          task.available,
+                          data.tasks.map((t) => t.funding).join(),
+                          data.planning.revision,
+                        ].join('/')}
+                        t={task}
+                      />
+                    ) : page === 'Overview' ? (
+                      <Overview />
+                    ) : page === 'Task board' ? (
+                      <Board />
+                    ) : page === 'Approvals' ? (
+                      <Approvals />
+                    ) : page === 'Skill library' ? (
+                      <Skills />
+                    ) : page === 'Analytics' ? (
+                      <>
+                        <Analytics />
+                        <Cohorts />
+                      </>
+                    ) : task ? (
+                      page === 'Evidence' ? (
+                        <Evidence key={task.spec.id} t={task} />
+                      ) : (
+                        <Handoffs key={task.spec.id} t={task} />
+                      )
+                    ) : selected ? (
+                      <section className="panel dialogbody">
+                        <h2>Selected task unavailable</h2>
+                        <p>
+                          We couldn’t open “{selected}”. Refresh after checking its file or choose
+                          another task.
+                        </p>
+                        {!!data.tasks.length && <TaskSelect tasks={data.tasks} />}
+                      </section>
+                    ) : (
+                      <Empty
+                        heading="No tasks yet"
+                        detail="Create a task to collect evidence and prepare handoffs."
+                        action="New task"
+                        onClick={create}
+                      />
+                    )}
+                  </>
+                )}
+              </main>
+              {inspect && !blocked && <Inspector dismiss={() => inspectActivity(false)} />}
+            </div>
+            {modal && (!blocked || modal.kind === 'settings') && (
+              <DialogShell key={modal.kind}>
+                <Dialogs m={modal} blocked={blocked} />
+              </DialogShell>
+            )}
             {message && (
               <div className="toast" role="status">
                 <CircleCheck size={17} />

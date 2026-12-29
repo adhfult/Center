@@ -698,18 +698,28 @@ async function exercise(backend, demo) {
       await page.getByLabel('Select task').selectOption('brief')
       await page.locator('pre').waitFor()
       // A missing selection must never silently export a different task.
+      const savedBrief = await readFile(work + '/brief.json')
       await writeFile(work + '/brief.json', '{}')
       await click('Refresh workspace')
-      await wait('Selected task unavailable')
+      await wait('Workspace needs attention')
       assert.equal(await button('Download ZIP').count(), 0)
-      await page.getByLabel('Select task').selectOption('check-evidence')
-      await page.locator('pre').waitFor()
+      assert.equal(await page.getByLabel('Select task').count(), 0)
+      assert.match(await page.locator('main [role=alert]').innerText(), /brief/)
       await nav('Overview')
+      await wait('Workspace needs attention')
+      assert(await button('Notifications').isDisabled())
+      assert.doesNotMatch(
+        await page.locator('main').innerText(),
+        /up to date|All caught up|Total spend/i,
+      )
+      await nav('Approvals')
+      assert.equal(await page.locator('button.reviewlist').count(), 0)
+      await writeFile(work + '/brief.json', savedBrief)
       await click('Refresh workspace')
-      await wait('Incomplete queue')
-      await click('Notifications')
-      await page.locator('dialog [role=alert]').waitFor()
-      assert(!(await page.locator('dialog').innerText()).includes('up to date'))
+      await page.locator('main [role=alert]').waitFor({ state: 'hidden' })
+      await nav('Handoffs')
+      await page.locator('pre').waitFor()
+      assert.equal(await page.getByLabel('Select task').inputValue(), 'brief')
     }
     assert.deepEqual(errors, [])
     console.log(

@@ -1,3 +1,4 @@
+import { actual, pool } from './core'
 import { useState } from 'react'
 import { api, cents, ErrorBox, Field, money, sum, useCenter } from './core'
 import { lookup } from './Planning'
@@ -13,9 +14,11 @@ export function BudgetPlanner({ expanded = false }: { expanded?: boolean }) {
   const [error, fail] = useState('')
   const [busy, setBusy] = useState(false)
   const enrolled = new Set(data.groups.flatMap((g) => g.members))
-  const eligible = data.tasks.filter((t) => t.version === 2 && !enrolled.has(t.spec.id))
+  const eligible = data.tasks.filter(
+    (t) => t.version === 2 && !Number(t.verify.incidents) && !enrolled.has(t.spec.id),
+  )
   const tasks = eligible.filter((t) => members.includes(t.spec.id))
-  const spent = sum(tasks.map((t) => t.spent))
+  const spent = sum(tasks.map((t) => actual(t)))
   const held = sum(tasks.map((t) => t.held))
   const estimated = data.tasks.filter((t) => lookup(data.planning.plan, t.spec.id)?.estimate)
   async function submit() {
@@ -32,7 +35,7 @@ export function BudgetPlanner({ expanded = false }: { expanded?: boolean }) {
         id: t.spec.id,
         revision: t.history.length,
         held: t.held,
-        spent: t.spent,
+        spent: actual(t).toString(),
         cap: t.spec.budget_cents,
       }))
       if (!review) {
@@ -67,7 +70,7 @@ export function BudgetPlanner({ expanded = false }: { expanded?: boolean }) {
       {expanded &&
         data.groups.map((g) => {
           const entries = data.tasks.filter((t) => g.members.includes(t.spec.id))
-          const used = sum(entries.map((t) => t.spent)) + sum(entries.map((t) => t.held))
+          const { free, losses, room, frozen } = pool(entries, g.cap)
           return (
             <section key={g.name}>
               <h3>
@@ -76,15 +79,22 @@ export function BudgetPlanner({ expanded = false }: { expanded?: boolean }) {
               <p>
                 {data.inbox.incomplete
                   ? 'Check workspace before proceeding'
-                  : money(BigInt(g.cap) - used) + ' uncommitted'}{' '}
+                  : frozen
+                    ? 'New paid work paused for a cost review'
+                    : money(free) + ' available'}{' '}
                 · {g.members.join(', ')}
+                {losses > 0n && ' · ' + money(losses) + ' net excess'}
+                {room < 0n &&
+                  ' · ' +
+                    money(-room) +
+                    (frozen ? ' provisional deficit' : ' over the shared limit')}
               </p>
               <details>
                 <summary>Member history and balances</summary>
                 {entries.map((t) => (
                   <div key={t.spec.id}>
                     <button className="link" onClick={() => open({ kind: 'task', task: t })}>
-                      {t.spec.id} · revision {t.history.length} · {money(t.spent)} spent ·{' '}
+                      {t.spec.id} · revision {t.history.length} · {money(actual(t))} spent ·{' '}
                       {money(t.held)} held
                     </button>
                     {t.history.map(({ action: a, verdict }, i) => {
@@ -93,7 +103,8 @@ export function BudgetPlanner({ expanded = false }: { expanded?: boolean }) {
                         a.op === 'approve' ||
                         a.op === 'reject' ||
                         a.op === 'settle' ||
-                        (a.op === 'record' && ['incident', 'refund', 'resolve'].includes(a.kind))
+                        (a.op === 'record' &&
+                          ['incident', 'refund', 'resolve', 'loss'].includes(a.kind))
                       ) {
                         const amount =
                           a.op === 'request'
@@ -123,13 +134,13 @@ export function BudgetPlanner({ expanded = false }: { expanded?: boolean }) {
       )}
       {estimated.map((t) => {
         const estimate = BigInt(lookup(data.planning.plan, t.spec.id)!.estimate)
-        const diff = estimate - BigInt(t.spent)
+        const diff = estimate - BigInt(actual(t))
         return (
           <p key={t.spec.id}>
             <strong>{taskName(t)}</strong>
             <br />
-            {money(estimate)} estimated · {money(t.spent)} spent · {money(diff < 0n ? -diff : diff)}{' '}
-            {diff < 0n ? 'over' : 'under'} estimate
+            {money(estimate)} estimated · {money(actual(t))} spent ·{' '}
+            {money(diff < 0n ? -diff : diff)} {diff < 0n ? 'over' : 'under'} estimate
           </p>
         )
       })}
@@ -191,7 +202,7 @@ export function BudgetPlanner({ expanded = false }: { expanded?: boolean }) {
                   )
                 }
               />
-              {taskName(t)} · {t.spec.id} · {money(t.spec.budget_cents)} cap · {money(t.spent)}{' '}
+              {taskName(t)} · {t.spec.id} · {money(t.spec.budget_cents)} cap · {money(actual(t))}{' '}
               spent · {money(t.held)} reserved · revision {t.history.length}
             </label>
           ))}

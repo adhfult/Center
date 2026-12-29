@@ -1,3 +1,5 @@
+import { Rows } from './WorkspaceTools'
+import { actual, refundable, disputedExcess } from './core'
 import { useState } from 'react'
 import { Plus, ChevronRight, Search, ArrowRight } from 'lucide-react'
 import {
@@ -28,7 +30,7 @@ import './tasks.css'
 
 function Budget({ t }: { t: Task }) {
   const cap = BigInt(t.spec.budget_cents),
-    spent = BigInt(t.spent),
+    spent = BigInt(actual(t)),
     held = BigInt(t.held)
   const width = (amount: bigint) => (cap ? Number((amount * 10000n) / cap) / 100 : 0) + '%'
   return (
@@ -51,7 +53,9 @@ function Budget({ t }: { t: Task }) {
       <span className="between">
         Available <b>{money(t.available)}</b>
       </span>
-      {BigInt(t.available) < cap - spent - held && <small>Limited by the shared budget</small>}
+      {BigInt(t.available) < cap - spent - held && (
+        <small>Shared limit or cost review in effect</small>
+      )}
     </span>
   )
 }
@@ -231,31 +235,33 @@ export function Board() {
                   </button>
                 )}
               </h3>
-              {cards.map((t) => (
-                <button
-                  className="panel kanban"
-                  key={t.spec.id}
-                  onClick={() => open({ kind: 'task', task: t })}
-                >
-                  <span className="between">
-                    <small>{t.history.length ? ago(latest(t)) : 'New task'}</small>
-                    <ChevronRight size={14} />
-                  </span>
-                  <strong>{taskName(t)}</strong>
-                  <span className="person">
-                    <Mark name={t.skills[0].name} size={25} />
-                    {t.skills.map((skill) => skillName(skill.name)).join(', ')}
-                  </span>
-                  <span className="between">
-                    <Status value={status(t)} />
-                    {t.verify.shipment === 'shipped' && !t.work.complete && (
-                      <small>Review needed</small>
-                    )}
-                  </span>
-                  <PlanBadge t={t} summary={byId(t.spec.id)} />
-                  <Budget t={t} />
-                </button>
-              ))}
+              <Rows items={cards} identity={JSON.stringify([filter, q, focus, project])}>
+                {(t) => (
+                  <button
+                    className="panel kanban"
+                    key={t.spec.id}
+                    onClick={() => open({ kind: 'task', task: t })}
+                  >
+                    <span className="between">
+                      <small>{t.history.length ? ago(latest(t)) : 'New task'}</small>
+                      <ChevronRight size={14} />
+                    </span>
+                    <strong>{taskName(t)}</strong>
+                    <span className="person">
+                      <Mark name={t.skills[0].name} size={25} />
+                      {t.skills.map((skill) => skillName(skill.name)).join(', ')}
+                    </span>
+                    <span className="between">
+                      <Status value={status(t)} />
+                      {t.verify.shipment === 'shipped' && !t.work.complete && (
+                        <small>Review needed</small>
+                      )}
+                    </span>
+                    <PlanBadge t={t} summary={byId(t.spec.id)} />
+                    <Budget t={t} />
+                  </button>
+                )}
+              </Rows>
               {!cards.length && (
                 <div className="laneempty">
                   {q || filter || focus || project ? (
@@ -335,7 +341,7 @@ export function TaskDetail({ t }: { t: Task }) {
         <div className="facts">
           {[
             ['Budget', t.spec.budget_cents],
-            ['Spent', t.spent],
+            ['Spent', actual(t)],
             ['Held', t.held],
             ['Available', t.available],
           ].map(([k, v]) => (
@@ -345,6 +351,20 @@ export function TaskDetail({ t }: { t: Task }) {
             </div>
           ))}
         </div>
+        {Number(t.verify.incidents) > 0 && (
+          <p className="callout">
+            Cost review open · {money(actual(t) + BigInt(t.held) + disputedExcess(t))} including
+            reported charges and other holds.
+          </p>
+        )}
+        {BigInt(t.loss) > 0n && (
+          <p className="callout">
+            {money(t.spent)} authorized · {money(t.loss)} confirmed excess included in spending.
+          </p>
+        )}
+        {!legacy && refundable(t).length > 0 && (
+          <button onClick={() => open({ kind: 'refund', task: t })}>Record a credit</button>
+        )}
         {legacy ? (
           <p className="callout">
             This older task is read-only. Create an upgraded copy before adding changes.

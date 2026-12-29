@@ -174,7 +174,7 @@ def comparison(center, result, lock):
     if live["inbox"]["incomplete"]:
         changes.append("Live records are incomplete. Missing tasks may also be unreadable.")
     def balance(t):
-        return f'revision {len(t["history"])}, {t["spent"]}¢ spent, {t["held"]}¢ held'
+        return f'revision {len(t["history"])}, {int(t["spent"])+int(t["loss"])}¢ spent, {t["held"]}¢ held'
     def settings_index(folder):
         return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in settings(folder)}
     with lock(center.store) as config:

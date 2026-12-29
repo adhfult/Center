@@ -13,7 +13,9 @@ type Fact = {
   verified: string
   replaces: number
   superseded: boolean
+  support: 'current' | 'review' | 'missing' | 'reference' | 'unlinked'
 }
+const recheck = (f: Fact) => f.support === 'review' || f.support === 'missing'
 type Book = { revision: number; facts: Fact[] }
 export function Knowledge() {
   const { data, taskName, go, notice, open } = useCenter()
@@ -37,10 +39,12 @@ export function Knowledge() {
     return () => {
       alive = false
     }
-  }, [retry])
+  }, [retry, data])
   const facts = book?.facts || []
   const past = new Set(facts.filter((f) => f.superseded).map((f) => f.id))
-  const visible = facts
+  const [reviewsOnly, filter] = useState(false)
+  const pending = facts.filter((f) => !f.superseded && recheck(f))
+  const visible = (reviewsOnly ? pending : facts)
     .filter((f) =>
       [f.project, f.source, f.quote, f.task, f.fact, '#' + f.id]
         .join(' ')
@@ -72,6 +76,7 @@ export function Knowledge() {
       choose(undefined)
       ask(undefined)
       search('')
+      filter(false)
       notice(
         action === 'remove'
           ? 'Fact removed'
@@ -106,6 +111,13 @@ export function Knowledge() {
             onChange={(e) => search(e.target.value)}
           />
         </Field>
+        {(pending.length > 0 || reviewsOnly) && (
+          <div className="actions">
+            <button aria-pressed={reviewsOnly} onClick={() => filter(!reviewsOnly)}>
+              {reviewsOnly ? 'Show all facts' : 'Recheck linked evidence (' + pending.length + ')'}
+            </button>
+          </div>
+        )}
         <ErrorBox error={error} />
         {error && (
           <button
@@ -225,18 +237,34 @@ export function Knowledge() {
               {f.project} · #{f.id}
             </strong>
             <span className="tag">
-              {past.has(f.id) ? 'Superseded' : f.verified ? 'Reviewed' : 'Needs review'}
+              {past.has(f.id)
+                ? 'Superseded'
+                : recheck(f)
+                  ? 'Recheck evidence'
+                  : f.verified
+                    ? 'Reviewed'
+                    : 'Needs review'}
             </span>
           </div>
           <h3>{f.fact}</h3>
           <p className="excerpt">{f.quote}</p>
           <small>
             {f.source} · Saved {new Date(f.created).toLocaleDateString()}{' '}
-            {f.verified && ' · Verified ' + new Date(f.verified).toLocaleDateString()}{' '}
+            {f.verified && ' · Last reviewed ' + new Date(f.verified).toLocaleDateString()}{' '}
             {f.replaces > 0 && ' · Replaces #' + f.replaces}
           </small>
+          {recheck(f) && !f.superseded && (
+            <p className="callout">
+              {f.support === 'missing'
+                ? 'The linked task or record is unavailable.'
+                : 'The linked evidence needs another review.'}{' '}
+              Check the original record, then replace this fact with a current reference. Its
+              earlier review date stays in history.
+            </p>
+          )}
+          {f.support === 'current' && <small>Linked evidence is current</small>}
           <div className="actions">
-            {f.task && (
+            {f.task && f.support !== 'missing' && (
               <button
                 onClick={() => {
                   const task = data.tasks.find((x) => x.spec.id === f.task)
@@ -250,7 +278,9 @@ export function Knowledge() {
             )}
             {!past.has(f.id) && (
               <>
-                <button onClick={() => ask({ fact: f, type: 'verify' })}>Verify</button>
+                {!recheck(f) && (
+                  <button onClick={() => ask({ fact: f, type: 'verify' })}>Verify</button>
+                )}
                 <button onClick={() => start(f)}>Replace</button>
               </>
             )}

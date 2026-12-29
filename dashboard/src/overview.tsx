@@ -1,3 +1,4 @@
+import { actual, pool } from './core'
 import { useMemo, useState } from 'react'
 import {
   ArrowUpRight,
@@ -48,8 +49,8 @@ function dates(days: number) {
 }
 function cash(a: Action) {
   if (a.op === 'settle') return BigInt(a.actual_cents)
-  if (a.op === 'record' && ['resolve', 'refund'].includes(a.kind))
-    return (a.kind === 'resolve' ? 1n : -1n) * BigInt(a.args[1])
+  if (a.op === 'record' && ['resolve', 'refund', 'loss'].includes(a.kind))
+    return (a.kind === 'refund' ? -1n : 1n) * BigInt(a.args[1])
   return 0n
 }
 function spendSeries(tasks: Task[], days: number) {
@@ -350,7 +351,7 @@ export function TaskRow({ t }: { t: Task }) {
         </span>
       </div>
       <Status value={status(t)} />
-      <span className="rowcost">{money(t.spent)}</span>
+      <span className="rowcost">{money(actual(t))}</span>
       <ChevronRight size={16} />
     </button>
   )
@@ -391,6 +392,7 @@ export function checkProblems(tasks: Task[]) {
   return tasks.filter(
     (t) =>
       (t.verify.shipment === 'shipped' && t.verify.readiness !== 'verified') ||
+      t.verify.observations.some((s) => / (review_support|critical_review)$/.test(s)) ||
       t.verify.objections.some((o) => !o.resolution) ||
       t.verify.criteria.some((c) =>
         [
@@ -480,9 +482,19 @@ export function Overview() {
     tasks = activeTasks(data.tasks),
     packs = agents(tasks),
     queue = waiting(data.inbox.rows)
-  const totals = sum(data.tasks.map((t) => t.spent)),
+  const totals = sum(data.tasks.map((t) => actual(t))),
     held = sum(data.tasks.map((t) => t.held))
   const grouped = new Set(data.groups.flatMap((g) => g.members))
+  const byId = new Map(data.tasks.map((t) => [t.spec.id, t]))
+  const pools = data.groups.map((g) =>
+    pool(
+      g.members.flatMap((id) => byId.get(id) ?? []),
+      g.cap,
+    ),
+  )
+  const free =
+    sum(data.tasks.filter((t) => !grouped.has(t.spec.id)).map((t) => t.available)) +
+    sum(pools.map((p) => p.free))
   const caps = new Map(data.tasks.map((t) => [t.spec.id, BigInt(t.spec.budget_cents)]))
   const cap =
     sum(data.tasks.filter((t) => !grouped.has(t.spec.id)).map((t) => t.spec.budget_cents)) +
@@ -582,18 +594,15 @@ export function Overview() {
       {data.groups.length > 0 && !data.inbox.incomplete && (
         <details className="panel budget-detail">
           <summary>
-            Shared budgets · Workspace total · {money(cap - totals - held)} available ·{' '}
-            {money(held)} reserved
+            Shared budgets · Workspace total · {money(free)} available · {money(held)} reserved
           </summary>
-          {data.groups.map((g) => {
-            const children = data.tasks.filter((t) => g.members.includes(t.spec.id))
-            const used = sum(children.map((t) => BigInt(t.spent) + BigInt(t.held)))
-            const childCap = sum(children.map((t) => t.spec.budget_cents))
+          {data.groups.map((g, i) => {
+            const balance = pools[i]
             return (
               <p key={g.name}>
-                <strong>{g.name}</strong> · {children.length} tasks ·{' '}
-                {money((childCap < BigInt(g.cap) ? childCap : BigInt(g.cap)) - used)} available of{' '}
-                {money(g.cap)} shared limit{' '}
+                <strong>{g.name}</strong> · {g.members.length} tasks · {money(balance.free)}{' '}
+                available of {money(g.cap)} shared limit {balance.frozen && ' · Paid work paused'}
+                {balance.room < 0n && ' · ' + money(-balance.room) + ' deficit'}
                 {!g.enrolled_at && ' · Migrate before authorizing new costs'}
               </p>
             )
@@ -699,7 +708,7 @@ export function Analytics() {
       const obs = h[index]?.args,
         o = h.find((a) => a.op === 'outcome')!
       const revenue = BigInt(obs?.[1] ?? o.revenue_cents),
-        cost = BigInt(t.spent) + BigInt(obs?.[2] ?? 0)
+        cost = BigInt(actual(t)) + BigInt(obs?.[2] ?? 0)
       return {
         t,
         revenue,
@@ -781,7 +790,7 @@ export function Analytics() {
                   <b>{money(n)}</b>
                   <progress
                     value={Number(n)}
-                    max={Number(sum(data.tasks.map((t) => t.spent))) || 1}
+                    max={Number(sum(data.tasks.map((t) => actual(t)))) || 1}
                   />
                 </div>
               ))}

@@ -11,11 +11,11 @@ import {
   Overlay,
   Form,
   Field,
-  lines,
   value,
   recordName,
   title,
   Status,
+  statusLabel,
   date,
   kind,
   describe,
@@ -509,6 +509,43 @@ export function Evidence({ t }: { t: Task }) {
     </>
   )
 }
+export function SupportReview({ t, jump }: { t: Task; jump?: (n: string) => void }) {
+  const { go } = useCenter()
+  const pending = [...observationMap(t)].filter(
+    ([, s]) => s === 'critical_review' || s === 'review_support',
+  )
+  if (!pending.length) return null
+  const required = pending.filter(([, s]) => s === 'critical_review').length
+  return (
+    <section className="proof-review">
+      <strong>
+        {required > 0 ? 'Required claims need review' : 'Recheck supporting evidence'}
+      </strong>
+      <p>
+        {required > 0
+          ? 'Work that depends on this task is waiting. Record a new claim with current evidence, then withdraw the outdated claim with a reason.'
+          : 'Some claims or decisions refer to evidence that changed or failed. These links are advisory and do not block dependent work.'}
+      </p>
+      {jump ? (
+        <div>
+          {pending.map(([id, status]) => (
+            <button className="link" key={id} onClick={() => jump(id.slice(1))}>
+              {id} ·{' '}
+              {status === 'critical_review'
+                ? 'Required claim'
+                : recordName(kind(t.history[Number(id.slice(1)) - 1].action))}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <button className="link" onClick={() => go('Evidence', t.spec.id)}>
+          Review {pending.length === 1 ? 'record' : 'records'} in Evidence <ArrowRight />
+        </button>
+      )}
+    </section>
+  )
+}
+
 function EvidenceLog({ t }: { t: Task }) {
   const { open } = useCenter()
   function jump(n: string) {
@@ -554,7 +591,7 @@ function EvidenceLog({ t }: { t: Task }) {
       latest.set(key, i + 1)
     }
     const references =
-      a.kind === 'proof_claim'
+      a.kind === 'proof_claim' || a.kind === 'proof_critical'
         ? args.slice(1)
         : a.kind === 'proof_decision'
           ? args.slice(4)
@@ -610,7 +647,9 @@ function EvidenceLog({ t }: { t: Task }) {
                 <small>Related records</small>
                 {[...links.get(e.n)!].map((id) => (
                   <button className="link" key={id} onClick={() => jump(String(id))}>
-                    #{id} · {recordName(kind(t.history[id - 1].action))}
+                    {e.n > id ? 'Uses' : 'Referenced by'} #{id} ·{' '}
+                    {recordName(kind(t.history[id - 1].action))}
+                    {observations.has('#' + id) && ' · ' + statusLabel(observations.get('#' + id)!)}
                   </button>
                 ))}
               </div>
@@ -628,6 +667,7 @@ function EvidenceLog({ t }: { t: Task }) {
         )}
       </section>
       <div className="stack">
+        <SupportReview t={t} jump={jump} />
         <Problems t={t} jump={jump} />
         <Criteria t={t} jump={jump} />
         <p className="callout">
@@ -647,6 +687,7 @@ const proofFields: Record<string, string[]> = {
   artifact: ['Artifact ID', 'Revision', 'Description', 'File reference', 'Artifact text'],
   check: ['Criterion', 'Target event', 'Method', 'Expected'],
   claim: ['Claim', 'Supporting events'],
+  critical: ['Claim', 'Supporting events'],
   decision: [
     'Alternatives',
     'Reason',
@@ -707,7 +748,11 @@ function EvidenceForm({ t, check }: { t: Task; check?: Check }) {
         disabled={t.version !== 2 || !!missingTarget}
         submit={(d) => {
           const args = fields.flatMap((f) => {
-            if (f === 'Supporting events') return lines(value(d, f).replaceAll(',', '\n'))
+            if (f === 'Supporting events') {
+              const ids = d.getAll(f).map(String)
+              if (!ids.length || ids.length > 32) throw Error('Choose 1 to 32 supporting records.')
+              return ids
+            }
             if (fixed[f] !== undefined) return [fixed[f]]
             if (
               t.spec.required_tests &&
@@ -752,8 +797,47 @@ function EvidenceForm({ t, check }: { t: Task; check?: Check }) {
             ))}
           </select>
         </Field>
+        {type === 'critical' && (
+          <p className="callout">
+            If any linked evidence changes or fails, this task and dependent work wait for review. A
+            regular claim is advisory.
+          </p>
+        )}
         <div className="stack" key={choice}>
           {fields.map((f) => {
+            if (f === 'Supporting events') {
+              const allowed = type === 'decision' ? ['claim', 'critical'] : []
+              const options = prior
+                .filter(
+                  (e) =>
+                    ['source', 'quote', 'artifact', 'check', ...allowed].includes(kind(e.action)) &&
+                    ['current', 'unique', 'checked', 'critical_current'].includes(
+                      observations.get('#' + e.n) || '',
+                    ),
+                )
+                .reverse()
+              return (
+                <fieldset key={f}>
+                  <legend>Supporting records</legend>
+                  <small>
+                    {options.length
+                      ? 'Choose 1 to 32 current records. These links stay on the selected versions.'
+                      : 'Add a current source, quote, draft or passing check first.'}
+                  </small>
+                  <div className="choices stack support-picker">
+                    {options.map(({ n, action }) => (
+                      <label key={n}>
+                        <input type="checkbox" name={f} value={n} />
+                        <span>
+                          #{n} · {recordName(kind(action))} ·{' '}
+                          {action.args?.slice(0, 3).join(' · ').slice(0, 100)}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )
+            }
             if (bound && (f === 'Method' || f === 'Expected')) return null
             if (missingTarget && f !== 'Criterion') return null
             let choices: [string, string][] | undefined
@@ -805,13 +889,7 @@ function EvidenceForm({ t, check }: { t: Task; check?: Check }) {
               <Field
                 name={fieldNames[f] || f}
                 key={f}
-                hint={
-                  f === 'Supporting events'
-                    ? 'Enter earlier record numbers, separated by commas.'
-                    : choices?.length === 0
-                      ? 'Add a compatible record first.'
-                      : undefined
-                }
+                hint={choices?.length === 0 ? 'Add a compatible record first.' : undefined}
               >
                 {choices ? (
                   <select

@@ -1,3 +1,4 @@
+import { actual } from './core'
 import { useState } from 'react'
 import { ArrowRight, CalendarDays, Check, Plus, X } from 'lucide-react'
 import {
@@ -131,7 +132,7 @@ export function PlanBadge({
       {plan.estimate && (
         <small>
           Estimated {money(plan.estimate)} ·{' '}
-          {BigInt(t.spent) > BigInt(plan.estimate) ? 'Over estimate' : 'Within estimate'}
+          {BigInt(actual(t)) > BigInt(plan.estimate) ? 'Over estimate' : 'Within estimate'}
         </small>
       )}
     </span>
@@ -284,10 +285,10 @@ export function PlanEditor({ t }: { t: Task }) {
         </small>
         {original?.estimate && (
           <div className="callout">
-            Estimated {money(original.estimate)} · Spent {money(t.spent)} · Held {money(t.held)}
+            Estimated {money(original.estimate)} · Spent {money(actual(t))} · Held {money(t.held)}
             <br />
             Difference from estimate after holds ·{' '}
-            {money(BigInt(original.estimate) - BigInt(t.spent) - BigInt(t.held))}
+            {money(BigInt(original.estimate) - BigInt(actual(t)) - BigInt(t.held))}
           </div>
         )}
         {date && isActive(t) && (
