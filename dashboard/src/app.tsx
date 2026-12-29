@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Search,
@@ -14,15 +14,20 @@ import {
   Menu,
   X,
   CircleCheck,
-  Database,
+  Laptop,
+  UserRound,
 } from 'lucide-react'
 import {
   AppContext,
+  displayNames,
+  TaskSelect,
   Modal,
   Page,
   pages,
   Workspace,
   useCenter,
+  useTaskDetail,
+  catalog,
   latest,
   title,
   api,
@@ -33,7 +38,7 @@ import {
   Status,
   status,
 } from './core'
-import { Overview, Analytics, agents, activeTasks, RowButton } from './overview'
+import { Overview, Analytics, agents, activeTasks, checkProblems, RowButton } from './overview'
 import { Board, Approvals, Create, TaskAction, TaskDetail } from './tasks'
 import { Skills, Evidence, Handoffs, PackEditor, RouteEditor, ProofForm } from './library'
 import './style.css'
@@ -64,17 +69,21 @@ function LocalSettings() {
         <h3>{data.demo ? 'Demo workspace' : 'Local workspace'}</h3>
         <p>
           {data.demo
-            ? 'Synthetic tasks live in an isolated directory and disappear when the demo server stops. Start the server without --demo to work in your local store.'
-            : 'Changes are stored on this device in the selected Center directory. Back up the entire folder, including the envelope ledger and template defaults.'}
+            ? 'These are practice tasks. Changes disappear when you stop the demo. Open a local workspace to keep your work.'
+            : 'Your work stays on this device. Back up the entire workspace folder, including hidden files, to keep shared budgets, skills and model choices together.'}
         </p>
-        <div className="line">
-          <Database size={17} />
-          {title(data.backend)} CLI · Local only
-        </div>
-        <p className="muted">
-          Agents are skill assignments. Center records proposals, decisions and costs. It never runs a
-          tool or pays a provider.
+        <p>
+          Center records requests, decisions and costs. Approving a request never runs a tool or
+          pays anyone.
         </p>
+        <details>
+          <summary>Privacy and technical details</summary>
+          <p>
+            Use Center on a trusted device. Other programs on this computer can view your work and
+            make decisions. Keep this window and its local address private.
+          </p>
+          <small>Local engine · {title(data.backend)}</small>
+        </details>
         <div className="between">
           <h3>Appearance</h3>
           <button onClick={toggle}>
@@ -82,7 +91,7 @@ function LocalSettings() {
           </button>
         </div>
         <button onClick={() => open({ kind: 'routes' })}>
-          Configure model routes <ArrowRight />
+          Choose models for new tasks <ArrowRight />
         </button>
         <small>Ctrl / ⌘ K · Search &nbsp; · &nbsp; Esc · Close dialog</small>
       </div>
@@ -90,12 +99,13 @@ function LocalSettings() {
   )
 }
 function Finder() {
-  const { go, open, data } = useCenter()
+  const { go, open, data, taskName, skillName } = useCenter()
   const [q, query] = useState('')
   const matches = (s: string) => s.toLowerCase().includes(q.trim().toLowerCase())
   const tasks = data.tasks.filter((t) =>
     matches(t.spec.id + ' ' + t.spec.goal + ' ' + t.skills.map((p) => p.name).join(' ')),
   )
+  const skills = catalog(data).filter((p) => matches(p.name + ' ' + p.purpose))
   const names = (Object.keys(pages) as Page[]).filter(matches)
   return (
     <Overlay name="Search workspace">
@@ -113,6 +123,7 @@ function Finder() {
                 e.preventDefault()
                 if (names.length) go(names[0])
                 else if (tasks.length) open({ kind: 'task', task: tasks[0] })
+                else if (skills.length) open({ kind: 'pack', pack: skills[0] })
               }
             }}
           />
@@ -134,11 +145,21 @@ function Finder() {
             onClick={() => open({ kind: 'task', task: t })}
           >
             <Mark name={t.skills[0].name} size={28} />
-            {t.spec.goal}
+            {taskName(t)}
             <Status value={status(t)} />
           </button>
         ))}
-        {!(tasks.length + names.length) && (
+        {skills.slice(0, 20).map((p) => (
+          <button
+            key={'skill-' + p.name}
+            className="plain result"
+            onClick={() => open({ kind: 'pack', pack: p })}
+          >
+            <Mark name={p.name} size={28} />
+            {skillName(p.name)} <small>Skill</small>
+          </button>
+        ))}
+        {!(tasks.length + names.length + skills.length) && (
           <Empty heading="No matches" detail="Try a different task ID, skill or page name." />
         )}
       </div>
@@ -146,8 +167,10 @@ function Finder() {
   )
 }
 function OtherModal({ m }: { m: Modal }) {
-  const { data, open, go } = useCenter()
-  const rows = data.inbox.rows.filter((r) => ['approval', 'settlement', 'incident'].includes(r.need))
+  const { data, open, go, taskName, skillName } = useCenter()
+  const rows = data.inbox.rows.filter((r) =>
+    ['approval', 'settlement', 'incident'].includes(r.need),
+  )
   if (m.kind === 'alerts')
     return (
       <Overlay name="Needs attention">
@@ -155,17 +178,15 @@ function OtherModal({ m }: { m: Modal }) {
           {data.inbox.incomplete && (
             <ErrorBox error="Incomplete workspace. Some requests may be missing." />
           )}
-          {data.inbox.rows
-            .filter((r) => r.need === 'failed')
-            .map((r) => (
-              <button key={r.task} onClick={() => go('Evidence', r.task)}>
-                Check failed · {r.task} <ArrowRight />
-              </button>
-            ))}
+          {checkProblems(data.tasks).map((t) => (
+            <button key={t.spec.id} onClick={() => go('Evidence', t.spec.id)}>
+              Review checks · {taskName(t)} <ArrowRight />
+            </button>
+          ))}
           {rows.length
             ? rows.map((r) => <RowButton key={r.task + ':' + r.event} row={r} />)
             : !data.inbox.incomplete &&
-              !data.inbox.rows.some((r) => r.need === 'failed') && (
+              !checkProblems(data.tasks).length && (
                 <Empty
                   heading="You're up to date"
                   detail="Pending decisions and reserved funds will appear here."
@@ -179,14 +200,12 @@ function OtherModal({ m }: { m: Modal }) {
     )
   const tasks = activeTasks(data.tasks)
   return (
-    <Overlay name="Active agents">
+    <Overlay name="Assigned skills">
       <div className="dialogbody">
-        <p>
-          Each agent represents a skill assigned to open tasks. There are no running model processes.
-        </p>
+        <p>Choose a task to see how it uses each skill.</p>
         {agents(tasks).map((name) => (
           <details key={name} open>
-            <summary>{title(name)}</summary>
+            <summary>{skillName(name)}</summary>
             {tasks
               .filter((t) => t.skills.some((p) => p.name === name))
               .map((t) => (
@@ -196,7 +215,7 @@ function OtherModal({ m }: { m: Modal }) {
                   onClick={() => open({ kind: 'task', task: t })}
                 >
                   <Mark name={name} />
-                  {t.spec.goal}
+                  {taskName(t)}
                   <ChevronRight />
                 </button>
               ))}
@@ -210,6 +229,21 @@ function OtherModal({ m }: { m: Modal }) {
   )
 }
 function Dialogs({ m }: { m: Modal }) {
+  const { task, error } = useTaskDetail(m.task)
+  if (m.task && !task)
+    return (
+      <Overlay name={error ? 'Couldn’t open this task' : 'Opening task'}>
+        <div className="dialogbody">
+          {error ? (
+            <ErrorBox error={error} />
+          ) : (
+            <div className="skeleton" aria-label="Loading task" />
+          )}
+        </div>
+      </Overlay>
+    )
+  if (task) m = { ...m, task }
+
   switch (m.kind) {
     case 'settings':
       return <LocalSettings />
@@ -227,7 +261,7 @@ function Dialogs({ m }: { m: Modal }) {
     case 'routes':
       return <RouteEditor />
     case 'proof':
-      return <ProofForm t={m.task!} />
+      return <ProofForm t={m.task!} check={m.check} />
     default:
       return <TaskAction m={m} />
   }
@@ -243,12 +277,12 @@ function currentPage() {
 }
 const subtitles: Record<Page, string> = {
   Overview: '',
-  'Task board': 'Track work from intake to outcome.',
-  Approvals: 'Review permissions, spending limits and open reservations.',
-  'Skill library': 'Manage reusable skills and model routes.',
-  Evidence: 'Inspect sources, revisions and acceptance checks.',
+  'Task board': 'Find work that needs a decision or is ready to close.',
+  Approvals: 'Decide what to allow and confirm final costs.',
+  'Skill library': 'Choose tools, permissions and checks for new tasks.',
+  Evidence: 'See what was checked and what changed.',
   Analytics: 'Track spend, performance and returns.',
-  Handoffs: 'Review the three files before exporting a packet.',
+  Handoffs: 'Choose what to share and review each file before downloading.',
 }
 function initialTheme() {
   try {
@@ -271,6 +305,7 @@ function App() {
     [message, notice] = useState(''),
     [selected, setSelected] = useState('')
   const [clock, tick] = useState(Date.now())
+  const names = useMemo(() => displayNames(data), [data])
   const sequence = useRef(0)
   const refresh = useCallback(async (silent = false) => {
     const n = ++sequence.current
@@ -280,7 +315,7 @@ function App() {
       if (n !== sequence.current) return
       v.tasks.sort((a, b) => latest(b) - latest(a))
       setData(v)
-      setSelected((id) => (v.tasks.some((t) => t.spec.id === id) ? id : v.tasks[0]?.spec.id || ''))
+      setSelected((id) => id || v.tasks[0]?.spec.id || '')
       error('')
     } catch (e) {
       if (n === sequence.current) error((e as Error).message)
@@ -353,6 +388,7 @@ function App() {
   }, [mobile])
   const toggle = () => mode(theme === 'light' ? 'dark' : 'light')
   function open(m: Modal) {
+    if (m.task) setSelected(m.task.spec.id)
     show(m)
     mob(false)
   }
@@ -370,7 +406,7 @@ function App() {
       result.code === 2
         ? 'Request sent to the approval inbox'
         : result.code === 3
-          ? 'Denied by policy. The refusal is in the task log.'
+          ? 'Request declined. Open the task history to see why.'
           : note
     show(null)
     notice(msg)
@@ -380,8 +416,9 @@ function App() {
   const count = data?.inbox.rows.filter((r) => r.need === 'approval').length || 0
   const alerts =
     data?.inbox.incomplete ||
+    !!(data && checkProblems(data.tasks).length) ||
     data?.inbox.rows.some((r) => ['approval', 'incident', 'settlement', 'failed'].includes(r.need))
-  const task = data?.tasks.find((t) => t.spec.id === selected) || data?.tasks[0]
+  const task = data?.tasks.find((t) => t.spec.id === selected)
   const create = () =>
     open(
       page === 'Skill library'
@@ -391,7 +428,11 @@ function App() {
           : { kind: 'create' },
     )
   const button =
-    page === 'Skill library' ? 'New skill' : page === 'Evidence' && task ? 'Add evidence' : 'New task'
+    page === 'Skill library'
+      ? 'New skill'
+      : page === 'Evidence' && task
+        ? 'Add evidence'
+        : 'New task'
   const nav = (names: Page[]) =>
     names.map((name) => {
       const Icon = pages[name]
@@ -433,17 +474,26 @@ function App() {
           </button>
           <button
             className="engine plain"
-            title="Backend status"
+            title="Workspace details"
+            aria-label="Workspace details"
+            disabled={!data}
+            data-offline={!!err}
             onClick={() => open({ kind: 'settings' })}
           >
             <div className="engineIcon">
-              <Database size={17} />
+              <Laptop size={17} />
             </div>
             <span>
-              <strong>{data ? title(data.backend) : 'Local'} backend</strong>
+              <strong>{data?.demo ? 'Practice mode' : 'On this device'}</strong>
               <small>
                 <i />
-                {err ? 'Check connection' : data ? 'Connected' : 'Connecting'}
+                {err
+                  ? 'Refresh needed'
+                  : !data
+                    ? 'Opening…'
+                    : data.demo
+                      ? 'Temporary data'
+                      : 'Local workspace'}
               </small>
             </span>
           </button>
@@ -462,7 +512,11 @@ function App() {
             <PanelLeft />
           </button>
           <span className="vert" />
-          <button className="plain location" disabled={!data} onClick={() => open({ kind: 'settings' })}>
+          <button
+            className="plain location"
+            disabled={!data}
+            onClick={() => open({ kind: 'settings' })}
+          >
             <span>{data?.demo ? 'Demo workspace' : 'Local workspace'}</span>
             <ChevronRight size={15} />
             <strong>{page}</strong>
@@ -476,7 +530,7 @@ function App() {
           >
             <Search />
             <span>Search workspace</span>
-            <kbd>⌘ K</kbd>
+            <kbd>{navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
           <button
             aria-label={'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode'}
@@ -498,16 +552,17 @@ function App() {
           <span className="vert" />
           <button
             className="avatar"
-            aria-label="Operator settings"
+            aria-label="Workspace settings"
             disabled={!data}
             onClick={() => open({ kind: 'settings' })}
           >
-            LO
+            <UserRound size={17} />
           </button>
         </header>
         {data ? (
           <AppContext.Provider
             value={{
+              ...names,
               data,
               open,
               close: () => show(null),
@@ -556,7 +611,7 @@ function App() {
               {data.inbox.incomplete && (
                 <ErrorBox
                   error={
-                    'Incomplete workspace. Run center doctor and refresh. Invalid tasks: ' +
+                    'Some tasks could not be opened. Check these files and refresh. Affected tasks · ' +
                     data.inbox.errors.join(', ')
                   }
                 />
@@ -577,6 +632,15 @@ function App() {
                 ) : (
                   <Handoffs key={task.spec.id} t={task} />
                 )
+              ) : selected ? (
+                <section className="panel dialogbody">
+                  <h2>Selected task unavailable</h2>
+                  <p>
+                    We couldn’t open “{selected}”. Refresh after checking its file or choose another
+                    task.
+                  </p>
+                  {!!data.tasks.length && <TaskSelect tasks={data.tasks} />}
+                </section>
               ) : (
                 <Empty
                   heading="No tasks yet"

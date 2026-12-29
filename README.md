@@ -8,6 +8,8 @@ Start with the [operator guide](docs/operations.md), [implementation record](doc
 
 ## Open the graphical dashboard
 
+Start in **Needs your attention** to review requests, confirm held costs and check changed evidence. The sidebar tells you whether your workspace is temporary. Settings includes the local engine name for troubleshooting. Use `center summary --json` for the same read-only, versioned overview from either CLI. The summary excludes private evidence text but still contains task and financial details.
+
 From this workspace or the extracted Linux x86-64 dashboard kit, run
 
 ```bash

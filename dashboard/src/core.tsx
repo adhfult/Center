@@ -38,6 +38,12 @@ export const pages = {
   Handoffs: PackageOpen,
 }
 export type Page = keyof typeof pages
+export const roleNames = {
+  local: 'On this device',
+  coding: 'Coding',
+  triage: 'Initial review',
+  red_team: 'Independent review',
+}
 export const roles = ['local', 'coding', 'triage', 'red_team'] as const
 export type Routes = Record<(typeof roles)[number], string>
 export const perms = ['read', 'write', 'delete', 'send', 'spend', 'publish']
@@ -69,34 +75,51 @@ export type Spec = {
   routes: Routes
   budget_cents: string
 }
-export type Action = {
-  op: string
-  kind: string
-  args: string[]
-  role: keyof Routes
-  skill: string
-  tool: string
-  target: string
-  permission: string
-  ceiling_cents: string
-  id: number
-  actual_cents: string
-  status: string
-  revenue_cents: string
-  feedback: string
-  minutes: number
-  stars: number
-  reason: string
-  reference: string
-  detail: string
-}
+type EventData =
+  | {
+      op: 'request'
+      role: keyof Routes
+      skill: string
+      tool: string
+      target: string
+      permission: string
+      ceiling_cents: string
+    }
+  | { op: 'approve' | 'reject'; id: number; reason: string }
+  | { op: 'settle'; id: number; actual_cents: string }
+  | { op: 'evidence'; kind: string; reference: string; detail: string }
+  | { op: 'record'; kind: string; args: string[] }
+  | {
+      op: 'outcome'
+      status: string
+      revenue_cents: string
+      feedback: string
+      minutes: number
+      stars: number
+    }
+  | { op: 'resume' | 'omitted' }
+
+// Optional never fields allow display code to read a field conditionally,
+// while requiring the correct payload whenever a specific action is built.
+type Keys<T> = T extends unknown ? keyof T : never
+type EventVariant<T> = T extends unknown
+  ? T & Partial<Record<Exclude<Keys<EventData>, keyof T>, never>>
+  : never
+export type Action = EventVariant<EventData>
 export type Entry = {
   unix_seconds: number
   action: Action
   verdict: string | null
   receipt?: { operation_id: string; rule: string }
 }
-export type Check = { criterion: string; label: string; status: string; event: string; target: string }
+export type Check = {
+  criterion: string
+  label: string
+  status: string
+  event: string
+  target: string
+  conflict: string
+}
 export type Task = {
   version: number
   spec: Spec
@@ -127,6 +150,7 @@ export type Row = {
   revision: number
 }
 export type Workspace = {
+  version: 1
   backend: string
   demo: boolean
   tasks: Task[]
@@ -164,11 +188,27 @@ export type Modal = {
     | 'log'
     | 'start'
   task?: Task
+  check?: Check
   row?: Row
   pack?: Pack
   action?: string
 }
-type Context = {
+// Only surface identifiers when human-readable names would be ambiguous.
+export function displayNames(data?: Workspace) {
+  const goals = new Map<string, number>()
+  const skills = new Map<string, number>()
+  if (data) {
+    for (const { spec } of data.tasks) goals.set(spec.goal, (goals.get(spec.goal) || 0) + 1)
+    for (const { name } of catalog(data))
+      skills.set(title(name), (skills.get(title(name)) || 0) + 1)
+  }
+  return {
+    taskName: (t: Task) =>
+      (goals.get(t.spec.goal) || 0) > 1 ? t.spec.goal + ' · ' + t.spec.id : t.spec.goal,
+    skillName: (name: string) => ((skills.get(title(name)) || 0) > 1 ? name : title(name)),
+  }
+}
+type Context = ReturnType<typeof displayNames> & {
   data: Workspace
   open: (m: Modal) => void
   close: () => void
@@ -189,7 +229,11 @@ export async function api<T>(body: object): Promise<T> {
   try {
     response = await fetch('/api', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Center': '1', 'X-Center-Instance': instance },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Center': '1',
+        'X-Center-Instance': instance,
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(40000),
     })
@@ -198,7 +242,132 @@ export async function api<T>(body: object): Promise<T> {
   }
   const payload = await response.json()
   if (!response.ok) throw Error(payload.error || 'Request failed. Refresh and try again.')
+  const op = 'op' in body && body.op
+  const invalid = () => {
+    throw Error('This view needs a matching version of Center. Reload to try again.')
+  }
+  if (!payload || typeof payload !== 'object') invalid()
+  if (op === 'state') {
+    if (
+      payload.version !== 1 ||
+      !Array.isArray(payload.tasks) ||
+      !Array.isArray(payload.packs) ||
+      !Array.isArray(payload.inbox?.rows) ||
+      !Array.isArray(payload.inbox?.errors)
+    )
+      invalid()
+    const tasks = new Map<string, Task>()
+    for (const task of payload.tasks) {
+      if (!validTask(task, false) || tasks.has(task.spec.id)) invalid()
+      tasks.set(task.spec.id, task)
+    }
+    for (const row of payload.inbox.rows as Row[]) {
+      const t = tasks.get(row.task)
+      if (
+        !t ||
+        row.revision !== t.history.length ||
+        !amount(row.ceiling_cents) ||
+        row.available_cents !== t.available ||
+        (['approval', 'settlement', 'incident'].includes(row.need) &&
+          t.history[row.event - 1]?.action.op !== 'request')
+      )
+        invalid()
+    }
+  }
+  if (op === 'detail' && !validTask(payload, true)) invalid()
+  if (
+    (op === 'preview' || op === 'explain') &&
+    (!payload.current ||
+      !amount(payload.current.available_cents) ||
+      !amount(payload.current.requested_cents) ||
+      !amount(payload.current.shortfall_cents) ||
+      !amount(payload.current.after_cents))
+  )
+    invalid()
+  if (
+    op === 'packet' &&
+    !['SPEC.md', 'EVIDENCE.md', 'ACCEPTANCE.md'].every(
+      (k) => typeof payload.files?.[k] === 'string',
+    )
+  )
+    invalid()
   return payload
+}
+const amount = (s: unknown) =>
+  typeof s === 'string' && /^\d{1,20}$/.test(s) && BigInt(s) <= 18446744073709551615n
+function validTask(t: Task, full: boolean) {
+  return (
+    t &&
+    [1, 2].includes(t.version) &&
+    typeof t.spec?.id === 'string' &&
+    typeof t.spec.goal === 'string' &&
+    Array.isArray(t.skills) &&
+    t.skills.length > 0 &&
+    [t.spec.budget_cents, t.available, t.held, t.spent].every(amount) &&
+    Array.isArray(t.verify?.criteria) &&
+    Array.isArray(t.history) &&
+    t.history.every(({ action: a, unix_seconds }) => {
+      if (!Number.isSafeInteger(unix_seconds)) return false
+      switch (a?.op) {
+        case 'omitted':
+          return !full
+        case 'resume':
+          return true
+        case 'request':
+          return (
+            amount(a.ceiling_cents) &&
+            typeof a.target === 'string' &&
+            typeof a.skill === 'string' &&
+            perms.includes(a.permission)
+          )
+        case 'approve':
+        case 'reject':
+          return Number.isInteger(a.id) && typeof a.reason === 'string'
+        case 'settle':
+          return Number.isInteger(a.id) && amount(a.actual_cents)
+        case 'record':
+          return (
+            typeof a.kind === 'string' &&
+            Array.isArray(a.args) &&
+            a.args.every((x) => typeof x === 'string')
+          )
+        case 'outcome':
+          return amount(a.revenue_cents) && typeof a.feedback === 'string'
+        case 'evidence':
+          return full && typeof a.reference === 'string' && typeof a.detail === 'string'
+        default:
+          return false
+      }
+    })
+  )
+}
+
+export function useTaskDetail(t: Task | undefined) {
+  const [attempt, setAttempt] = useState(0)
+  const source = t && [t.spec.id, t.history.length, t.available, attempt].join('/')
+  const [view, set] = useState<{ source?: string; task?: Task; error: string }>({ error: '' })
+  useEffect(() => {
+    if (!t) return
+    let current = true
+    api<Task>({ op: 'detail', id: t.spec.id, revision: t.history.length, balance: t.available })
+      .then((task) => {
+        if (
+          task.spec.id !== t.spec.id ||
+          task.history.length !== t.history.length ||
+          task.available !== t.available
+        )
+          throw Error('This task changed. Refresh to see the latest version.')
+        if (current) set({ source, task, error: '' })
+      })
+      .catch((e) => {
+        if (current) set({ source, error: e.message })
+      })
+    return () => {
+      current = false
+    }
+  }, [source])
+  const result = view.source === source ? view : { task: undefined, error: '' }
+  return { ...result, retry: () => setAttempt((n) => n + 1) }
 }
 export const eventBody = (t: Task, verb: string, args: string[], key: string) => ({
   op: 'event',
@@ -249,12 +418,42 @@ export const ago = (s: number) => {
 }
 export const label = (s: string) => s.replace(/[-_]/g, ' ').replace(/^./, (x) => x.toUpperCase())
 export const title = (s: string) => label(s).replace(/\b[a-z]/g, (c) => c.toUpperCase())
+const plainStatus = new Map(
+  Object.entries({
+    stale_source: 'Source changed',
+    stale_artifact: 'Draft changed',
+    conflict: 'Results disagree',
+    reported: 'Reported pass',
+    reported_fail: 'Reported failure',
+    missing: 'Needs a check',
+    legacy_report: 'Reported pass',
+    legacy_fail: 'Reported failure',
+    blocked: 'Needs attention',
+    corrected: 'Withdrawn',
+    waived: 'Exception granted',
+    verified: 'Selected checks passed',
+    ambiguous_quote: 'Multiple matches',
+    missing_quote: 'Quote missing',
+    forbidden: 'Not allowed',
+    over_budget: 'Over budget',
+    incident: 'Cost overrun',
+    settlement: 'Cost on hold',
+    approval: 'Needs approval',
+    unique: 'One match',
+    killed: 'Stopped',
+    parked: 'Paused',
+    Queued: 'Not started',
+    Incident: 'Cost overrun',
+  }),
+)
+export const statusLabel = (s: string) =>
+  plainStatus.get(s.toLowerCase()) ?? plainStatus.get(s) ?? label(s)
 export const isActive = (t: Task) => t.verify.shipment === 'unreported'
 export function status(t: Task) {
   if (!isActive(t)) return label(t.verify.shipment)
   if (Number(t.verify.incidents)) return 'Incident'
-  if (Number(t.verify.approvals)) return 'In review'
-  if (t.verify.readiness === 'verified') return 'Verified'
+  if (Number(t.verify.approvals)) return 'Awaiting approval'
+  if (t.verify.readiness === 'verified') return 'Ready to close'
   return t.history.length ? 'In progress' : 'Queued'
 }
 export function describe(a: Action) {
@@ -267,14 +466,66 @@ export function describe(a: Action) {
       return label(a.status) + ' · ' + money(a.revenue_cents) + ' · ' + a.feedback
     case 'settle':
       return 'Request #' + a.id + ' · ' + money(a.actual_cents)
-    case 'record':
-      return a.args.join(' · ')
+    case 'record': {
+      const [first, second, third, fourth, fifth] = a.args
+      switch (a.kind) {
+        case 'proof_check':
+          return (
+            label(third) + ' · ' + fourth + ' · record #' + second + (fifth ? ' · ' + fifth : '')
+          )
+        case 'proof_artifact':
+          return third + ' · ' + second + ' · ' + fourth
+        case 'proof_source':
+          return second + ' · ' + third + ' · ' + label(fourth)
+        case 'proof_quote':
+          return '“' + second + '” · ' + third
+        case 'proof_correct':
+          return 'Record #' + first + ' · ' + second
+        case 'proof_waive':
+          return 'Exception for record #' + second + ' · ' + third
+        case 'refund':
+        case 'resolve':
+        case 'incident':
+          return 'Request #' + first + ' · ' + money(second) + ' · ' + third
+        case 'observe':
+          return (
+            (first === 'ship' ? 'Shipment' : first === '7d' ? '7 days' : '30 days') +
+            ' · ' +
+            money(second) +
+            ' revenue · ' +
+            money(third) +
+            ' direct costs · ' +
+            a.args[6]
+          )
+        default:
+          return a.args.join(' · ')
+      }
+    }
+    case 'omitted':
+      return 'Open the task to see this entry'
     case 'resume':
       return 'Task reopened'
     default:
       return 'Request #' + a.id + ' · ' + a.reason
   }
 }
+const recordNames = new Map(
+  Object.entries({
+    artifact: 'Draft or file',
+    observe: 'Follow-up',
+    correct: 'Correction',
+    waive: 'Exception',
+    incident: 'Cost overrun',
+    resolve: 'Cost corrected',
+    approve: 'Approval',
+    reject: 'Rejection',
+    settle: 'Final cost',
+    resume: 'Reopened',
+    test_pass: 'Reported pass',
+    test_fail: 'Reported failure',
+  }),
+)
+export const recordName = (s: string) => recordNames.get(s) ?? label(s)
 export const kind = (a: Action) => a.kind?.replace(/^proof_/, '') || a.op
 export function catalog(data: Workspace) {
   const map = new Map<string, Pack>()
@@ -294,11 +545,14 @@ export function badge(s: string) {
     'current',
     'unique',
     'ready',
+    'ready to close',
+    'selected checks passed',
   ].includes(s.toLowerCase())
     ? 'teal'
     : [
           'pending',
           'in review',
+          'awaiting approval',
           'approval',
           'missing',
           'settlement',
@@ -309,6 +563,11 @@ export function badge(s: string) {
       ? 'amber'
       : [
             'incident',
+            'reported_fail',
+            'ambiguous_quote',
+            'missing_quote',
+            'stale_artifact',
+            'stale_source',
             'failed',
             'forbidden',
             'over_budget',
@@ -327,12 +586,19 @@ export function Status({ value }: { value: string }) {
   return (
     <span className={'status ' + badge(value)}>
       <i />
-      {label(value)}
+      {statusLabel(value)}
     </span>
   )
 }
 export function Mark({ name, size = 34 }: { name: string; size?: number }) {
-  const keys = ['code-review', 'research', 'copywriting', 'accessibility', 'analytics', 'design-audit']
+  const keys = [
+    'code-review',
+    'research',
+    'copywriting',
+    'accessibility',
+    'analytics',
+    'design-audit',
+  ]
   const idx = keys.includes(name)
     ? keys.indexOf(name)
     : [...name].reduce((n, c) => n + c.charCodeAt(0), 0) % 8
@@ -340,7 +606,9 @@ export function Mark({ name, size = 34 }: { name: string; size?: number }) {
   return (
     <span
       style={{ width: size, height: size }}
-      className={'mark ' + ['blue', 'purple', 'teal', 'orange', 'sky', 'pink', 'teal', 'purple'][idx]}
+      className={
+        'mark ' + ['blue', 'purple', 'teal', 'orange', 'sky', 'pink', 'teal', 'purple'][idx]
+      }
     >
       <Icon size={size * 0.54} />
     </span>
@@ -406,23 +674,37 @@ export function Empty({
   )
 }
 export function TaskSelect({ tasks }: { tasks: Task[] }) {
-  const { selected, setSelected } = useCenter()
+  const { selected, setSelected, taskName } = useCenter()
+  const missing = !tasks.some((t) => t.spec.id === selected)
   return (
     <select
       aria-label="Select task"
       className="task-select"
-      value={selected}
+      value={missing ? '' : selected}
       onChange={(e) => setSelected(e.target.value)}
     >
+      {missing && (
+        <option disabled value="">
+          Choose another task
+        </option>
+      )}
       {tasks.map((t) => (
         <option key={t.spec.id} value={t.spec.id}>
-          {t.spec.goal} · {t.spec.id}
+          {taskName(t)}
         </option>
       ))}
     </select>
   )
 }
-export function Field({ name, children, hint }: { name: string; children: ReactNode; hint?: string }) {
+export function Field({
+  name,
+  children,
+  hint,
+}: {
+  name: string
+  children: ReactNode
+  hint?: string
+}) {
   return (
     <label className="field">
       <span>{name}</span>

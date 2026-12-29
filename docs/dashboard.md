@@ -23,21 +23,21 @@ Use `--port 4318` for a separate instance or `--port 0` to choose a free port. N
 
 | Screen | What to try |
 |---|---|
-| Overview | Select an agent to inspect assignments. Open the bell for approvals, failed checks and reservations. Change the chart period or focus the chart and use the left and right arrows. |
-| Task board | Choose **New task**, define a goal and checks, enter a dollar cap and grant specific actions per tool. No tool is granted automatically. Open the card, record a first step, then preview an exact request before recording it. |
-| Approvals | Review the exact target, skill, grants, available funds, maximum and shortfall. Choose a decision, supply a reason and confirm. **Reserved** lets you settle actual costs, report overruns and resolve an incident. |
-| Skill library | Configure the four model labels. Edit a template or give it a new ID to copy it. Granting a permission to a skill still requires an explicit grant on each task. |
-| Evidence | Select a task. Record a private source, quote it, then check the quote against a criterion. Record a versioned artifact for text and JSON checks. Inspect failed, stale and missing evidence. |
-| Analytics | Use **Record outcome** on a task to ship, park or kill it. Resume parked work from its card. Update a shipment at later checkpoints. Revenue, costs, returns per hour, stars and feedback use the latest observation. |
-| Handoffs | Choose a task and inspect all three Markdown tabs. Shareable is the default. Review the profile and optional starting event, then download the same bytes in a ZIP. Private files include source text. No packet is sent anywhere. |
+| Overview | Open **Needs your attention** to see approvals, held funds, overruns or evidence that needs a fresh check. Select **Assigned skills** to see where they are used. Change the chart period or focus the chart and use the left and right arrows. |
+| Task board | Choose **New task**, define a goal and checks, enter a dollar cap and grant specific actions per tool. No tool is granted automatically. Filter by progress or remaining budget. Open a card to record a first step and preview a request. The budget bar separates final costs and holds. Shared budgets can limit what is available. |
+| Approvals | Compare the available funds then and now. Review what changed, the exact target, maximum and permissions. History links decisions back to their original requests. Choose a decision, supply a reason and confirm. **Reserved** lets you settle actual costs, report overruns and resolve an incident. |
+| Skill library | Configure the four model labels. Review changes to a template or choose **Save as copy**. If another window has saved changes, reopen the latest settings before trying again. Granting a permission to a skill still requires an explicit grant on each task. |
+| Evidence | Select a task. Record a private source, quote it, then check the quote against a criterion. Record a versioned artifact for text and JSON checks. Expand a requirement to inspect the method and revision, compare conflicting records or start a fresh check. Passing a selected test does not establish that it covers the requirement. |
+| Analytics | Use **Record outcome** on a task to ship, park or kill it. Resume parked work from its card. Update a shipment at later checkpoints. Compare results at shipment, seven days or thirty days. The latest view labels the checkpoint for each task. Spending follows the skill on the original request, even for refunds. |
+| Handoffs | Choose a task and inspect all three Markdown tabs. Shareable is the default. Review the profile and optional starting event, then download the same bytes in a ZIP. If any file, the task revision or its available funds change, review the new preview first. Private files include source text. No packet is sent anywhere. |
 
 Try **Audit checkout accessibility** in the demo. Its write request has a $2.50 ceiling. Approving once reserves that amount. Settling at $1.17 brings the task’s recorded spend from $11.50 to $12.67. The remaining $1.33 of that hold becomes available again. No payment or file edit occurs.
 
-Ctrl+K or ⌘K opens search. Enter chooses the first matching page or task. Escape closes a dialog. The moon and sun switch modes. Only this appearance preference is saved in browser local storage. The menu collapses on narrow screens. State refreshes on focus and every 30 seconds while visible, outside dialogs. Use **Refresh** after another operator command. If a save times out, check the task log before trying again.
+Ctrl+K or ⌘K opens search. Enter chooses the first matching page, task or saved skill. Escape closes a dialog. The moon and sun switch modes. Only this appearance preference is saved in browser local storage. The menu collapses on narrow screens. State refreshes on focus and every 30 seconds while visible, outside dialogs. Use **Refresh** after another operator command. If a save times out, check the task log before trying again.
 
 ## Interpret the numbers
 
-- Active agents count distinct skill assignments on open tasks. Model names are routing labels. Center has no runtime agent processes. The board derives its columns from history, review checks and outcome. Start, approval and outcome controls record the events that move cards.
+- Assigned skills counts distinct skills on open tasks. Model names are routing labels. Center has no runtime agent processes. The board derives its columns from history, review checks and outcome. Start, approval and outcome controls record the events that move cards.
 - All money inputs use dollars with at most two decimals. Native decisions use integer cents. Spend includes settlements and incident resolutions less refunds. The chart groups events by local calendar day. The cap total sums individual task caps. A shared envelope may further limit an action.
 - Net per hour uses only shipments with measured time. The initial shipment treats zero minutes as unknown. A later observation may record measured zero. Zero total minutes yields a dash.
 - Counts and totals are partial if a scan is incomplete. Check `doctor` and the [recovery procedure](operations.md) before relying on them.
@@ -59,9 +59,9 @@ python3 -B dashboard/test_api.py -v
 npm test --prefix dashboard
 ```
 
-The browser checks use local Chrome. Override `CHROME_BIN` for another Chromium executable. They exercise both CLIs, empty and populated stores, cross-writer conflicts, mobile navigation, light and dark modes, policy and evidence workflows, and byte comparison of exported files. Screenshots go to `target/dashboard-*.png`. Run `bash comparison/check.sh` for complete native compatibility testing.
+The browser checks use local Chrome. Override `CHROME_BIN` for another Chromium executable. They exercise both CLIs, empty and populated stores, cross-writer conflicts, mobile navigation, light and dark modes, policy and evidence workflows, and byte comparison of exported files. Screenshots go to `target/dashboard-*.png`. Run `bash dashboard/check.sh` for the combined native, API and browser release check. Use `python3 -B dashboard/measure.py` to measure cold and warm summary reads on 15, 100 and 1,000 synthetic tasks.
 
-The adapter caps requests at 256 KiB, event fields at 8,192 bytes, and native store scans at 32 MiB or 2,001 files including the envelope ledger. The dashboard loads complete histories into the browser. Use the native tools for larger stores, advanced accounting, batch evaluations and recovery.
+The adapter caps requests at 256 KiB, event fields at 8,192 bytes, and native store scans at 32 MiB or 2,001 files including the envelope ledger. The overview uses one versioned native summary for changed tasks and loads private evidence only when opening individual records. Use the native tools for larger stores, advanced accounting, batch evaluations and recovery.
 
 ## Offline kit
 

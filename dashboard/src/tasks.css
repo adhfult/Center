@@ -1,0 +1,109 @@
+.toolbar.boardFilters,
+.toolbar.approvalFilters {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.boardFilters .searchfield {
+  margin-right: auto;
+}
+.toolbar.boardFilters select,
+.toolbar.approvalFilters select {
+  max-width: min(100%, 280px);
+  text-overflow: ellipsis;
+}
+.board .lane h3 {
+  white-space: normal;
+  line-height: 1.3;
+}
+.board .kanban {
+  gap: 12px;
+}
+.cardBudget {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cardBudget b {
+  color: var(--ink);
+}
+.cardBudget .between {
+  gap: 4px;
+}
+.costTrack {
+  display: flex;
+  height: 6px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--line);
+  margin: 4px 0;
+}
+.costTrack > span:first-child,
+.costKey::before {
+  background: var(--blue);
+}
+.costKey::before {
+  content: '';
+  display: inline-block;
+  height: 8px;
+  width: 8px;
+  border-radius: 50%;
+  margin-right: 8px;
+}
+.costTrack > span:last-child,
+.holdKey::before {
+  background: var(--orange);
+}
+.dialogbody .requestSummary > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dialogbody .costPreview {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.dialogbody .decision .facts {
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+}
+.dialogbody .costPreview b,
+.dialogbody .decision b {
+  display: block;
+  overflow-wrap: anywhere;
+}
+button.reviewlist .end {
+  max-width: 180px;
+}
+button.reviewlist .end b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 580px) {
+  .toolbar.boardFilters,
+  .toolbar.approvalFilters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .toolbar.boardFilters .searchfield,
+  .toolbar.boardFilters button {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .toolbar.boardFilters select,
+  .toolbar.approvalFilters select {
+    max-width: 100%;
+    padding-left: 8px;
+  }
+  button.reviewlist .end {
+    max-width: 88px;
+  }
+  .dialogbody .costPreview,
+  .dialogbody .decision .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .costPreview div:last-child {
+    grid-column: 1 / -1;
+  }
+}

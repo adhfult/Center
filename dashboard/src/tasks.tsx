@@ -14,7 +14,9 @@ import {
   value,
   perms,
   roles,
-  title,
+  roleNames,
+  statusLabel,
+  recordName,
   label,
   Mark,
   Status,
@@ -38,6 +40,7 @@ import {
   ErrorBox,
 } from './core'
 import { RowButton } from './overview'
+import './tasks.css'
 
 const fallback: Pack = {
   name: 'local-review',
@@ -53,7 +56,7 @@ export function RoutesFields({ routes }: { routes: Routes }) {
   return (
     <div className="two">
       {roles.map((r) => (
-        <Field name={title(r) + ' model'} key={r}>
+        <Field name={roleNames[r]} key={r}>
           <input name={r} defaultValue={routes[r]} required />
         </Field>
       ))}
@@ -63,7 +66,7 @@ export function RoutesFields({ routes }: { routes: Routes }) {
 export const readRoutes = (d: FormData) =>
   Object.fromEntries(roles.map((r) => [r, value(d, r)])) as Routes
 export function Create({ pack }: { pack?: Pack }) {
-  const { data, commit } = useCenter()
+  const { data, commit, skillName } = useCenter()
   const packs = catalog(data)
   if (!packs.length) packs.push(fallback)
   const [selected, select] = useState(pack?.name || packs[0].name)
@@ -95,13 +98,13 @@ export function Create({ pack }: { pack?: Pack }) {
           <input
             required
             autoFocus
-            placeholder="What should this agent accomplish?"
+            placeholder="What needs to get done?"
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
           />
         </Field>
         <div className="two">
-          <Field name="Task ID">
+          <Field name="Short name" hint="Used in filenames.">
             <input
               required
               name="id"
@@ -122,25 +125,25 @@ export function Create({ pack }: { pack?: Pack }) {
             <input name="budget" defaultValue="0.00" inputMode="decimal" required />
           </Field>
         </div>
-        <Field name="Agent skill">
+        <Field name="Skill">
           <select value={selected} onChange={(e) => select(e.target.value)}>
             {packs.map((p) => (
               <option key={p.name} value={p.name}>
-                {p.name} · {p.metadata ? 'v' + p.metadata.version : 'Original'} ·{' '}
+                {skillName(p.name)} · {p.metadata ? 'v' + p.metadata.version : 'Original'} ·{' '}
                 {money(p.cost_estimate_cents)} minimum
               </option>
             ))}
           </select>
         </Field>
-        <Field name="Constraints">
+        <Field name="Rules to follow">
           <textarea name="constraints" placeholder="One per line" rows={2} />
         </Field>
-        <Field name="Acceptance criteria">
+        <Field name="What counts as done?">
           <textarea required name="acceptance" placeholder="One required check per line" rows={2} />
         </Field>
         <fieldset key={p.name}>
           <legend>Allowed tools and permissions</legend>
-          <small>Grant only what this task needs. Unchecked actions stay forbidden.</small>
+          <small>Choose only the permissions this task needs. Everything else stays off.</small>
           {p.tools.map((tool, i) => (
             <div key={i} className="grant">
               <strong>{tool}</strong>
@@ -165,10 +168,12 @@ export function Create({ pack }: { pack?: Pack }) {
               </label>
             ))}
           </div>
-          <small>Delete, spend, send, publish and every paid request always require approval.</small>
+          <small>
+            Delete, spend, send, publish and every paid request always require approval.
+          </small>
         </fieldset>
         <details>
-          <summary>Model routing</summary>
+          <summary>Model choices</summary>
           <RoutesFields routes={data.routes} />
         </details>
       </Form>
@@ -176,22 +181,80 @@ export function Create({ pack }: { pack?: Pack }) {
   )
 }
 
-export function Board() {
-  const { data, open } = useCenter()
-  const [filter, setFilter] = useState(''),
-    [q, query] = useState('')
-  const tasks = data.tasks.filter(
-    (t) =>
-      (!filter || t.skills.some((p) => p.name === filter)) &&
-      (t.spec.goal + ' ' + t.spec.id).toLowerCase().includes(q.toLowerCase()),
+function Budget({ t }: { t: Task }) {
+  const cap = BigInt(t.spec.budget_cents),
+    spent = BigInt(t.spent),
+    held = BigInt(t.held)
+  const width = (amount: bigint) => (cap ? Number((amount * 10000n) / cap) / 100 : 0) + '%'
+  return (
+    <span className="cardBudget">
+      <span className="between">
+        Budget <b>{money(cap)}</b>
+      </span>
+      <span className="costTrack" aria-hidden="true">
+        <span style={{ width: width(spent) }} />
+        <span style={{ width: width(held) }} />
+      </span>
+      <span className="between">
+        <span className="costKey">Spent</span>
+        {money(spent)}
+      </span>
+      <span className="between">
+        <span className="costKey holdKey">Held</span>
+        {money(held)}
+      </span>
+      <span className="between">
+        Available <b>{money(t.available)}</b>
+      </span>
+      {BigInt(t.available) < cap - spent - held && <small>Limited by the shared budget</small>}
+    </span>
   )
-  const columns = ['Queued', 'In progress', 'Review', 'Closed']
+}
+
+export function Board() {
+  const { data, open, taskName, skillName } = useCenter()
+  const [filter, setFilter] = useState(''),
+    [focus, setFocus] = useState(''),
+    [q, query] = useState('')
+  const overBudget = new Set(
+    data.inbox.rows
+      .filter((r) => r.need === 'approval' && BigInt(r.ceiling_cents) > BigInt(r.available_cents))
+      .map((r) => r.task),
+  )
+  function matches(t: Task) {
+    if (filter && !t.skills.some((p) => p.name === filter)) return false
+    if (!(t.spec.goal + ' ' + t.spec.id).toLowerCase().includes(q.trim().toLowerCase()))
+      return false
+    switch (focus) {
+      case 'blocked':
+        return isActive(t) && t.verify.readiness === 'blocked'
+      case 'ready':
+        return status(t) === 'Ready to close'
+      case 'pressure':
+        return (
+          isActive(t) &&
+          (overBudget.has(t.spec.id) ||
+            (BigInt(t.spec.budget_cents) > 0n &&
+              5n * BigInt(t.available) <= BigInt(t.spec.budget_cents)))
+        )
+      case 'holds':
+        return BigInt(t.held) > 0n
+      case 'open':
+        return isActive(t)
+      default:
+        return true
+    }
+  }
+  const tasks = data.tasks.filter(matches)
+  const columns = ['Open', 'Awaiting approval', 'Ready to close', 'Closed']
   function lane(t: Task) {
-    return !isActive(t) ? 3 : !t.history.length ? 0 : status(t) === 'In progress' ? 1 : 2
+    if (!isActive(t)) return 3
+    if (status(t) === 'Awaiting approval') return 1
+    return status(t) === 'Ready to close' ? 2 : 0
   }
   return (
     <>
-      <div className="toolbar">
+      <div className="toolbar boardFilters">
         <div className="searchfield">
           <Search />
           <input
@@ -201,28 +264,69 @@ export function Board() {
             onChange={(e) => query(e.target.value)}
           />
         </div>
-        <select aria-label="Filter by agent" value={filter} onChange={(e) => setFilter(e.target.value)}>
-          <option value="">All agents</option>
+        <select
+          aria-label="Filter by skill"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        >
+          <option value="">All skills</option>
           {catalog(data).map((p) => (
             <option key={p.name} value={p.name}>
-              {p.name}
+              {skillName(p.name)}
             </option>
           ))}
         </select>
+        <select
+          aria-label="Filter by progress"
+          value={focus}
+          onChange={(e) => setFocus(e.target.value)}
+        >
+          <option value="">All tasks</option>
+          <option value="open">Active tasks</option>
+          <option value="blocked">Blocked</option>
+          <option value="ready">Ready to close</option>
+          <option value="pressure">Budget pressure</option>
+          <option value="holds">Money on hold</option>
+        </select>
+        {!!(filter || focus || q) && (
+          <button
+            onClick={() => {
+              setFilter('')
+              setFocus('')
+              query('')
+            }}
+          >
+            Clear filters
+          </button>
+        )}
       </div>
+      {focus === 'pressure' && (
+        <small>
+          Active tasks with 20% or less of their budget available, or a request above the available
+          amount.
+        </small>
+      )}
+      {focus === 'blocked' && (
+        <small>
+          Active tasks with missing or failed checks, pending approvals, held funds or unresolved
+          costs.
+        </small>
+      )}
       <div className="board">
         {columns.map((name, i) => {
           const cards = tasks.filter((t) => lane(t) === i).sort((a, b) => latest(b) - latest(a))
           return (
             <section key={name} className="lane">
               <h3>
-                <i style={{ background: 'var(--' + ['subtle', 'blue', 'orange', 'teal'][i] + ')' }} />
+                <i
+                  style={{ background: 'var(--' + ['blue', 'orange', 'teal', 'subtle'][i] + ')' }}
+                />
                 {name}
                 <span className="counter">{cards.length}</span>
                 {!i && (
                   <button
                     className="icon"
-                    aria-label="Add queued task"
+                    aria-label="Add task"
                     onClick={() => open({ kind: 'create' })}
                   >
                     <Plus />
@@ -236,28 +340,23 @@ export function Board() {
                   onClick={() => open({ kind: 'task', task: t })}
                 >
                   <span className="between">
-                    <code>{t.spec.id}</code>
+                    <small>{t.history.length ? ago(latest(t)) : 'New task'}</small>
                     <ChevronRight size={14} />
                   </span>
-                  <strong>{t.spec.goal}</strong>
+                  <strong>{taskName(t)}</strong>
                   <span className="person">
                     <Mark name={t.skills[0].name} size={25} />
-                    {title(t.skills[0].name)}
+                    {t.skills.map((skill) => skillName(skill.name)).join(', ')}
                   </span>
-                  <div className="between">
+                  <span className="between">
                     <Status value={status(t)} />
-                    <small>{money(t.spent)}</small>
-                  </div>
-                  <progress
-                    aria-label="Budget used"
-                    value={Number(t.spent) + Number(t.held)}
-                    max={Number(t.spec.budget_cents) || 1}
-                  />
+                  </span>
+                  <Budget t={t} />
                 </button>
               ))}
               {!cards.length && (
                 <div className="laneempty">
-                  {q || filter ? (
+                  {q || filter || focus ? (
                     'No matching tasks'
                   ) : i === 0 ? (
                     <button className="plain" onClick={() => open({ kind: 'create' })}>
@@ -266,9 +365,9 @@ export function Board() {
                   ) : (
                     [
                       '',
-                      'Tasks with recorded activity',
-                      'Requests and verified work',
-                      'Shipped, parked or killed tasks',
+                      'No requests awaiting approval',
+                      'No tasks ready to close',
+                      'Finished or paused tasks',
                     ][i]
                   )}
                 </div>
@@ -282,7 +381,7 @@ export function Board() {
 }
 
 export function TaskDetail({ t }: { t: Task }) {
-  const { data, open, go } = useCenter()
+  const { data, open, go, taskName, skillName } = useCenter()
   const rows = data.inbox.rows.filter(
     (r) => r.task === t.spec.id && ['approval', 'settlement', 'incident'].includes(r.need),
   )
@@ -294,21 +393,19 @@ export function TaskDetail({ t }: { t: Task }) {
     <Overlay name="Task details" wide>
       <div className="dialogbody">
         <div className="between">
-          <code>
-            {t.spec.id} · revision {t.history.length}
-          </code>
+          <code>{t.history.length ? 'Updated ' + ago(latest(t)) : 'New task'}</code>
           <Status value={status(t)} />
         </div>
-        <h2>{t.spec.goal}</h2>
+        <h2>{taskName(t)}</h2>
         <div className="person">
           <Mark name={t.skills[0].name} />
-          {t.skills.map((p) => title(p.name)).join(', ')}
+          {t.skills.map((p) => skillName(p.name)).join(', ')}
         </div>
         <div className="facts">
           {[
-            ['Cap', t.spec.budget_cents],
+            ['Budget', t.spec.budget_cents],
             ['Spent', t.spent],
-            ['Reserved', t.held],
+            ['Held', t.held],
             ['Available', t.available],
           ].map(([k, v]) => (
             <div key={k}>
@@ -319,7 +416,7 @@ export function TaskDetail({ t }: { t: Task }) {
         </div>
         {legacy ? (
           <p className="callout">
-            Version 1 is read-only here. Migrate a copy with the CLI to edit this task.
+            This older task is read-only. Create an upgraded copy before adding changes.
           </p>
         ) : (
           <div className="actions">
@@ -338,7 +435,11 @@ export function TaskDetail({ t }: { t: Task }) {
                 title={rows.length ? 'Resolve open requests and holds first' : ''}
                 onClick={() => open({ kind: 'outcome', task: t })}
               >
-                {active ? 'Record outcome' : status(t) === 'Parked' ? 'Resume task' : 'Update outcome'}
+                {active
+                  ? 'Record outcome'
+                  : status(t) === 'Parked'
+                    ? 'Resume task'
+                    : 'Update outcome'}
               </button>
             ) : null}
           </div>
@@ -351,7 +452,8 @@ export function TaskDetail({ t }: { t: Task }) {
           </section>
         )}
         <details>
-          <summary>Scope and permissions</summary>
+          <summary>Rules and permissions</summary>
+          <small>Short name · {t.spec.id}</small>
           {t.spec.constraints.map((s, i) => (
             <p key={i}>{s}</p>
           ))}
@@ -360,22 +462,26 @@ export function TaskDetail({ t }: { t: Task }) {
               <b>{k}</b> · {v.join(', ')}
             </p>
           ))}
-          <p>Extra gates · {t.spec.approval_gates.join(', ') || 'None'}</p>
+          <p>Additional approvals · {t.spec.approval_gates.join(', ') || 'None'}</p>
           {roles.map((r) => (
             <p key={r}>
-              {title(r)} · {t.spec.routes[r]}
+              {roleNames[r]} · {t.spec.routes[r]}
             </p>
           ))}
         </details>
         <div className="between">
           <h3>Acceptance</h3>
-          <Status value={t.verify.readiness} />
+          <Status
+            value={
+              t.verify.readiness === 'verified' ? 'Selected checks passed' : t.verify.readiness
+            }
+          />
         </div>
         {t.verify.criteria.map((c) => (
           <div className="line" key={c.criterion}>
             <Ready checked={c.status === 'checked'} />
             <span>{c.label}</span>
-            <small>{label(c.status)}</small>
+            <small>{statusLabel(c.status)}</small>
           </div>
         ))}
         <div className="actions">
@@ -386,14 +492,25 @@ export function TaskDetail({ t }: { t: Task }) {
             Preview handoff <ArrowRight />
           </button>
         </div>
-        <h3>Event history</h3>
+        <h3>Task history</h3>
         {actions.slice(0, all ? undefined : 5).map((e) => (
           <div className="logitem" key={e.n}>
             <small>
-              #{e.n} · {date(e.unix_seconds)} · {label(kind(e.action))}{' '}
-              {e.verdict && ' · ' + label(e.verdict)}
+              #{e.n} · {date(e.unix_seconds)} · {recordName(kind(e.action))}{' '}
+              {e.verdict && ' · ' + statusLabel(e.verdict)}
             </small>
             <p>{describe(e.action)}</p>
+            {e.action.op === 'outcome' && e.action.stars > 5 && (
+              <small>Older rating of {e.action.stars} is outside the current 0–5 scale.</small>
+            )}
+            {['approve', 'reject'].includes(e.action.op) && (
+              <button
+                className="link"
+                onClick={() => open({ kind: 'log', task: t, action: String(e.n) })}
+              >
+                View original request <ArrowRight />
+              </button>
+            )}
           </div>
         ))}
         {actions.length > 5 && (
@@ -405,20 +522,48 @@ export function TaskDetail({ t }: { t: Task }) {
     </Overlay>
   )
 }
-function historyReplace(tab: string) {
-  window.history.replaceState(null, '', tab === 'Reserved' ? '#approvals/reserved' : '#approvals')
+function approvalTab() {
+  return location.hash === '#approvals/reserved'
+    ? 'Reserved'
+    : location.hash === '#approvals/history'
+      ? 'History'
+      : 'Review'
 }
+function requestNumber(t: Task, event: number) {
+  const a = t.history[event - 1]?.action
+  return a?.op === 'approve' || a?.op === 'reject' ? a.id : event
+}
+
 export function Approvals() {
-  const { data, open } = useCenter()
-  const [tab, set] = useState(location.hash === '#approvals/reserved' ? 'Reserved' : 'Review')
+  const { data, open, taskName } = useCenter()
+  const [tab, set] = useState<string>(approvalTab)
+  const [permission, filterPermission] = useState('')
+  const [age, filterAge] = useState('')
+  const [cost, filterCost] = useState('')
   useEffect(() => {
-    const sync = () => set(location.hash === '#approvals/reserved' ? 'Reserved' : 'Review')
+    const sync = () => set(approvalTab())
     window.addEventListener('hashchange', sync)
     return () => window.removeEventListener('hashchange', sync)
   }, [])
   const pending = data.inbox.rows.filter((r) => r.need === 'approval'),
     holds = data.inbox.rows.filter((r) => ['settlement', 'incident'].includes(r.need))
-  const rows = tab === 'Review' ? pending : holds
+  const tasks = new Map(data.tasks.map((t) => [t.spec.id, t]))
+  const now = Date.now() / 1000
+  function matches(t: Task, event: number, since: number) {
+    const a = t.history[requestNumber(t, event) - 1]?.action
+    if (a?.op !== 'request' || (permission && a.permission !== permission)) return false
+    if (age === 'today' && now - since >= 86400) return false
+    if (age === 'older' && now - since < 86400) return false
+    const max = BigInt(a.ceiling_cents)
+    return (
+      !cost ||
+      (cost === 'free' ? max === 0n : cost === 'small' ? max > 0n && max <= 500n : max > 500n)
+    )
+  }
+  const rows = (tab === 'Review' ? pending : holds).filter((r) => {
+    const t = tasks.get(r.task)
+    return t && matches(t, r.event, r.since)
+  })
   const history = data.tasks
     .flatMap((t) =>
       t.history
@@ -430,6 +575,13 @@ export function Approvals() {
         ),
     )
     .sort((a, b) => b.e.unix_seconds - a.e.unix_seconds)
+  const decisions = history.filter(({ e, t, n }) => matches(t, n + 1, e.unix_seconds))
+  const filtered = permission || cost || age
+  function reset() {
+    filterAge('')
+    filterCost('')
+    filterPermission('')
+  }
   return (
     <>
       <div className="tabs">
@@ -440,25 +592,61 @@ export function Approvals() {
             className={tab === v ? 'active' : ''}
             onClick={() => {
               set(v)
-              historyReplace(v)
+              window.history.replaceState(null, '', '#approvals' + (i ? '/' + v.toLowerCase() : ''))
             }}
           >
             {v} <span>{[pending, holds, history][i].length}</span>
           </button>
         ))}
       </div>
-      {tab === 'History' ? (
+      <div className="toolbar approvalFilters">
+        <select
+          aria-label="Filter by permission"
+          value={permission}
+          onChange={(e) => filterPermission(e.target.value)}
+        >
+          <option value="">All permissions</option>
+          {perms.map((p) => (
+            <option key={p} value={p}>
+              {label(p)}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Filter by age" value={age} onChange={(e) => filterAge(e.target.value)}>
+          <option value="">Any age</option>
+          <option value="today">Last 24 hours</option>
+          <option value="older">24 hours or more</option>
+        </select>
+        <select
+          aria-label="Filter by maximum cost"
+          value={cost}
+          onChange={(e) => filterCost(e.target.value)}
+        >
+          <option value="">Any maximum</option>
+          <option value="free">No cost</option>
+          <option value="small">$0.01 to $5</option>
+          <option value="large">Over $5</option>
+        </select>
+        {filtered && <button onClick={reset}>Clear filters</button>}
+      </div>
+      {filtered && !(tab === 'History' ? decisions : rows).length ? (
         <section className="panel">
-          {history.map(({ e, t, n }) => (
+          <Empty heading="No matches" detail="Try a different permission, age or cost range." />
+        </section>
+      ) : tab === 'History' ? (
+        <section className="panel">
+          {decisions.map(({ e, t, n }) => (
             <button
               className="plain reviewlist"
               key={t.spec.id + ':' + n}
-              onClick={() => open({ kind: 'task', task: t })}
+              onClick={() => {
+                open({ kind: 'log', task: t, action: String(n + 1) })
+              }}
             >
               <Mark name={t.skills[0].name} />
               <span className="truncate">
                 <strong>
-                  {t.spec.goal} · #{n + 1}
+                  {taskName(t)} · #{n + 1}
                 </strong>
                 <small>{describe(e.action)}</small>
               </span>
@@ -474,6 +662,12 @@ export function Approvals() {
               <small>{date(e.unix_seconds)}</small>
             </button>
           ))}
+          {!history.length && data.inbox.incomplete && (
+            <Empty
+              heading="History unavailable"
+              detail="Some tasks could not be read. Refresh after checking the task files."
+            />
+          )}
           {!history.length && !data.inbox.incomplete && (
             <Empty
               heading="No decisions yet"
@@ -486,28 +680,37 @@ export function Approvals() {
           {rows
             .sort((a, b) => b.since - a.since)
             .map((r) => {
-              const t = data.tasks.find((t) => t.spec.id === r.task)!,
+              const t = tasks.get(r.task)!,
                 a = t.history[r.event - 1].action
+              if (a.op !== 'request') return null
               return (
                 <button
                   key={t.spec.id + ':' + r.event}
                   className="plain reviewlist"
-                  onClick={() => open({ kind: tab === 'Review' ? 'review' : 'money', row: r, task: t })}
+                  onClick={() => {
+                    open({ kind: tab === 'Review' ? 'review' : 'money', row: r, task: t })
+                  }}
                 >
                   <ActionMark permission={a.permission} />
                   <span className="truncate">
-                    <strong>{t.spec.goal}</strong>
+                    <strong>{taskName(t)}</strong>
                     <small>
                       #{r.event} · {label(a.permission)} · {a.tool} / {a.target}
                     </small>
                   </span>
                   <span className="end">
                     <b>{money(r.ceiling_cents)}</b>
-                    <small>{r.need === 'approval' ? 'Maximum' : label(r.need)}</small>
+                    <small>
+                      {r.need === 'approval'
+                        ? 'Maximum'
+                        : r.need === 'incident'
+                          ? 'Held · overrun'
+                          : 'Held'}
+                    </small>
                   </span>
                   <small>{ago(r.since)}</small>
                   <span className="pillbtn">
-                    {tab === 'Review' ? 'Review' : 'Reconcile'}
+                    {tab === 'Review' ? 'Review' : 'Check cost'}
                     <ChevronRight size={16} />
                   </span>
                 </button>
@@ -524,8 +727,8 @@ export function Approvals() {
                 heading={tab === 'Review' ? 'No pending approvals' : 'No open reservations'}
                 detail={
                   tab === 'Review'
-                    ? 'Gated requests appear here before they can be approved.'
-                    : 'Paid approvals stay here until costs are settled.'
+                    ? 'Requests that need your permission will appear here.'
+                    : 'After you approve a cost, enter the final amount here.'
                 }
               />
             ))}
@@ -535,20 +738,67 @@ export function Approvals() {
   )
 }
 
-function DecisionBox({ d }: { d: Decision }) {
+const restriction: Record<string, string> = {
+  review_required: 'Review required',
+  budget_exceeded: 'Budget exceeded',
+  closed: 'Task closed',
+  tool_missing: 'Tool unavailable',
+  task_missing_permission: 'Task permission missing',
+  skill_missing_permission: 'Skill permission missing',
+  spend_missing: 'Spending is not allowed',
+  skill_cost_limit: 'Above the skill’s limit',
+  incident_open: 'Resolve the cost overrun first',
+  granted: 'No approval needed',
+}
+type Explanation = {
+  task: string
+  event: number
+  current: Decision
+  original: Decision
+  intervening: number[]
+  revision: number
+  pending: boolean
+}
+
+function DecisionBox({
+  d,
+  original,
+  history = false,
+}: {
+  d: Decision
+  original?: Decision
+  history?: boolean
+}) {
+  const canProceed = ['pending', 'allowed'].includes(d.verdict)
+  const paid = BigInt(d.requested_cents) > 0n
   return (
     <div className="panel decision">
       <div className="between">
         <Status value={d.verdict} />
-        <b>{label(d.rule)}</b>
+        <b>{restriction[d.rule] || label(d.rule)}</b>
       </div>
-      <p>{d.next_step}</p>
+      {history ? (
+        <small>
+          What the same request would mean today. Your recorded decision stays unchanged.
+        </small>
+      ) : canProceed && paid ? (
+        <p>
+          {d.verdict === 'pending' ? 'Approval would hold' : 'This request would hold'} up to{' '}
+          {money(d.requested_cents)} until the final cost is recorded.
+        </p>
+      ) : canProceed ? (
+        <p>No money will be held for this request.</p>
+      ) : (
+        <p>This request cannot go ahead. The balance stays the same.</p>
+      )}
       <div className="facts">
         {[
-          ['Available', d.available_cents],
+          ...(original ? [['At request', original.available_cents]] : []),
+          ['Available now', d.available_cents],
           ['Maximum', d.requested_cents],
-          ['After', d.after_cents],
-          ['Shortfall', d.shortfall_cents],
+          BigInt(d.shortfall_cents) > 0n
+            ? ['Short by', d.shortfall_cents]
+            : ['After', d.after_cents],
         ].map(([name, v]) => (
           <div key={name}>
             <small>{name}</small>
@@ -556,21 +806,174 @@ function DecisionBox({ d }: { d: Decision }) {
           </div>
         ))}
       </div>
+      {original && (
+        <small>
+          Originally · {restriction[original.rule] || label(original.rule)} ·{' '}
+          {money(original.after_cents)} after
+        </small>
+      )}
       <small>
-        Task grant {d.task_grant ? 'yes' : 'no'} · Skill grant {d.skill_grant ? 'yes' : 'no'} · Spend
-        grant {d.spend_grant ? 'yes' : 'no'}
+        {d.task_grant && d.skill_grant
+          ? 'The task and skill both allow this action.'
+          : !d.task_grant
+            ? 'The task does not allow this action.'
+            : 'The skill does not allow this action.'}
+        {paid &&
+          (d.spend_grant ? ' Both allow spending.' : 'Spending requires permission from both.')}
       </small>
     </div>
   )
 }
 
+function Changes({ t, events }: { t: Task; events: number[] }) {
+  if (!events.length) return <small>No task activity since this request.</small>
+  return (
+    <details>
+      <summary>
+        Since this request · {events.length} {events.length === 1 ? 'update' : 'updates'}
+      </summary>
+      {events.map((n) => {
+        const e = t.history[n - 1]
+        if (!e) return null
+        return (
+          <div className="logitem" key={n}>
+            <small>
+              #{n} · {date(e.unix_seconds)} · {recordName(kind(e.action))}
+            </small>
+            <p>{describe(e.action)}</p>
+          </div>
+        )
+      })}
+    </details>
+  )
+}
+
+function DecisionHistory({ t, n }: { t: Task; n: number }) {
+  const { open, taskName, skillName } = useCenter()
+  const id = requestNumber(t, n)
+  const req = t.history[id - 1]
+  const decision = t.history[n - 1]
+  const [explanation, setExplanation] = useState<Explanation>()
+  const [problem, setProblem] = useState('')
+  useEffect(() => {
+    let active = true
+    api<Explanation>({ op: 'explain', id: t.spec.id, event: id })
+      .then((result) => {
+        if (!active) return
+        if (
+          result.task !== t.spec.id ||
+          result.event !== id ||
+          result.revision !== t.history.length ||
+          result.current.available_cents !== t.available
+        ) {
+          setProblem(
+            'The task or balance changed. Close this window and refresh to compare amounts.',
+          )
+        } else setExplanation(result)
+      })
+      .catch((e) => {
+        if (active) setProblem(e.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [id, t])
+  return (
+    <Overlay name="Decision details">
+      <div className="dialogbody">
+        <h3>{taskName(t)}</h3>
+        {req?.action.op === 'request' && decision ? (
+          <>
+            <small>
+              Request #{id} · {skillName(req.action.skill)} · {date(req.unix_seconds)}
+            </small>
+            <div className="requestSummary">
+              <ActionMark permission={req.action.permission} />
+              <div>
+                <strong>
+                  {label(req.action.permission)} with {req.action.tool} ·{' '}
+                  {money(req.action.ceiling_cents)} max
+                </strong>
+                <code>{req.action.target}</code>
+              </div>
+            </div>
+            <div>
+              <div className="between">
+                <b>Decision #{n}</b>
+                <Status
+                  value={
+                    decision.action.op === 'reject'
+                      ? 'Rejected'
+                      : decision.verdict === 'allowed'
+                        ? 'Approved'
+                        : decision.verdict || 'Denied'
+                  }
+                />
+              </div>
+              <small>{date(decision.unix_seconds)}</small>
+              {(decision.action.op === 'approve' || decision.action.op === 'reject') && (
+                <p>{decision.action.reason}</p>
+              )}
+            </div>
+            {explanation ? (
+              <>
+                <DecisionBox d={explanation.current} original={explanation.original} history />
+                <Changes t={t} events={explanation.intervening} />
+              </>
+            ) : problem ? (
+              <ErrorBox error={problem} />
+            ) : (
+              <small role="status">Comparing balances…</small>
+            )}
+          </>
+        ) : (
+          <ErrorBox error="The request is unavailable. Refresh this task and try again." />
+        )}
+        <button onClick={() => open({ kind: 'task', task: t })}>
+          Open task <ArrowRight />
+        </button>
+      </div>
+    </Overlay>
+  )
+}
+
+function settlement(amount: string, held: string, overrun: boolean, incident: boolean) {
+  if (!amount.trim()) return { error: '', released: null }
+  try {
+    const actual = BigInt(cents(amount))
+    if (actual > 18446744073709551615n)
+      return { error: 'This amount is too large. Check the cost and try again.', released: null }
+    const released = BigInt(held) - actual
+    if (overrun && released >= 0n)
+      return {
+        error: 'The cost fits the amount held. Choose “Settle actual cost” instead.',
+        released: null,
+      }
+    if (!overrun && released < 0n)
+      return {
+        error: incident
+          ? 'The corrected cost must fit the approved maximum.'
+          : 'The cost exceeds the amount held. Choose “Report an overrun” above.',
+        released: null,
+      }
+    return { released, error: '' }
+  } catch {
+    return {
+      error: 'Enter a positive amount or zero, with up to two decimal places.',
+      released: null,
+    }
+  }
+}
+
 export function TaskAction({ m }: { m: Modal }) {
-  const { commit, data } = useCenter()
+  const { commit, data, taskName, skillName } = useCenter()
   const t = m.task!,
     r = m.row,
     req = r ? t.history[r.event - 1].action : null
   const [key] = useState(receipts)
   const [choice, choose] = useState('')
+  const [amount, setAmount] = useState('')
+  const [explanation, setExplanation] = useState<Explanation>()
   const [preview, setPreview] = useState<{ args: string[]; current: Decision } | null>(null)
   const [reason, setReason] = useState(''),
     [failure, fail] = useState('')
@@ -579,29 +982,49 @@ export function TaskAction({ m }: { m: Modal }) {
   const send = (verb: string, args: string[], message = 'Event recorded') =>
     commit(eventBody(t, verb, args, key), message)
   const stale = data.tasks.find((x) => x.spec.id === t.spec.id)
-  const changed = !stale || stale.history.length !== t.history.length || stale.available !== t.available
+  const changed =
+    !stale || stale.history.length !== t.history.length || stale.available !== t.available
   useEffect(() => {
     if (m.kind !== 'review') return
-    api<{ current: Decision; pending: boolean; revision: number }>({
+    let active = true
+    api<Explanation>({
       op: 'explain',
       id: t.spec.id,
       event: r!.event,
     })
       .then((v) => {
-        if (!v.pending || v.revision !== t.history.length || v.current.available_cents !== t.available)
+        if (!active) return
+        if (
+          !v.pending ||
+          v.task !== t.spec.id ||
+          v.event !== r!.event ||
+          v.revision !== t.history.length ||
+          v.current.available_cents !== t.available
+        )
           fail('The request changed. Close this review and refresh.')
-        else setPreview({ args: [], current: v.current })
+        else {
+          setExplanation(v)
+          setPreview({ args: [], current: v.current })
+        }
       })
-      .catch((e) => fail(e.message))
-  }, [])
+      .catch((e) => {
+        if (active) fail(e.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [m.kind, t, r])
+  if (m.kind === 'log') return <DecisionHistory t={t} n={Number(m.action)} />
   if (m.kind === 'start')
     return (
       <Overlay name="Start task">
         <Form
           button="Record start"
-          submit={(d) => send('evidence', ['decision', 'Start', value(d, 'reason')], 'Task started')}
+          submit={(d) =>
+            send('evidence', ['decision', 'Start', value(d, 'reason')], 'Task started')
+          }
         >
-          <strong>{t.spec.goal}</strong>
+          <strong>{taskName(t)}</strong>
           <Field name="First step">
             <input required name="reason" placeholder="Describe your first step" />
           </Field>
@@ -629,23 +1052,23 @@ export function TaskAction({ m }: { m: Modal }) {
             setPreview({ args, current: v.current })
           }}
         >
-          <strong>{t.spec.goal}</strong>
+          <strong>{taskName(t)}</strong>
           <fieldset className="formfields" disabled={!!preview}>
             <div className="two">
-              <Field name="Skill pack">
+              <Field name="Skill">
                 <select name="skill" value={skill} onChange={(e) => setSkill(e.target.value)}>
                   {t.skills.map((p) => (
                     <option key={p.name} value={p.name}>
-                      {p.name}
+                      {skillName(p.name)}
                     </option>
                   ))}
                 </select>
               </Field>
-              <Field name="Model route">
+              <Field name="Model">
                 <select name="role">
                   {roles.map((r) => (
                     <option value={r} key={r}>
-                      {title(r)} · {t.spec.routes[r]}
+                      {roleNames[r]} · {t.spec.routes[r]}
                     </option>
                   ))}
                 </select>
@@ -669,13 +1092,16 @@ export function TaskAction({ m }: { m: Modal }) {
                 </select>
               </Field>
             </div>
-            <Field name="Exact target">
+            <Field name="Where will this happen?">
               <input name="target" required placeholder="e.g. notes/brief.md" />
             </Field>
             <Field
               name="Maximum cost ($)"
               hint={
-                'Skill estimate ' + money(p.cost_estimate_cents) + ' · Available ' + money(t.available)
+                'Skill estimate ' +
+                money(p.cost_estimate_cents) +
+                ' · Available ' +
+                money(t.available)
               }
             >
               <input
@@ -695,18 +1121,37 @@ export function TaskAction({ m }: { m: Modal }) {
               </button>
             </>
           )}
-          <small>Records a proposal only. No tool runs or payments are made.</small>
+          <small>This records your request. Center won’t run a tool or make a payment.</small>
           {changed && <ErrorBox error="Task changed. Reopen it to review the current version." />}
         </Form>
       </Overlay>
     )
-  if (r && req) {
+  if (r && req?.op !== 'request')
+    return (
+      <Overlay name="Request unavailable">
+        <div className="dialogbody">
+          <ErrorBox error="Close this window and refresh to find the request." />
+        </div>
+      </Overlay>
+    )
+  if (r && req?.op === 'request') {
     const review = m.kind === 'review',
       incident = r.need === 'incident'
     const canApprove = preview?.current.verdict === 'pending'
+    const { error, released } = settlement(amount, r.ceiling_cents, choice === 'incident', incident)
+    const incidentRecord =
+      incident &&
+      t.history.find(
+        ({ action }) =>
+          action.op === 'record' &&
+          action.kind === 'incident' &&
+          Number(action.args[0]) === r.event,
+      )?.action
     return (
       <Overlay
-        name={review ? 'Review request' : incident ? 'Resolve incident' : 'Reconcile reservation'}
+        name={
+          review ? 'Review request' : incident ? 'Resolve cost overrun' : 'Record the final cost'
+        }
       >
         <Form
           button={
@@ -724,6 +1169,7 @@ export function TaskAction({ m }: { m: Modal }) {
           disabled={
             changed ||
             t.version === 1 ||
+            (!review && released === null) ||
             (review &&
               (!choice ||
                 !reason.trim() ||
@@ -750,12 +1196,10 @@ export function TaskAction({ m }: { m: Modal }) {
           }
         >
           <div className="between">
-            <code>
-              {t.spec.id} · #{r.event}
-            </code>
+            <small>Request #{r.event}</small>
             <Status value={r.need} />
           </div>
-          <h3>{t.spec.goal}</h3>
+          <h3>{taskName(t)}</h3>
           <div className="requestSummary">
             <ActionMark permission={req.permission} />
             <div>
@@ -766,7 +1210,7 @@ export function TaskAction({ m }: { m: Modal }) {
             </div>
           </div>
           <small>
-            {req.skill} · {title(req.role)} · {t.spec.routes[req.role]}
+            {skillName(req.skill)} · {roleNames[req.role]} · {t.spec.routes[req.role]}
           </small>
           {t.spec.constraints.map((s, i) => (
             <div className="line" key={i}>
@@ -776,7 +1220,14 @@ export function TaskAction({ m }: { m: Modal }) {
           ))}
           {review ? (
             <>
-              {preview && <DecisionBox d={preview.current} />}
+              {explanation ? (
+                <>
+                  <DecisionBox d={explanation.current} original={explanation.original} />
+                  <Changes t={t} events={explanation.intervening} />
+                </>
+              ) : (
+                !failure && <small role="status">Checking this request…</small>
+              )}
               <div className="choices">
                 <label>
                   <input
@@ -799,12 +1250,22 @@ export function TaskAction({ m }: { m: Modal }) {
                 </label>
               </div>
               <Field name="Reason for decision">
-                <textarea required value={reason} rows={2} onChange={(e) => setReason(e.target.value)} />
+                <textarea
+                  required
+                  value={reason}
+                  rows={2}
+                  onChange={(e) => setReason(e.target.value)}
+                />
               </Field>
               <small>This records a decision only. No external action will run.</small>
             </>
           ) : (
             <>
+              {incidentRecord && incidentRecord.op === 'record' && (
+                <p className="callout">
+                  Reported cost {money(incidentRecord.args[1])} · {incidentRecord.args[2]}
+                </p>
+              )}
               {!incident && (
                 <Field name="Action">
                   <select onChange={(e) => choose(e.target.value)}>
@@ -817,12 +1278,47 @@ export function TaskAction({ m }: { m: Modal }) {
                 name="Actual cost ($)"
                 hint={
                   incident
-                    ? 'Corrected amount must fit the original ceiling.'
+                    ? 'The corrected amount must fit the approved maximum.'
                     : 'Enter zero only after cancellation is confirmed.'
                 }
               >
-                <input name="amount" inputMode="decimal" required />
+                <input
+                  name="amount"
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  required
+                />
               </Field>
+              <div aria-live="polite">
+                {error ? (
+                  <ErrorBox error={error} />
+                ) : released === null ? (
+                  <small>
+                    {money(r.ceiling_cents)} held · {money(t.available)} available now
+                  </small>
+                ) : released < 0n ? (
+                  <p className="callout">
+                    {money(-released)} over the approved amount. The hold stays in place and new
+                    paid requests pause until this is resolved.
+                  </p>
+                ) : (
+                  <div className="facts costPreview">
+                    <div>
+                      <small>Held now</small>
+                      <b>{money(r.ceiling_cents)}</b>
+                    </div>
+                    <div>
+                      <small>Released</small>
+                      <b>{money(released)}</b>
+                    </div>
+                    <div>
+                      <small>Available after</small>
+                      <b>{money(BigInt(t.available) + released)}</b>
+                    </div>
+                  </div>
+                )}
+              </div>
               {(incident || choice === 'incident') && (
                 <Field name="Reason">
                   <input name="reason" required />
@@ -833,9 +1329,9 @@ export function TaskAction({ m }: { m: Modal }) {
           <ErrorBox
             error={
               t.version === 1
-                ? 'Migrate this v1 task in the CLI to record events.'
+                ? 'This older task is read-only. Upgrade a copy before recording changes.'
                 : changed
-                  ? 'Task changed. Close and review again.'
+                  ? 'This task changed. Close this window and review it again.'
                   : failure
             }
           />
@@ -853,7 +1349,11 @@ export function TaskAction({ m }: { m: Modal }) {
         submit={async (d) => {
           if (parked) return send('resume', [], 'Task resumed')
           if (finish !== 'shipped')
-            return send('stop', [finish, value(d, 'feedback'), value(d, 'revisit')], 'Task ' + finish)
+            return send(
+              'stop',
+              [finish, value(d, 'feedback'), value(d, 'revisit')],
+              'Task ' + finish,
+            )
           const metrics = [value(d, 'minutes'), value(d, 'stars'), value(d, 'feedback')]
           if (shipped)
             return send(
@@ -868,10 +1368,14 @@ export function TaskAction({ m }: { m: Modal }) {
               ],
               'Outcome updated',
             )
-          return send('outcome', [finish, cents(value(d, 'revenue')), ...metrics], 'Shipment recorded')
+          return send(
+            'outcome',
+            [finish, cents(value(d, 'revenue')), ...metrics],
+            'Shipment recorded',
+          )
         }}
       >
-        <strong>{t.spec.goal}</strong>
+        <strong>{taskName(t)}</strong>
         {parked ? (
           <p>This reopens the task and keeps its history.</p>
         ) : (
@@ -886,7 +1390,7 @@ export function TaskAction({ m }: { m: Modal }) {
                 >
                   {['shipped', 'parked', 'killed'].map((v) => (
                     <option value={v} key={v}>
-                      {label(v)}
+                      {statusLabel(v)}
                     </option>
                   ))}
                 </select>
@@ -894,7 +1398,7 @@ export function TaskAction({ m }: { m: Modal }) {
             )}
             {shipped && (
               <div className="two">
-                <Field name="Checkpoint">
+                <Field name="When was this measured?">
                   <select name="point">
                     <option value="ship">Shipment</option>
                     <option value="7d">7 days</option>
@@ -933,8 +1437,10 @@ export function TaskAction({ m }: { m: Modal }) {
               <input required name="feedback" />
             </Field>
             <p className="callout">
-              Readiness · {label(t.verify.readiness)}. Recording an outcome does not publish work or
-              override checks.
+              {t.verify.readiness === 'verified'
+                ? 'Selected checks passed.'
+                : 'Review the outstanding checks before closing.'}{' '}
+              Recording an outcome does not publish work or override checks.
             </p>
           </>
         )}

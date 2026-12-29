@@ -1,7 +1,7 @@
 // Exercise real browser controls, loopback transport and both native engines.
 import { chromium } from 'playwright-core'
 import { unzipSync, strFromU8 } from 'fflate'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -41,7 +41,7 @@ async function exercise(backend, demo) {
     viewport: { width: 1440, height: 1000 },
     reducedMotion: 'reduce',
   })
-  page.setDefaultTimeout(8000)
+  page.setDefaultTimeout(15000)
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('console', (msg) => {
     if (msg.type() === 'error' && !msg.text().includes('409')) errors.push(msg.text())
@@ -61,6 +61,7 @@ async function exercise(backend, demo) {
     if (await button('Open menu').isVisible()) await click('Open menu')
     await page.getByRole('link', { name, exact: true }).click()
     await page.getByRole('heading', { name, exact: true, level: 1 }).waitFor()
+    if (name === 'Evidence') await page.locator('.proof-check').first().waitFor()
     if (name === 'Handoffs') await page.locator('pre').waitFor()
   }
   async function save(name) {
@@ -81,6 +82,19 @@ async function exercise(backend, demo) {
     await page
       .getByLabel('Reason for decision')
       .fill(approve ? 'Verified the target and cost' : 'Outside this review')
+    const confirm = button(approve ? 'Confirm approval' : 'Confirm rejection')
+    assert(
+      await confirm.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        return (
+          box.left >= 0 &&
+          box.right <= innerWidth &&
+          box.bottom <= innerHeight &&
+          el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+        )
+      }),
+      'Confirmation must be visible and reachable',
+    )
     await snap('review')
     await save(approve ? 'Confirm approval' : 'Confirm rejection')
   }
@@ -100,10 +114,29 @@ async function exercise(backend, demo) {
     await page.goto(origin)
     await page.locator('main h1').waitFor()
     await page.evaluate(() => document.fonts.ready)
-    assert((await page.locator('.engine').innerText()).toLowerCase().includes(backend))
+    assert(!(await page.locator('aside').innerText()).toLowerCase().includes('backend'))
+    await click('Workspace details')
+    await page.locator('dialog summary').click()
+    assert((await page.locator('dialog').innerText()).toLowerCase().includes(backend))
+    await page.keyboard.press('Escape')
     if (demo) {
       assert.equal(await page.locator('.metricnum').first().innerText(), '8')
       await snap('overview')
+      await page.locator('.attentionGroups button').filter({ hasText: 'Held funds' }).click()
+      assert.equal(await page.locator('.attention .queueitem').count(), 2)
+      await page.locator('.attention .queueitem').filter({ hasText: 'Review API changes' }).click()
+      await fill({ amount: '4.00' })
+      await page.locator('.costPreview').getByText('$11.30').waitFor()
+      await click('Cancel')
+      await nav('Task board')
+      await page.getByLabel('Filter by progress').selectOption('ready')
+      assert.equal(await page.locator('.kanban').count(), 1)
+      await page.getByLabel('Filter by progress').selectOption('holds')
+      assert.equal(await page.locator('.kanban').count(), 2)
+      await nav('Approvals')
+      await page.getByLabel('Filter by permission').selectOption('write')
+      assert.equal(await page.locator('.reviewlist').count(), 1)
+      await nav('Overview')
       await click('Switch to dark mode')
       await page.reload()
       await button('Switch to light mode').waitFor()
@@ -133,7 +166,10 @@ async function exercise(backend, demo) {
       await nav('Approvals')
       await review('Audit checkout accessibility', true)
       await page.getByRole('button', { name: /^Reserved/ }).click()
-      await page.locator('button.reviewlist').filter({ hasText: 'Audit checkout accessibility' }).click()
+      await page
+        .locator('button.reviewlist')
+        .filter({ hasText: 'Audit checkout accessibility' })
+        .click()
       await fill({ amount: '1.17' })
       await save('Settle reservation')
       await page
@@ -141,6 +177,16 @@ async function exercise(backend, demo) {
         .getByRole('button', { name: /^Review / })
         .click()
       await review('Draft release notes', false)
+      await page.locator('.tabs button').filter({ hasText: 'History' }).click()
+      await page
+        .locator('button.reviewlist')
+        .filter({ hasText: 'Outside this review' })
+        .first()
+        .click()
+      await wait('Decision details')
+      await page.getByText('Release notes v2.4', { exact: true }).waitFor()
+      await page.locator('dialog .decision').waitFor()
+      await page.keyboard.press('Escape')
       await nav('Analytics')
       await wait('$200.37')
     } else {
@@ -148,10 +194,10 @@ async function exercise(backend, demo) {
       await nav('Skill library')
       await click('Configure')
       await fill({ local: 'Synthetic Local' })
-      await save('Save routes')
+      await save('Save model choices')
       await wait('Synthetic Local')
       await page.locator('main .heading').getByText('New skill').click()
-      await page.getByLabel('Skill ID').fill('qa-check')
+      await page.getByLabel('Short name').fill('qa-check')
       await fill({
         purpose: 'Check notes',
         inputs: 'First, second',
@@ -162,11 +208,21 @@ async function exercise(backend, demo) {
       })
       for (const v of ['read', 'spend'])
         await page.locator('[name=permissions][value=' + v + ']').check()
-      await save('Save skill pack')
+      await save('Save skill')
+      await page.keyboard.press('Control+k')
+      await page.getByPlaceholder('Find a task, skill or page…').fill('qa-check')
+      await page.locator('dialog .result').filter({ hasText: 'Qa Check' }).click()
+      await click('Save as copy')
+      assert.equal(await page.getByLabel('Short name').inputValue(), 'qa-check-copy')
+      await click('Cancel')
       await click('Use skill')
       const goal = 'Check evidence'
       await page.getByLabel('Task goal').fill(goal)
-      await fill({ budget: '1.25', constraints: 'Local, offline', acceptance: 'Confirm unique quote' })
+      await fill({
+        budget: '1.25',
+        constraints: 'Local, offline',
+        acceptance: 'Confirm unique quote',
+      })
       for (const v of ['read', 'spend']) await page.locator('[name=tool0][value=' + v + ']').check()
       await save('Create task')
       const card = page.locator('button.kanban').filter({ hasText: goal })
@@ -201,7 +257,19 @@ async function exercise(backend, demo) {
       await click('Refresh workspace')
       await page.locator('.refresh:disabled').waitFor({ state: 'detached' })
       await review(goal, false)
-      await nav('Evidence')
+      // A failed detail call must be retryable even when the revision is unchanged.
+      let failOnce = true
+      await page.route('**/api', async (route) => {
+        if (failOnce && route.request().postDataJSON().op === 'detail') {
+          failOnce = false
+          return route.fulfill({ status: 409, json: { error: 'Synthetic refresh needed' } })
+        }
+        return route.fallback()
+      })
+      await page.getByRole('link', { name: 'Evidence', exact: true }).click()
+      await wait('Synthetic refresh needed')
+      await click('Refresh task')
+      await page.locator('.proof-check').first().waitFor()
       const privateText = 'Synthetic <img> must remain private'
       for (const [type, fields] of [
         [
@@ -260,7 +328,75 @@ async function exercise(backend, demo) {
       assert.equal(task.history.at(-1).action.revenue_cents, 1050)
       assert.equal(task.history.filter((e) => e.action.op === 'request').length, 1)
       assert(!task.history.some((e) => e.action.op === 'approve'))
-      await writeFile(work + '/broken.json', '{}')
+      // A second skill incurs the cost. A refund belongs to the same request.
+      const cli = (args, code = 0) => {
+        const run = spawnSync(
+          root + 'target/release/' + (backend === 'blood' ? 'center' : 'center-blood'),
+          args,
+          { env: { CENTER_DIR: work }, timeout: 8000, encoding: 'utf8' },
+        )
+        assert.equal(run.status, code, run.stderr)
+      }
+      const other = JSON.parse(await readFile(root + 'examples/skill.json', 'utf8'))
+      other.name = 'second-skill'
+      await writeFile(work + '/extra.pack', JSON.stringify(other))
+      cli(['new', root + 'examples/task.json', root + 'examples/skill.json', work + '/extra.pack'])
+      cli(['request', 'brief', 'second-skill', 'coding', 'draft', 'write', 'notes', '70'], 2)
+      cli(['approve', 'brief', '1', 'Reviewed'])
+      cli(['incident', 'brief', '1', '75', 'Reported overrun'])
+      cli(['resolve', 'brief', '1', '65', 'Final price'])
+      cli(['refund', 'brief', '1', '5', 'Partial credit'])
+      cli(['observe', 'check-evidence', '7d', '2050', '50', '60', '7', '4', 'Revisited'])
+      await click('Refresh workspace')
+      await page
+        .locator('.skillbars > div')
+        .filter({ hasText: 'Second Skill' })
+        .getByText('$0.60')
+        .waitFor()
+      await page.getByLabel('Compare results').selectOption('7d')
+      await wait('Revisited')
+      await wait('$20.00')
+      await page.getByLabel('Compare results').selectOption('ship')
+      await wait('Useful')
+      // A manual report cannot silently revive a check on a different draft.
+      for (const fields of [
+        ['artifact', 'A', 'r1', 'First', 'a.md', 'A first draft'],
+        ['check', 'skill.1.1', '6', 'max_words', '49'],
+        ['artifact', 'B', 'r1', 'Second', 'b.md', 'Also short'],
+        ['check', 'skill.1.1', '8', 'max_words', '49'],
+        ['artifact', 'B', 'r2', 'Second', 'b.md', 'word '.repeat(60)],
+        ['check', 'skill.1.1', '10', 'reported', 'pass', 'Manual pass'],
+      ])
+        cli(['proof', 'brief', ...fields])
+      await click('Refresh workspace')
+      await page.locator('.refresh:disabled').waitFor({ state: 'detached' })
+      await nav('Overview')
+      await page.locator('.attentionGroups button').filter({ hasText: 'Check evidence' }).click()
+      await page
+        .locator('.attention .queueitem')
+        .filter({ hasText: 'Source or draft changed' })
+        .click()
+      const criterion = page
+        .locator('.proof-check')
+        .filter({ hasText: 'draft under 50 words' })
+        .first()
+      await criterion.getByText('Draft changed').waitFor()
+      await criterion.getByRole('button', { name: 'Check again' }).click()
+      assert.equal(await fld('Target event').inputValue(), '10')
+      assert.equal(await fld('Expected').inputValue(), '49')
+      await save('Record evidence')
+      await criterion.getByText('Results disagree').waitFor()
+      await criterion.getByText('Conflicting record #11').waitFor()
+      await nav('Handoffs')
+      await click('ACCEPTANCE.md')
+      assert((await page.locator('pre').innerText()).includes('conflict'))
+      // A missing selection must never silently export a different task.
+      await writeFile(work + '/brief.json', '{}')
+      await click('Refresh workspace')
+      await wait('Selected task unavailable')
+      assert.equal(await button('Download ZIP').count(), 0)
+      await page.getByLabel('Select task').selectOption('check-evidence')
+      await page.locator('pre').waitFor()
       await nav('Overview')
       await click('Refresh workspace')
       await wait('Incomplete queue')

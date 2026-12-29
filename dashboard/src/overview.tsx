@@ -1,14 +1,25 @@
 import { useMemo, useState } from 'react'
-import { ArrowUpRight, ArrowRight, ChevronRight, Bot, Layers3, Inbox, Timer, Wallet } from 'lucide-react'
+import {
+  ArrowUpRight,
+  ArrowRight,
+  ChevronRight,
+  Blocks,
+  Layers3,
+  Inbox,
+  Timer,
+  Wallet,
+  AlertTriangle,
+  FileCheck2,
+} from 'lucide-react'
 import {
   Task,
   Row,
   Action,
   useCenter,
-  title,
   latest,
   isActive,
   status,
+  statusLabel,
   Mark,
   ago,
   Status,
@@ -21,7 +32,9 @@ import {
 
 export const activeTasks = (tasks: Task[]) =>
   tasks.filter(isActive).sort((a, b) => latest(b) - latest(a))
-export const agents = (tasks: Task[]) => [...new Set(tasks.flatMap((t) => t.skills.map((s) => s.name)))]
+export const agents = (tasks: Task[]) => [
+  ...new Set(tasks.flatMap((t) => t.skills.map((s) => s.name))),
+]
 const waiting = (rows: Row[]) =>
   rows.filter((r) => r.need === 'approval').sort((a, b) => b.since - a.since)
 const dayLabel = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -45,7 +58,10 @@ function spendSeries(tasks: Task[], days: number) {
     const key = new Date(e.unix_seconds * 1000).toDateString()
     totals.set(key, (totals.get(key) || 0n) + cash(e.action))
   }
-  return dates(days).map((d) => ({ label: dayLabel(d), amount: totals.get(d.toDateString()) || 0n }))
+  return dates(days).map((d) => ({
+    label: dayLabel(d),
+    amount: totals.get(d.toDateString()) || 0n,
+  }))
 }
 function smooth(points: number[][]) {
   let d = 'M' + points[0].join(' ')
@@ -58,9 +74,14 @@ function smooth(points: number[][]) {
     const slope = (a: number, b: number) => (a * b <= 0 ? 0 : (2 * a * b) / (a + b))
     d +=
       ' C' +
-      [x + dx, y + slope(y - prev, ny - y) / 3, nx - dx, ny - slope(ny - y, next - ny) / 3, nx, ny].join(
-        ' ',
-      )
+      [
+        x + dx,
+        y + slope(y - prev, ny - y) / 3,
+        nx - dx,
+        ny - slope(ny - y, next - ny) / 3,
+        nx,
+        ny,
+      ].join(' ')
   }
   return d
 }
@@ -75,8 +96,14 @@ function SpendChart() {
   const step = [1, 2, 2.5, 5, 10].find((x) => unit * x >= span / 4)! * unit
   const floor = Math.floor(Math.min(0, ...amounts) / step) * step
   const high = Math.max(step, Math.ceil(Math.max(...amounts) / step) * step)
-  const ticks = Array.from({ length: Math.round((high - floor) / step) + 1 }, (_, i) => high - i * step)
-  const coords = amounts.map((v, i) => [(i * 600) / (days - 1), ((high - v) / (high - floor)) * 178])
+  const ticks = Array.from(
+    { length: Math.round((high - floor) / step) + 1 },
+    (_, i) => high - i * step,
+  )
+  const coords = amounts.map((v, i) => [
+    (i * 600) / (days - 1),
+    ((high - v) / (high - floor)) * 178,
+  ])
   const curve = smooth(coords)
   const active = hover != null && hover < days ? hover : days - 1
   const px = (active / (days - 1)) * 100,
@@ -127,7 +154,10 @@ function SpendChart() {
           onPointerMove={(e) => {
             const r = e.currentTarget.getBoundingClientRect()
             setHover(
-              Math.max(0, Math.min(days - 1, Math.round(((e.clientX - r.left) / r.width) * (days - 1)))),
+              Math.max(
+                0,
+                Math.min(days - 1, Math.round(((e.clientX - r.left) / r.width) * (days - 1))),
+              ),
             )
           }}
           onPointerLeave={() => setHover(null)}
@@ -136,7 +166,10 @@ function SpendChart() {
             <div className="gridline" key={i} style={{ top: (i / (ticks.length - 1)) * 100 + '%' }}>
               <span>
                 {v < 0 ? '−' : ''}$
-                {Math.abs(v).toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 2 })}
+                {Math.abs(v).toLocaleString('en-US', {
+                  notation: 'compact',
+                  maximumFractionDigits: 2,
+                })}
               </span>
             </div>
           ))}
@@ -172,7 +205,11 @@ function SpendChart() {
           {Array.from({ length: days === 7 ? 7 : 6 }, (_, i) =>
             Math.round((i * (days - 1)) / (days === 7 ? 6 : 5)),
           ).map((i, n) => (
-            <span key={i} className={'xlabel tick' + n} style={{ left: (i / (days - 1)) * 100 + '%' }}>
+            <span
+              key={i}
+              className={'xlabel tick' + n}
+              style={{ left: (i / (days - 1)) * 100 + '%' }}
+            >
               {values[i].label}
             </span>
           ))}
@@ -186,7 +223,8 @@ function Ring() {
     ts = data.tasks
   const groups = [
     ['Open', 'var(--blue)'],
-    ['In review', 'var(--orange)'],
+    ['Awaiting approval', 'var(--orange)'],
+    ['Ready to close', 'var(--purple)'],
     ['Shipped', 'var(--teal)'],
     ['Parked', 'var(--subtle)'],
     ['Killed', 'var(--rose)'],
@@ -194,21 +232,25 @@ function Ring() {
   const parts = groups.map(([name, color]) => ({
     name,
     color,
-    qty: ts.filter(
-      (t) =>
-        (isActive(t)
-          ? Number(t.verify.approvals) || Number(t.verify.incidents)
-            ? 'In review'
-            : 'Open'
-          : status(t)) === name,
-    ).length,
+    qty: ts.filter((t) => {
+      const phase = status(t)
+      return (
+        (isActive(t) && !['Ready to close', 'Awaiting approval'].includes(phase)
+          ? 'Open'
+          : phase) === name
+      )
+    }).length,
   }))
   let offset = 0
   return (
     <section className="panel ringbox">
       <div className="panelHead">
         <h2>Task status</h2>
-        <button className="icon small" aria-label="Open task board" onClick={() => go('Task board')}>
+        <button
+          className="icon small"
+          aria-label="Open task board"
+          onClick={() => go('Task board')}
+        >
           <ArrowUpRight />
         </button>
       </div>
@@ -248,7 +290,7 @@ function Ring() {
           {parts.map((p) => (
             <div key={p.name}>
               <i style={{ background: p.color }} />
-              {p.name}
+              {statusLabel(p.name)}
               <b>{p.qty}</b>
             </div>
           ))}
@@ -258,9 +300,10 @@ function Ring() {
   )
 }
 export function RowButton({ row: r }: { row: Row }) {
-  const { data, open } = useCenter(),
+  const { data, open, taskName } = useCenter(),
     t = data.tasks.find((t) => t.spec.id === r.task)!
   const req = t.history[r.event - 1].action
+  if (req.op !== 'request') return <p>Request unavailable. Refresh to try again.</p>
   const type = r.need === 'approval' ? req.permission : r.need
   return (
     <button
@@ -270,7 +313,11 @@ export function RowButton({ row: r }: { row: Row }) {
       <ActionMark permission={type} />
       <span className="truncate">
         <strong>
-          {label(type)}{' '}
+          {type === 'settlement'
+            ? 'Confirm final cost'
+            : type === 'incident'
+              ? 'Review overrun'
+              : label(type)}{' '}
           {r.need === 'approval'
             ? req.permission === 'spend'
               ? 'request'
@@ -281,7 +328,7 @@ export function RowButton({ row: r }: { row: Row }) {
                   : 'request'
             : ''}
         </strong>
-        <small>{t.spec.goal}</small>
+        <small>{taskName(t)}</small>
       </span>
       <span className="end">
         <b>{money(r.ceiling_cents)}</b>
@@ -292,14 +339,14 @@ export function RowButton({ row: r }: { row: Row }) {
   )
 }
 export function TaskRow({ t }: { t: Task }) {
-  const { open } = useCenter()
+  const { open, taskName, skillName } = useCenter()
   return (
     <button className="taskrow plain" onClick={() => open({ kind: 'task', task: t })}>
       <div className="person">
         <Mark name={t.skills[0].name} />
         <span className="truncate">
-          <strong>{t.spec.goal}</strong>
-          <small>{title(t.skills[0].name)}</small>
+          <strong>{taskName(t)}</strong>
+          <small>{skillName(t.skills[0].name)}</small>
         </span>
       </div>
       <Status value={status(t)} />
@@ -332,6 +379,83 @@ function Spark({ values, color }: { values: number[]; color: string }) {
     </svg>
   )
 }
+export function checkProblems(tasks: Task[]) {
+  return tasks.filter((t) =>
+    t.verify.criteria.some((c) =>
+      [
+        'failed',
+        'reported_fail',
+        'legacy_fail',
+        'conflict',
+        'ambiguous_quote',
+        'missing_quote',
+        'stale_source',
+        'stale_artifact',
+      ].includes(c.status),
+    ),
+  )
+}
+
+function Attention() {
+  const { data, go, taskName } = useCenter()
+  const [selected, choose] = useState('')
+  const issues = checkProblems(data.tasks)
+  const groups = [
+    { need: 'approval', name: 'Approvals', Icon: Inbox },
+    { need: 'settlement', name: 'Held funds', Icon: Timer },
+    { need: 'incident', name: 'Overruns', Icon: AlertTriangle },
+    { need: 'check', name: 'Check evidence', Icon: FileCheck2 },
+  ].map((group) => ({ ...group, rows: data.inbox.rows.filter((r) => r.need === group.need) }))
+  const active = groups.find((g) => g.need === selected)
+  return (
+    <section className="panel attention">
+      <div className="attentionHead">
+        <h2>{data.inbox.incomplete ? 'Incomplete queue' : 'Needs your attention'}</h2>
+        <div className="attentionGroups">
+          {groups.map(({ need, name, Icon, rows }) => {
+            const count = need === 'check' ? issues.length : rows.length
+            return (
+              <button
+                className="plain"
+                key={need}
+                aria-expanded={selected === need}
+                disabled={!count}
+                onClick={() => choose(selected === need ? '' : need)}
+              >
+                <Icon size={16} />
+                {name}
+                <b>{count}</b>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      {active &&
+        (selected === 'check'
+          ? issues.map((t) => (
+              <button
+                key={t.spec.id}
+                className="plain queueitem"
+                onClick={() => go('Evidence', t.spec.id)}
+              >
+                <ActionMark permission="incident" />
+                <span className="truncate">
+                  <strong>{taskName(t)}</strong>
+                  <small>
+                    {t.verify.criteria.some((c) => c.status.startsWith('stale_'))
+                      ? 'Source or draft changed'
+                      : 'Review failed or conflicting checks'}
+                  </small>
+                </span>
+                <b>See evidence</b>
+                <ChevronRight size={16} />
+              </button>
+            ))
+          : active.rows.map((r) => <RowButton key={r.task + ':' + r.event} row={r} />))}
+    </section>
+  )
+}
+
 export function Overview() {
   const { data, go, open } = useCenter(),
     tasks = activeTasks(data.tasks),
@@ -369,11 +493,11 @@ export function Overview() {
       desc: 'Tasks with activity per day',
     },
     {
-      name: 'Active agents',
+      name: 'Assigned skills',
       value: packs.length,
-      sub: 'Assigned skills',
+      sub: 'On active tasks',
       color: 'teal',
-      Icon: Bot,
+      Icon: Blocks,
       click: () => open({ kind: 'agents' }),
       values: series.map((es) => es.packs.size),
       desc: 'Skills with requests per day',
@@ -381,7 +505,11 @@ export function Overview() {
     {
       name: 'Pending approvals',
       value: queue.length,
-      sub: data.inbox.incomplete ? 'Partial count' : queue.length ? 'Needs review' : 'All caught up',
+      sub: data.inbox.incomplete
+        ? 'Partial count'
+        : queue.length
+          ? 'Needs review'
+          : 'All caught up',
       color: 'orange',
       Icon: Inbox,
       click: () => go('Approvals'),
@@ -391,7 +519,7 @@ export function Overview() {
     {
       name: 'Total spend',
       value: money(totals),
-      sub: 'of ' + money(cap) + ' in task caps',
+      sub: 'of ' + money(cap) + ' budgeted',
       color: 'purple',
       Icon: Wallet,
       click: () => go('Analytics'),
@@ -415,12 +543,15 @@ export function Overview() {
               </span>
               {c.name}
             </span>
-            <span className={'metricnum' + (String(c.value).length > 8 ? ' long' : '')}>{c.value}</span>
+            <span className={'metricnum' + (String(c.value).length > 8 ? ' long' : '')}>
+              {c.value}
+            </span>
             <small>{c.sub}</small>
             <Spark values={c.values} color={c.color} />
           </button>
         ))}
       </div>
+      {data.tasks.length > 0 && <Attention />}
       <div className="mainGrid">
         <SpendChart />
         <Ring />
@@ -434,7 +565,7 @@ export function Overview() {
           {tasks.length ? (
             <>
               <div className="taskrow colhead">
-                <span>Task / Agent</span>
+                <span>Task / Skill</span>
                 <span>Status</span>
                 <span className="rowcost">Spend</span>
                 <span />
@@ -491,12 +622,26 @@ export function Overview() {
   )
 }
 export function Analytics() {
-  const { data, open } = useCenter()
+  const { data, open, taskName, skillName } = useCenter()
+  const [checkpoint, setCheckpoint] = useState('ship')
+  const shipped = data.tasks.filter((t) => status(t) === 'Shipped')
+  const bySkill = new Map<string, bigint>()
+  for (const t of data.tasks)
+    for (const { action: a } of t.history) {
+      const value = cash(a)
+      if (!value) continue
+      const id = a.op === 'settle' ? a.id : Number(a.args?.[0])
+      const request = t.history[id - 1]?.action
+      const name = request?.op === 'request' ? request.skill : 'Unassigned'
+      bySkill.set(name, (bySkill.get(name) || 0n) + value)
+    }
   const rows = data.tasks
     .filter((t) => status(t) === 'Shipped')
     .map((t) => {
       const h = t.history.map((e) => e.action).reverse()
-      const obs = h.find((a) => a.kind === 'observe')?.args,
+      const obs = h.find(
+          (a) => a.kind === 'observe' && (checkpoint === 'latest' || a.args?.[0] === checkpoint),
+        )?.args,
         o = h.find((a) => a.op === 'outcome')!
       const revenue = BigInt(obs?.[1] ?? o.revenue_cents),
         cost = BigInt(t.spent) + BigInt(obs?.[2] ?? 0)
@@ -505,11 +650,13 @@ export function Analytics() {
         revenue,
         cost,
         net: revenue - cost,
+        point: obs?.[0] ?? 'ship',
         stars: obs?.[5] ?? o.stars,
         m: obs ? obs[3] : o.minutes ? String(o.minutes) : '?',
         feedback: obs?.[6] ?? o.feedback,
       }
     })
+    .filter((r) => checkpoint === 'latest' || r.point === checkpoint)
   const time = rows.filter((r) => r.m !== '?'),
     mins = sum(time.map((r) => r.m)),
     net = sum(time.map((r) => r.net))
@@ -519,10 +666,28 @@ export function Analytics() {
     ['Revenue', money(sum(rows.map((r) => r.revenue)))],
     ['Net · shipped', money(sum(rows.map((r) => r.net)))],
     ['Net per hour', rate(net, mins)],
-    ['Shipped', rows.length + ' / ' + data.tasks.length],
+    ['Results recorded', rows.length + ' / ' + shipped.length],
   ]
   return (
     <>
+      <div className="between checkpoint">
+        <label>
+          Compare results
+          <select
+            aria-label="Compare results"
+            value={checkpoint}
+            onChange={(e) => setCheckpoint(e.target.value)}
+          >
+            <option value="ship">At shipment</option>
+            <option value="7d">After 7 days</option>
+            <option value="30d">After 30 days</option>
+            <option value="latest">Latest for each task</option>
+          </select>
+        </label>
+        <small>
+          {time.length} of {rows.length} results include time · {String(mins)} minutes measured
+        </small>
+      </div>
       <div className="metrics">
         {cards.map(([k, v]) => (
           <div className="panel metric" key={k}>
@@ -535,20 +700,20 @@ export function Analytics() {
         <SpendChart />
         <section className="panel">
           <div className="panelHead">
-            <h2>Spend by task skill</h2>
+            <h2>Spend by skill</h2>
           </div>
           <div className="skillbars">
-            {agents(data.tasks.map((t) => ({ ...t, skills: t.skills.slice(0, 1) })))
-              .map((p) => ({
-                p,
-                n: sum(data.tasks.filter((t) => t.skills[0].name === p).map((t) => t.spent)),
-              }))
+            {!bySkill.size && <p>No costs recorded yet.</p>}
+            {Array.from(bySkill, ([p, n]) => ({ p, n }))
               .sort((a, b) => Number(b.n - a.n))
               .map(({ p, n }) => (
                 <div key={p}>
-                  <span>{title(p)}</span>
+                  <span>{skillName(p)}</span>
                   <b>{money(n)}</b>
-                  <progress value={Number(n)} max={Number(sum(data.tasks.map((t) => t.spent))) || 1} />
+                  <progress
+                    value={Number(n)}
+                    max={Number(sum(data.tasks.map((t) => t.spent))) || 1}
+                  />
                 </div>
               ))}
           </div>
@@ -556,17 +721,24 @@ export function Analytics() {
       </div>
       <section className="panel">
         <div className="panelHead">
-          <h2>Shipped outcomes</h2>
-          <small>
-            {time.length} of {rows.length} with measured time
-          </small>
+          <h2>Shipped tasks</h2>
+          <small>{shipped.length - rows.length} missing results</small>
         </div>
         {rows.length ? (
           <div className="tablewrap">
             <table>
               <thead>
                 <tr>
-                  {['Task', 'Revenue', 'Cost', 'Net / hr', 'Stars', 'Feedback'].map((h) => (
+                  {[
+                    'Task',
+                    'When',
+                    'Revenue',
+                    'Cost',
+                    'Minutes',
+                    'Net / hr',
+                    'Stars',
+                    'Feedback',
+                  ].map((h) => (
                     <th key={h}>{h}</th>
                   ))}
                 </tr>
@@ -576,13 +748,17 @@ export function Analytics() {
                   <tr key={r.t.spec.id}>
                     <td>
                       <button className="link" onClick={() => open({ kind: 'task', task: r.t })}>
-                        {r.t.spec.goal}
+                        {taskName(r.t)}
                       </button>
+                    </td>
+                    <td>
+                      {r.point === 'ship' ? 'Shipment' : r.point === '7d' ? '7 days' : '30 days'}
                     </td>
                     <td>{money(r.revenue)}</td>
                     <td>{money(r.cost)}</td>
+                    <td>{r.m === '?' ? 'Unknown' : r.m}</td>
                     <td>{rate(r.net, r.m === '?' ? 0n : BigInt(r.m))}</td>
-                    <td>{r.stars} / 5</td>
+                    <td>{Number(r.stars) > 5 ? 'Older rating outside scale' : r.stars + ' / 5'}</td>
                     <td>{r.feedback}</td>
                   </tr>
                 ))}
@@ -591,15 +767,18 @@ export function Analytics() {
           </div>
         ) : (
           <Empty
-            heading="No outcomes yet"
-            detail="Record a shipped outcome from a task to calculate returns."
+            heading={shipped.length ? 'No results for this period' : 'No outcomes yet'}
+            detail={
+              shipped.length
+                ? 'Choose another period or open a shipped task to add a follow-up.'
+                : 'Record a shipped outcome from a task to calculate returns.'
+            }
           />
         )}
       </section>
       <p className="muted">
-        Returns use the latest shipment observations and include direct costs. Hourly return includes
-        only shipments with measured time. Skill totals group tasks by their first assigned skill. Spend
-        charts include all tasks.
+        Results include direct costs. Hourly returns use only tasks with recorded time. Spend charts
+        cover all tasks and assign costs and refunds to the skill that requested the work.
       </p>
     </>
   )
