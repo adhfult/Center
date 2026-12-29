@@ -69,6 +69,31 @@ class AdvisorTest(unittest.TestCase):
         spec["allowed_tools"]["notes"].append("publish")
         self.assertIn("external", advisor.context(self.view, ["test"])["options"])
 
+    def test_action_words_and_nouns(self):
+        spec = self.view["spec"]
+        spec["constraints"] = []
+        spec["allowed_tools"] = {}
+        for goal in ("Draw a local poster", "Sharpen a local image", "Postpone review",
+                     "Draft an email", "Edit the post", "Never send email.", "Do not e-mail it.",
+                     "Do not send or publish this report.", "Never send emails.",
+                     "Draft a social media post locally", "Write a local email draft"):
+            spec["goal"] = goal
+            self.assertNotIn("conflict", advisor.context(self.view, [])["options"], goal)
+        for goal in ("Email this report to a client", "E-mail the file", "Sharing files",
+                     "Please e‑mail this report", "Draft a report and email it",
+                     "Post an update", "Don’t email it, but publish it", "Send this message"):
+            spec["goal"] = goal
+            payload = advisor.context(self.view, [])
+            self.assertIn("conflict", payload["options"], goal)
+            self.assertEqual(payload["policy"]["grants"], [])
+            self.assertFalse(payload["shared_text"])
+        spec["goal"] = "Email the report"
+        spec["allowed_tools"] = {"notes": ["publish"]}
+        self.assertIn("conflict", advisor.context(self.view, [])["options"])
+        spec["allowed_tools"] = {"notes": ["send"]}
+        self.view["skills"][0]["permissions"] = ["send"]
+        self.assertIn("external", advisor.context(self.view, [])["options"])
+
     def test_disallow_free_text_actions(self):
         reply = dict(ranked=["task.1", "skill.1.1", "Publish after review", "task.1"], skill="rogue")
         result = advisor.resolve(reply, self.payload)

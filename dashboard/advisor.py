@@ -5,6 +5,7 @@ import re
 import socket
 import threading
 import time
+import unicodedata
 
 LIMIT = 65536
 DEADLINE = 110
@@ -19,11 +20,26 @@ SYSTEM = (
 # Hints never open permissions. Unrecognized natural language requires manual review.
 HINTS = {
     "local_only": r"\b(?:local(?:ly)?|offline|on.device|internal only|no external)\b",
-    "no_publication": r"\b(?:no|never|cannot|do not|don't) (?:publish\w*|post\w*|send\w*|shar\w*)\b",
-    "publication_review": r"\b(?:publish\w*|publication|post\w*|send\w*|shar\w*)\b",
     "human_review": r"\b(?:review\w*|approv\w*|sign.off)\b",
     "supplied_sources": r"\b(?:supplied|provided|attached)\b",
 }
+
+
+# Whole words prevent "poster", "postpone" and "sharpen" from becoming
+# external actions. These are hints only and never expand an effective grant.
+ACTIONS = re.compile(
+    r"\b(?:(?P<send>send(?:s|ing)?|sent|shar(?:e[sd]?|ing)|e-?mail(?:s|ed|ing)?)"
+    r"|publish(?:es|ed|ing)?|publication|post(?:s|ed|ing)?)\b"
+)
+NEGATION = re.compile(r"\b(?:no|never|cannot|can't|do not|don't|must not|not to|avoid)\s+(?:ever\s+)?$")
+
+
+# Common objects of writing and delivery verbs. Keep the modifier list narrow
+# so a later instruction ("draft a report and email it") still gets reviewed.
+NOUN_PREFIX = re.compile(
+    r"\b(?:an?|the|this|that|my|your|draft|compose|write|edit|send|publish|via|by)"
+    r"\s+(?:(?:local|short|new|private|social media|blog|internal|draft)\s+){0,3}$"
+)
 
 
 def context(task, names, include=()):
@@ -34,16 +50,24 @@ def context(task, names, include=()):
     # Inspect each action separately. A prohibition on sending does not
     # negate a later instruction to publish. Never infer a permission here.
     for i, text in enumerate([spec["goal"], *spec["constraints"]]):
-        hints = {key for key, regex in HINTS.items()
-                 if key not in ("no_publication", "publication_review") and re.search(regex, text, re.I)}
-        for clause in re.split(r"[.!?,;:\n]|\b(?:but|however|then|instead)\b", text.lower().replace("’", "'")):
-            for match in re.finditer(r"\b(publish\w*|publication|post\w*|send\w*|shar\w*)\b", clause):
-                action = "send" if match[0].startswith(("send", "shar")) else "publish"
+        normalized = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
+        normalized = re.sub(r"[‐‑‒–]", "-", normalized)
+        hints = {key for key, regex in HINTS.items() if re.search(regex, normalized)}
+        for clause in re.split(r"[.!?,;:\n]|\b(?:but|however|then|instead)\b", normalized):
+            last_denial = None
+            for match in ACTIONS.finditer(clause):
                 prefix = clause[:match.start()]
-                if re.search(r"\b(?:no|never|cannot|do not|don't|must not|not to|avoid)\s+(?:ever\s+)?$", prefix):
+                action = "send" if match["send"] else "publish"
+                if match[0] in ("email", "emails", "e-mail", "e-mails", "post", "posts") and NOUN_PREFIX.search(prefix):
+                    continue
+                linked = last_denial is not None and re.fullmatch(
+                    r"\s+(?:or|and|nor)\s+", prefix[last_denial:])
+                if NEGATION.search(prefix) or linked:
+                    last_denial = match.end()
                     denied.add(action)
                     hints.add("no_publication")
                 else:
+                    last_denial = None
                     requested.add(action)
                     hints.add("publication_review")
                     if re.search(r"\b(no|never|not|cannot|don't|avoid)\b", prefix):
@@ -64,8 +88,8 @@ def context(task, names, include=()):
     options, limits = {}, []
     if "publication_review" in tags:
         if "local_only" in tags or "manual_review" in tags or denied & requested or requested - external:
-            options["conflict"] = "Resolve the publication request against local restrictions and missing permissions."
-            limits.append("Publication may conflict with a constraint or a missing grant. Review the original wording.")
+            options["conflict"] = "Check whether sending or publishing is allowed by the task and its permissions."
+            limits.append("Sending or publishing may conflict with a constraint or a missing grant. Review the original wording.")
         else:
             options["external"] = "Review the destination, permission and one-time approval before any external action."
     if tags.intersection({"local_only", "no_publication"}):
