@@ -213,7 +213,7 @@ try {
           const samples = []
           for (let i = 0; i <= 20; i++) {
             await page.getByRole('link', { name: 'Overview', exact: true }).click()
-            await page.locator('.workNode').first().waitFor({ state: 'detached' })
+            await page.locator('.workNode').first().waitFor({ state: 'hidden' })
             const before = await metrics()
             const start = performance.now()
             await page.getByRole('link', { name: 'Projects', exact: true }).click()
@@ -248,7 +248,11 @@ try {
               window.completion = new Promise((resolve) => {
                 function check() {
                   const cards = document.querySelectorAll('.workNode')
-                  if (cards.length === 24 && cards[0].getBoundingClientRect().height > 0) {
+                  if (
+                    cards.length === 24 &&
+                    cards[0].getBoundingClientRect().height > 0 &&
+                    getComputedStyle(cards[0]).visibility === 'visible'
+                  ) {
                     requestAnimationFrame(() => resolve(performance.now() - start))
                   } else requestAnimationFrame(check)
                 }
@@ -266,7 +270,7 @@ try {
           const samples = []
           for (let i = 0; i <= 50; i++) {
             await page.getByRole('link', { name: 'Overview', exact: true }).click()
-            await page.locator('.workNode').first().waitFor({ state: 'detached' })
+            await page.locator('.workNode').first().waitFor({ state: 'hidden' })
             await page.evaluate(() => {
               window.completion = undefined
             })
@@ -316,7 +320,7 @@ try {
             const observations = []
             for (let i = 0; i <= (paired ? 10 : 50); i++) {
               await page.getByRole('link', { name: 'Overview', exact: true }).click()
-              await page.locator('.workNode').first().waitFor({ state: 'detached' })
+              await page.locator('.workNode').first().waitFor({ state: 'hidden' })
               const metrics = async () =>
                 Object.fromEntries(
                   (await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]),
@@ -352,7 +356,7 @@ try {
       const results = []
       for (let i = 0; i < 5; i++) {
         await page.getByRole('link', { name: 'Overview', exact: true }).click()
-        await page.locator('.workNode').first().waitFor({ state: 'detached' })
+        await page.locator('.workNode').first().waitFor({ state: 'hidden' })
         const t0 = Date.now()
         await page.getByRole('link', { name: 'Projects', exact: true }).click()
         await page.locator('.workNode').nth(23).waitFor()
@@ -360,6 +364,68 @@ try {
       }
       assert.equal(await page.getByLabel('Follow task').inputValue(), 'east')
       await click('Close activity')
+      // Both landing views have been visited. The inactive view must never be
+      // actionable, or serve an old summary once the workspace changes.
+      const heading = async (name) => {
+        await page.locator('main h1:focus').filter({ hasText: name }).waitFor()
+        assert.equal(
+          await page.locator('nav a[aria-current=page]').getAttribute('aria-label'),
+          name,
+        )
+      }
+      const overview = page.getByRole('link', { name: 'Overview', exact: true })
+      const projects = page.getByRole('link', { name: 'Projects', exact: true })
+      const timeline = page.getByRole('combobox', { name: 'Project timeline' })
+      await page.locator('.bell i').waitFor()
+      assert.equal(await page.locator('.workNode:visible').count(), 24)
+      await overview.focus()
+      await page.keyboard.press('Enter')
+      await heading('Overview')
+      assert.equal(await timeline.count(), 0)
+      assert.equal(await page.locator('.workNode:visible').count(), 0)
+      await page.goBack()
+      await heading('Projects')
+      await timeline.waitFor()
+      await page.goForward()
+      await heading('Overview')
+      const update = await json(dir + '/test1.json')
+      update.spec.goal = 'Updated while away'
+      await writeFile(dir + '/test1.json', JSON.stringify(update))
+      const reload = async () => {
+        const response = page.waitForResponse(
+          (r) =>
+            r.url() === origin + '/api' &&
+            r.request().postDataJSON()?.op === 'state' &&
+            r.request().postDataJSON()?.ifCurrent === '',
+        )
+        await Promise.all([response, click('Refresh workspace')])
+        await page.locator('.refresh:disabled').waitFor({ state: 'detached' })
+      }
+      await reload()
+      await projects.click()
+      await heading('Projects')
+      await page.locator('.workNode').getByText('Updated while away', { exact: true }).waitFor()
+      await firstCard.locator('summary').click()
+      await firstCard.getByText(/triage →/).waitFor()
+      await overview.click()
+      await heading('Overview')
+      await projects.click()
+      await heading('Projects')
+      assert.equal(await page.locator('.workNode details[open]').count(), 0)
+      await overview.click()
+      await heading('Overview')
+      await page.setViewportSize({ width: 350, height: 844 })
+      await click('Open menu')
+      await projects.click()
+      await heading('Projects')
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await writeFile(dir + '/test1.json', '{}')
+      await reload()
+      await page.getByRole('heading', { name: 'Workspace needs attention' }).waitFor()
+      assert.equal(await page.locator('.landingView,.workNode,.attention').count(), 0)
+      await writeFile(dir + '/test1.json', JSON.stringify(update))
+      await reload()
+      await page.locator('.workNode').nth(23).waitFor()
       assert.deepEqual(errors, [])
       console.log(backend, 'warm project navigation ms', results)
     } finally {

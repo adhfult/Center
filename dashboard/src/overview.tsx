@@ -38,7 +38,7 @@ export const agents = (tasks: Task[]) => [
 ]
 const waiting = (rows: Row[]) =>
   rows.filter((r) => r.need === 'approval').sort((a, b) => b.since - a.since)
-const dayLabel = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+
 function dates(days: number) {
   return Array.from({ length: days }, (_, i) => {
     const d = new Date()
@@ -59,8 +59,9 @@ function spendSeries(tasks: Task[], days: number) {
     const key = new Date(e.unix_seconds * 1000).toDateString()
     totals.set(key, (totals.get(key) || 0n) + cash(e.action))
   }
+  const formatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
   return dates(days).map((d) => ({
-    label: dayLabel(d),
+    label: formatter.format(d),
     amount: totals.get(d.toDateString()) || 0n,
   }))
 }

@@ -41,6 +41,26 @@
   height: 100%;
   align-content: start;
 }
+/* Both views keep the same inline size. Only the active one contributes
+   height, receives input or appears in the accessibility tree. */
+.landingViews {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.landingView {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  align-self: start;
+  min-width: 0;
+}
+.landingView[aria-hidden="true"] {
+  visibility: hidden;
+  max-height: 0;
+  overflow: clip;
+  content-visibility: hidden;
+}
 .workNode {
   content-visibility: auto;
   contain-intrinsic-size: auto 240px;

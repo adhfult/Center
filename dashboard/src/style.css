@@ -2161,8 +2161,11 @@ details p {
   .metric {
     padding: 12px 8px;
   }
-  .heading .refresh {
-    display: none;
+  .heading:has(.primary) {
+    flex-direction: column;
+  }
+  .heading:has(.primary) p {
+    max-width: none;
   }
   .location {
     font-size: 14px;

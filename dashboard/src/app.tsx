@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { memo, useLayoutEffect, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Search,
@@ -375,6 +375,33 @@ function focusHeading() {
   window.scrollTo(0, 0)
 }
 
+// Keep at most the two read-only landing views while switching between them.
+// A filter, page change or disclosure makes the view disposable on departure,
+// preserving the initial state on return. Inert removes it from tab order.
+const ProjectTimeline = memo(Projects)
+const WorkspaceOverview = memo(Overview)
+const ActivityPanel = memo(Inspector)
+function LandingView({ active, View }: { active: boolean; View: typeof ProjectTimeline }) {
+  const [retain, keep] = useState(active)
+  useEffect(() => {
+    if (active) keep(true)
+  }, [active])
+  if (!active && !retain) return null
+  return (
+    <div
+      className="landingView"
+      aria-hidden={!active}
+      inert={!active}
+      onChangeCapture={() => keep(false)}
+      onClickCapture={(event) => {
+        if ((event.target as Element).closest('button,summary')) keep(false)
+      }}
+    >
+      <View />
+    </div>
+  )
+}
+
 function App() {
   const [page, setPage] = useState<Page>(currentPage)
   const [data, setData] = useState<Workspace>(),
@@ -464,7 +491,7 @@ function App() {
       // Storage can be disabled. Keep this tab usable.
     }
   }, [theme])
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.title = page + ' · Center'
     if (lastPage.current !== page) {
       lastPage.current = page
@@ -486,50 +513,80 @@ function App() {
         trigger?.focus()
     }
   }, [mobile])
-  const toggle = () => mode(theme === 'light' ? 'dark' : 'light')
-  function open(m: Modal) {
+  const toggle = useCallback(() => mode((v) => (v === 'light' ? 'dark' : 'light')), [])
+  const dismiss = useCallback(() => inspectActivity(false), [])
+  const open = useCallback((m: Modal) => {
     if (m.task) setSelected(m.task.spec.id)
     show(m)
     mob(false)
-  }
-  function go(p: Page, id?: string) {
+  }, [])
+  const go = useCallback((p: Page, id?: string) => {
     if (id) setSelected(id)
     setPage(p)
     location.hash = slugs[p]
     show(null)
     mob(false)
     window.scrollTo(0, 0)
-  }
-  async function commit(body: object, note: string) {
-    const result = await api<{ code?: number; text?: string }>(body)
-    const msg =
-      result.code === 2
-        ? 'Request sent to the approval inbox'
-        : result.code === 3
-          ? 'Request declined. Open the task history to see why.'
-          : note
-    show(null)
-    notice(msg)
-    await refresh()
-    if ('op' in body && body.op === 'new') go('Task board')
-  }
+  }, [])
+  const commit = useCallback(
+    async (body: object, note: string) => {
+      const result = await api<{ code?: number; text?: string }>(body)
+      const msg =
+        result.code === 2
+          ? 'Request sent to the approval inbox'
+          : result.code === 3
+            ? 'Request declined. Open the task history to see why.'
+            : note
+      show(null)
+      notice(msg)
+      await refresh()
+      if ('op' in body && body.op === 'new') go('Task board')
+    },
+    [go, refresh],
+  )
+  // Page changes don't change the workspace, pinned task or callbacks.
+  const day = new Date().toDateString()
+  const context = useMemo(
+    () =>
+      data && {
+        ...names,
+        data,
+        open,
+        close: () => show(null),
+        go,
+        commit,
+        refresh,
+        notice,
+        theme,
+        toggle,
+        selected,
+        setSelected,
+      },
+    [names, data, open, go, commit, refresh, theme, toggle, selected, day],
+  )
   const blocked = !!(err || data?.inbox.incomplete || data?.planning.error)
   useEffect(() => {
     if (blocked && modal && modal.kind !== 'settings') show(null)
   }, [blocked, modal])
   const count = (!blocked && data?.inbox.rows.filter((r) => r.need === 'approval').length) || 0
-  const planState = data && plans(data)
-  const alerts =
-    blocked ||
-    (planState &&
-      data?.tasks.some(
-        (t) =>
-          t.verify.shipment === 'unreported' &&
-          (planState(t.spec.id).date || planState(t.spec.id).waiting.length),
-      )) ||
-    data?.inbox.incomplete ||
-    !!(data && (checkProblems(data.tasks).length || missingChecks(data.tasks).length)) ||
-    data?.inbox.rows.some((r) => ['approval', 'incident', 'settlement', 'failed'].includes(r.need))
+  const alerts = useMemo(() => {
+    const planState = data && plans(data)
+    return (
+      blocked ||
+      (planState &&
+        data?.tasks.some(
+          (t) =>
+            t.verify.shipment === 'unreported' &&
+            (planState(t.spec.id).date || planState(t.spec.id).waiting.length),
+        )) ||
+      data?.inbox.incomplete ||
+      !!(data && (checkProblems(data.tasks).length || missingChecks(data.tasks).length)) ||
+      data?.inbox.rows.some((r) =>
+        ['approval', 'incident', 'settlement', 'failed'].includes(r.need),
+      )
+    )
+  }, [data, blocked, day])
+  const landing = data && data.tasks.length > 24 && (page === 'Projects' || page === 'Overview')
   const task = data?.tasks.find((t) => t.spec.id === selected)
   const create = () =>
     open(
@@ -555,7 +612,11 @@ function App() {
           aria-label={name}
           aria-current={page === name ? 'page' : undefined}
           href={'#' + slugs[name]}
-          onClick={() => mob(false)}
+          onClick={(e) => {
+            if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+            e.preventDefault()
+            go(name)
+          }}
         >
           <Icon />
           <span>{name}</span>
@@ -727,25 +788,10 @@ function App() {
             <UserRound size={17} />
           </button>
         </header>
-        {data ? (
-          <AppContext.Provider
-            value={{
-              ...names,
-              data,
-              open,
-              close: () => show(null),
-              go,
-              commit,
-              refresh,
-              notice,
-              theme,
-              toggle,
-              selected,
-              setSelected,
-            }}
-          >
+        {data && context ? (
+          <AppContext.Provider value={context}>
             <div className={inspect && !blocked ? 'withInspector' : undefined}>
-              <main key={page}>
+              <main key={landing ? 'landing' : page}>
                 <div className="heading">
                   <div>
                     <h1 tabIndex={-1}>{page}</h1>
@@ -833,7 +879,12 @@ function App() {
                         </button>
                       </div>
                     )}
-                    {page === 'Today' ? (
+                    {landing ? (
+                      <div className="landingViews">
+                        <LandingView View={ProjectTimeline} active={page === 'Projects'} />
+                        <LandingView View={WorkspaceOverview} active={page === 'Overview'} />
+                      </div>
+                    ) : page === 'Today' ? (
                       <Today />
                     ) : page === 'Projects' ? (
                       <Projects />
@@ -893,7 +944,7 @@ function App() {
                   </>
                 )}
               </main>
-              {inspect && !blocked && <Inspector dismiss={() => inspectActivity(false)} />}
+              {inspect && !blocked && <ActivityPanel dismiss={dismiss} />}
             </div>
             {modal && (!blocked || modal.kind === 'settings') && (
               <DialogShell key={modal.kind}>
