@@ -532,6 +532,23 @@ export function WorkflowPicker({ choose }: { choose: (t: Task, template: Templat
                   countLabel(template.steps.length, 'subtask')
                 : 'The original task is unavailable.'}
             </small>
+            {t && (
+              <details>
+                <summary>
+                  Preview workflow · {t.work.complete ? 'Verified delivery' : 'Delivery unverified'}
+                </summary>
+                <p>{t.spec.goal}</p>
+                <ol>
+                  {template.steps.map((step, i) => (
+                    <li key={i}>{step.title}</li>
+                  ))}
+                </ol>
+                <small>
+                  {template.milestone || 'No milestone'} ·{' '}
+                  {template.estimate ? money(template.estimate) + ' estimated' : 'No estimate'}
+                </small>
+              </details>
+            )}
             <small>
               Applying a workflow replaces the fields in this form. All tool grants reset and the
               budget starts at $0.

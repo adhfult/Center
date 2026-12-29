@@ -1,4 +1,5 @@
 """Portable, inert comparison records for native task histories and funding."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -8,7 +9,8 @@ import stat
 import tempfile
 
 
-LIMIT = 1024 * 1024  # Covers 2,000 rows even with maximum-length identifiers and cents.
+MAX_TASKS = 10_000
+LIMIT = 6 * 1024 * 1024  # Bounded canonical checkpoint, including long IDs and cents.
 ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 DIGEST = re.compile(r"[a-f0-9]{64}")
 DATE = "%Y-%m-%dT%H:%M:%SZ"
@@ -43,7 +45,7 @@ def validate(record):
     check(record["ledger"] is None or
           isinstance(record["ledger"], str) and DIGEST.fullmatch(record["ledger"]))
     tasks = record["tasks"]
-    check(type(tasks) is dict and len(tasks) <= 2000)
+    check(type(tasks) is dict and len(tasks) <= MAX_TASKS)
     groups = {}
     for name, row in tasks.items():
         check(ID.fullmatch(name) and type(row) is dict and
@@ -75,7 +77,8 @@ def parse(raw):
         raise ValueError(INVALID) from exc
 
 
-def snapshot(center, lock):
+@contextmanager
+def projection(center, lock):
     # Native reads may finish interrupted transactions. Only replay a locked copy,
     # rejecting any redo or concurrent changes before returning its projection.
     changed = "The workspace changed during comparison. Check it again."
@@ -112,8 +115,13 @@ def snapshot(center, lock):
         check(not hashes and groups.keys() <= rows.keys(), INCOMPLETE)
         record = dict(format="center-checkpoint-v1", captured=captured, tasks=rows, ledger=ledger)
         validate(record)
+        yield record, staged.store
         with lock(center.store):
             check(before == center.fingerprint(), changed)
+
+
+def snapshot(center, lock):
+    with projection(center, lock) as (record, _):
         return record
 
 
@@ -131,6 +139,39 @@ def describe(row):
     budget = f"shared {group}" if group else "individual"
     return (f'revision {row["revision"]}, {row["spent"]}¢ authorized spend, {row["loss"]}¢ loss, '
             f'{row["held"]}¢ held, {row["available"]}¢ available, {budget} cap {row["cap"]}¢')
+
+
+def grouped(saved, current, extends=None):
+    """No paths, excerpts or events leave the adapter. Checkpoints lack full history."""
+    old, new = saved["tasks"], current["tasks"]
+    rows = []
+    for name in sorted(old.keys() | new.keys()):
+        a, b = old.get(name), new.get(name)
+        if a == b:
+            rows.append(dict(name=name, status="unchanged"))
+            continue
+        if not a:
+            status = "added"
+        elif not b:
+            status = "missing"
+        elif b["revision"] > a["revision"]:
+            if extends is None:
+                status = "unverified"
+            else:
+                status = "advanced" if extends(name) else "conflicting"
+        elif a["sha256"] == b["sha256"] and a["revision"] == b["revision"]:
+            status = "funding"
+        else:
+            status = "conflicting"
+        shared = any(row and row["group"] is not None for row in (a, b))
+        financial = (not a or not b or shared and a["funding"] != b["funding"]
+                     or any(a[k] != b[k] for k in ("group", "cap", *AMOUNTS)))
+        rows.append(dict(name=name, status=status, shared=shared, financial=financial,
+                         before=describe(a) if a else None, after=describe(b) if b else None))
+    # Stable order within priority groups, including task IDs on unchanged rows.
+    rows.sort(key=lambda row: (row["status"] == "unchanged", not row.get("financial"),
+                               not row.get("shared"), row["name"]))
+    return dict(rows=rows, ledgerChanged=saved["ledger"] != current["ledger"])
 
 
 def compare(center, lock, raw):
@@ -160,4 +201,4 @@ def compare(center, lock, raw):
             reasons.append("Current " + describe(b))
             changes.append(name + " · " + ". ".join(reasons) + ".")
     return dict(captured=saved["captured"], checked=current["captured"], changes=changes,
-                previous=len(old), current=len(new))
+                previous=len(old), current=len(new), preview=grouped(saved, current))

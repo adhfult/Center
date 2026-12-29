@@ -8,7 +8,11 @@ timeout 120 python3 -B dashboard/verify_kit.py
 timeout 150 python3 -B -m unittest discover -s dashboard -p "test_*.py" -v
 timeout 90 python3 -B comparison/human_trial.py --smoke --order A
 timeout 90 python3 -B comparison/human_trial.py --smoke --order B --backend rust
-timeout 420 npm test --prefix dashboard
+for engine in blood rust; do
+  for mode in demo new; do
+    timeout 420 npm test --prefix dashboard -- "$engine" "$mode"
+  done
+done
 timeout 90 node dashboard/advisor.browser.test.mjs
 timeout 240 node dashboard/assurance.browser.mjs
 timeout 120 node dashboard/checkpoint.browser.mjs

@@ -1,3 +1,4 @@
+import { assemble, type Snapshot } from './refresh'
 import {
   createContext,
   useContext,
@@ -208,6 +209,7 @@ export type Workspace = {
   skillsHistory: Pack[]
   planning: import('./Planning').Planning
   groups: { name: string; cap: string; members: string[]; enrolled_at?: number[] }[]
+  reviewModel?: string
   localModel?: string
   version: 1
   backend: string
@@ -289,7 +291,7 @@ export const useRefreshClock = () => useContext(RefreshClock)
 export const AppContext = createContext<Context>(null!)
 export const useCenter = () => useContext(AppContext)
 const instance = document.querySelector<HTMLMetaElement>('meta[name="center-instance"]')!.content
-export async function api<T>(body: object): Promise<T> {
+export async function api<T>(body: object, prior?: Snapshot): Promise<T> {
   let response: Response
   try {
     const compare =
@@ -309,12 +311,18 @@ export async function api<T>(body: object): Promise<T> {
         'X-Center-Instance': instance,
       },
       body: compare ?? JSON.stringify(body),
-      signal: AbortSignal.timeout('op' in body && body.op === 'advise' ? 135000 : 40000),
+      signal: AbortSignal.timeout(
+        'op' in body && body.op === 'recovery'
+          ? 300000
+          : 'op' in body && (body.op === 'advise' || body.op === 'critique' || body.op === 'reviewRun')
+            ? 155000
+            : 60000,
+      ),
     })
   } catch {
     throw Error('Cannot reach Center. Check the local server, then refresh before retrying.')
   }
-  const payload = await response.json()
+  let payload = await response.json()
   if (!response.ok) throw Error(payload.error || 'Request failed. Refresh and try again.')
   const op = 'op' in body && body.op
   const invalid = () => {
@@ -346,6 +354,15 @@ export async function api<T>(body: object): Promise<T> {
       !Array.isArray(payload.inbox?.errors)
     )
       invalid()
+    // Inbox entries may reference unchanged siblings. Validate the entire reconstructed
+    // snapshot, including every balance and revision. The prior is never sent to the API.
+    if ('deltaFrom' in payload || 'taskOrder' in payload) {
+      if (!('incremental' in body && body.incremental === true && 'ifCurrent' in body &&
+            body.ifCurrent === payload.deltaFrom && Array.isArray(payload.taskOrder)) ||
+          payload.inbox.incomplete || payload.planning.error) invalid()
+      payload = assemble(prior, payload)
+    }
+    if (payload.usage.tasks !== payload.tasks.length) invalid()
     const tasks = new Map<string, Task>()
     for (const task of payload.tasks) {
       if (
@@ -1003,5 +1020,27 @@ export function Ready({ checked }: { checked: boolean }) {
     <CheckCircle2 size={17} className="good" />
   ) : (
     <AlertCircle size={17} className="warn" />
+  )
+}
+
+export function checkProblems(tasks: Task[]) {
+  return tasks.filter(
+    (t) =>
+      (t.verify.shipment === 'shipped' && t.verify.readiness !== 'verified') ||
+      t.verify.observations.some((s) => / (review_support|critical_review)$/.test(s)) ||
+      t.verify.objections.some((o) => !o.resolution) ||
+      t.verify.criteria.some((c) =>
+        [
+          'failed',
+          'reported_fail',
+          'legacy_fail',
+          'conflict',
+          'corrected',
+          'ambiguous_quote',
+          'missing_quote',
+          'stale_source',
+          'stale_artifact',
+        ].includes(c.status),
+      ),
   )
 }

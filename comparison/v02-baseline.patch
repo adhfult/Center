@@ -1,0 +1,273 @@
+--- a/planning.py
++++ b/planning.py
+@@ -180,22 +180,6 @@
+             Path(out.name).unlink(missing_ok=True)
+ 
+ 
+-def project(state, tasks, incomplete):
+-    """Preserve native order. Without plans there are no dependency edges or steps."""
+-    if not state["plan"]:
+-        unavailable = incomplete or "error" in state
+-        return [with_work(task, [], 0, unavailable) for task in tasks]
+-    indexed = {t["spec"]["id"]: t for t in coordinate(state, tasks, incomplete)}
+-    return [indexed[t["spec"]["id"]] for t in tasks]
+-
+-
+-def with_work(task, waiting, steps, unavailable):
+-    ready = task["verify"]["readiness"] == "verified" and not (steps or waiting or unavailable)
+-    shipped = task["verify"]["shipment"] == "shipped"
+-    return dict(task, work=dict(waiting=waiting, incomplete=steps, ready=ready,
+-                                complete=ready and shipped, unavailable=unavailable))
+-
+-
+ def coordinate(state, tasks, incomplete):
+     """Propagate invalidated proof through the whole dependency graph in one pass."""
+     views = {t["spec"]["id"]: t for t in tasks}
+@@ -210,7 +194,10 @@
+         plan = state["plan"].get(key, {})
+         waiting = [other for other in graph[key] if other not in completed]
+         steps = sum(not step["done"] for step in plan.get("steps", []))
+-        view = with_work(task, waiting, steps, incomplete or "error" in state)
+-        if view["work"]["complete"]:
++        unavailable = incomplete or "error" in state
++        ready = task["verify"]["readiness"] == "verified" and not (steps or waiting or unavailable)
++        shipped = task["verify"]["shipment"] == "shipped"
++        if ready and shipped:
+             completed.add(key)
+-        yield view
++        yield dict(task, work=dict(waiting=waiting, incomplete=steps, ready=ready,
++                                   complete=ready and shipped, unavailable=unavailable))
+--- a/server.py
++++ b/server.py
+@@ -72,16 +72,11 @@
+ def safe_cents(value):
+     # JS numbers cannot represent the full unsigned integer range.
+     if isinstance(value, list):
+-        return [safe_cents(v) if isinstance(v, (dict, list)) else v for v in value]
++        return [safe_cents(v) for v in value]
+     if isinstance(value, dict):
+-        return {k: str(v) if type(v) is int and k.endswith("_cents")
+-                else safe_cents(v) if isinstance(v, (dict, list)) else v
++        return {k: str(v) if k.endswith("_cents") and type(v) is int else safe_cents(v)
+                 for k, v in value.items()}
+     return value
+-
+-
+-def encode_response(value):
+-    return json.dumps(safe_cents(value), allow_nan=False, separators=(",", ":")).encode()
+ 
+ 
+ def pack_input(pack):
+@@ -294,7 +289,9 @@
+                     if if_current == key:
+                         return {"unchanged": True}
+                     markers["snapshotId"] = key
+-                projected = planning.project(plans, report["tasks"], report["inbox"]["incomplete"])
++                indexed = {t["spec"]["id"]: t for t in planning.coordinate(
++                    plans, report["tasks"], report["inbox"]["incomplete"])}
++                projected = [indexed[t["spec"]["id"]] for t in report["tasks"]]
+                 return dict(report, **markers, tasks=projected, usage=dict(size=sum(x[-1] for x in before.values()),
+                             limit=MAX_STORE, tasks=len(projected)), backend=self.backend, demo=self.demo, packs=packs, routes=routes, planning=plans, skillsHistory=history,
+                             reviewModel=self.reviewer.model if self.reviewer else None,
+@@ -612,7 +609,7 @@
+             else:
+                 with center.serial:
+                     result = center.dispatch(data)
+-            self.response(200, encode_response(result))
++            self.response(200, json.dumps(safe_cents(result), allow_nan=False).encode())
+         except Problem as problem:
+             self.response(problem.status, json.dumps({"error": str(problem)}).encode())
+         except (ValueError, RecursionError):
+--- a/src/Insight.tsx
++++ b/src/Insight.tsx
+@@ -22,10 +22,9 @@
+ import './insight.css'
+ 
+ // Count a closed task once. A request label alone is not evidence of model use.
+-export function profiles(tasks: Task[], skill: string, version = '') {
++export function profiles(tasks: Task[], skill: string) {
+   const groups = new Map<string, Task[]>()
+   for (const t of tasks) {
+-    if (!t.skills.some((s) => s.name === skill && (s.metadata?.version || '') === version)) continue
+     if (isActive(t) || t.work.unavailable || t.held !== '0' || Number(t.verify.incidents)) continue
+     const used = new Set<string>()
+     let usedSkill = false
+@@ -72,22 +71,17 @@
+ 
+ export function ProfilePanel({ task }: { task?: Task }) {
+   const { data, open, go, taskName } = useCenter()
+-  const skills = new Map<string, [string, string]>()
+-  for (const t of task ? [task] : data.tasks) {
+-    for (const pack of t.skills) {
+-      const pair: [string, string] = [pack.name, pack.metadata?.version || '']
+-      skills.set(JSON.stringify(pair), pair)
+-    }
+-  }
++  const skills = [
++    ...new Set((task ? [task] : data.tasks).flatMap((t) => t.skills.map((s) => s.name))),
++  ]
+   const [choice, set] = useState('')
+-  const selection = skills.has(choice) ? choice : (skills.keys().next().value ?? '')
+-  const [skill, version] = skills.get(selection) ?? ['', '']
+-  const groups = profiles(data.tasks, skill, version)
++  const skill = skills.includes(choice) ? choice : skills[0]
++  const groups = profiles(data.tasks, skill)
+   const available = new Set(Object.values(task?.spec.routes || data.routes))
+   const eligible = groups.filter((g) => g.n >= 3 && available.has(g.name))
+   const [first, second] = eligible
+   const leader =
+-    version && second && first.verified * second.n > second.verified * first.n && first.verified * 2 >= first.n
++    second && first.verified * second.n > second.verified * first.n && first.verified * 2 >= first.n
+       ? first
+       : undefined
+   const spent = task ? actual(task) + BigInt(task.held) : 0n
+@@ -96,17 +90,15 @@
+   return (
+     <div className="workStack">
+       <Field name="Compare routes for skill">
+-        <select value={selection} onChange={(e) => set(e.target.value)}>
+-          {!skills.size && <option value="">Add a task first</option>}
+-          {[...skills].map(([key, [name, revision]]) => (
+-            <option key={key} value={key}>{name} · {revision || 'Version unknown'}</option>
++        <select value={skill || ''} onChange={(e) => set(e.target.value)}>
++          {!skills.length && <option value="">Add a task first</option>}
++          {skills.map((s) => (
++            <option key={s}>{s}</option>
+           ))}
+         </select>
+       </Field>
+       <p>
+-        {skill && !version ? (
+-          'History only. Add a skill version to new work for recommendations and estimates.'
+-        ) : leader ? (
++        {leader ? (
+           <>
+             Consider <strong>{leader.name}</strong> for{' '}
+             {preferred?.map(([k]) => roleNames[k as keyof typeof roleNames]).join(' or ')}. It has
+@@ -117,11 +109,11 @@
+         )}
+       </p>
+       <small>
+-        One authorized route per closed task, grouped by skill name and version. Counts include
++        One authorized route per closed task, grouped by skill name across versions. Counts include
+         stopped work. Labels cannot prove who did the work. This suggestion changes no settings.
+       </small>
+       {!groups.length && <p>Record outcomes for tasks using one route to build a comparison.</p>}
+-      <Rows items={groups} identity={selection}>
++      <Rows items={groups} identity={skill}>
+         {(g) => (
+           <details key={g.name} className="insightRow">
+             <summary>
+@@ -135,7 +127,7 @@
+                   : 'Small sample'
+                 : 'Unassigned here'}
+             </p>
+-            {task && version && g.n >= 3 && (
++            {task && (
+               <p>
+                 Estimated additional cost {money(g.median > spent ? g.median - spent : 0n)} after
+                 current spend and holds.
+@@ -211,18 +203,14 @@
+   )
+ }
+ 
+-// Match the complete set of versioned skills. Unknown revisions have no forecast.
++// Use verified, settled deliveries with the same complete set of skill names.
+ // This estimates future costs only. Shared balances remain a native decision.
+ export function forecast(tasks: Task[]) {
+-  const key = (t: Task) => {
+-    if (!t.skills.length || t.skills.some((p) => !p.metadata?.version)) return
+-    return JSON.stringify(t.skills.map((p) => JSON.stringify([p.name, p.metadata!.version])).sort())
+-  }
++  const key = (t: Task) => JSON.stringify(t.skills.map((p) => p.name).sort())
+   const history = new Map<string, bigint[]>()
+   for (const t of tasks) {
+     if (!t.work.complete || t.held !== '0' || Number(t.verify.incidents)) continue
+     const k = key(t)
+-    if (!k) continue
+     if (!history.has(k)) history.set(k, [])
+     history.get(k)!.push(actual(t))
+   }
+@@ -237,9 +225,7 @@
+     )
+   }
+   return (t: Task) => {
+-    const k = key(t)
+-    if (!k) return
+-    const estimate = typical.get(k)
++    const estimate = typical.get(key(t))
+     if (estimate === undefined || !isActive(t) || t.work.unavailable || Number(t.verify.incidents))
+       return
+     const remaining = estimate - actual(t) - BigInt(t.held)
+@@ -266,9 +252,9 @@
+     <details className="insightRow">
+       <summary>Forecast remaining project costs</summary>
+       <p>
+-        Median spend on at least three verified deliveries with the same skills and versions, less spend and
+-        holds. Unknown versions, limited history and unresolved charges leave gaps. A change in
+-        prices can make older costs misleading. Estimates cannot authorize spend.
++        Median spend on at least three verified deliveries with the same skill names, less spend and
++        holds. Tasks without enough history or with unresolved charges are excluded. Estimates
++        cannot authorize spend.
+       </p>
+       {!groups.size && <p>Open a task to see a project forecast.</p>}
+       <Rows items={[...groups]}>
+@@ -465,10 +451,6 @@
+           {ratings && context && (
+             <div role="status">
+               <strong>Advisory review</strong>
+-              <p>
+-                Check each rating against your proposal. The reviewer can miss details or
+-                mistake a partial answer for a complete one.
+-              </p>
+               {Object.entries(ratings).map(([id, rating]) => (
+                 <p key={id}>
+                   {context.criteria[id]} · {rating}
+--- a/src/tools.css
++++ b/src/tools.css
+@@ -51,8 +51,6 @@
+   grid-template-columns: minmax(0, 1fr);
+ }
+ .landingView {
+-  /* Keep the same layout boundary on both sides of a warm route change. */
+-  contain: layout style;
+   grid-area: 1 / 1;
+   display: flex;
+   flex-direction: column;
+--- a/src/Operations.tsx
++++ b/src/Operations.tsx
+@@ -560,21 +560,19 @@
+                         <strong>{taskName(t)}</strong>
+                       </button>
+                       {flags.length > 0 && <p className="riskText">{flags.join(' · ')}</p>}
+-                      {!!plan?.depends.length && (
+-                        <div className="choices">
+-                          {plan.depends.map((id) => (
+-                            <button
+-                              key={id}
+-                              className="dependency"
+-                              disabled={!tasks.has(id)}
+-                              onClick={() => open({ kind: 'task', task: tasks.get(id) })}
+-                            >
+-                              <GitBranch />
+-                              {tasks.get(id)?.work.complete ? 'Verified' : 'Waiting on'} · {id}
+-                            </button>
+-                          ))}
+-                        </div>
+-                      )}
++                      <div className="choices">
++                        {plan?.depends.map((id) => (
++                          <button
++                            key={id}
++                            className="dependency"
++                            disabled={!tasks.has(id)}
++                            onClick={() => open({ kind: 'task', task: tasks.get(id) })}
++                          >
++                            <GitBranch />
++                            {tasks.get(id)?.work.complete ? 'Verified' : 'Waiting on'} · {id}
++                          </button>
++                        ))}
++                      </div>
+                       <small>
+                         {t.skills
+                           .map((s) => s.name + ' ' + (s.metadata?.version || ''))

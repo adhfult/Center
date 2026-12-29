@@ -3,6 +3,7 @@
 import argparse
 import planning
 import advisor
+import reviews
 import contextlib
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -72,11 +73,16 @@ def unique(fields):
 def safe_cents(value):
     # JS numbers cannot represent the full unsigned integer range.
     if isinstance(value, list):
-        return [safe_cents(v) for v in value]
+        return [safe_cents(v) if isinstance(v, (dict, list)) else v for v in value]
     if isinstance(value, dict):
-        return {k: str(v) if k.endswith("_cents") and type(v) is int else safe_cents(v)
+        return {k: str(v) if type(v) is int and k.endswith("_cents")
+                else safe_cents(v) if isinstance(v, (dict, list)) else v
                 for k, v in value.items()}
     return value
+
+
+def encode_response(value):
+    return json.dumps(safe_cents(value), allow_nan=False, separators=(",", ":")).encode()
 
 
 def pack_input(pack):
@@ -180,9 +186,58 @@ def defaults(store):
     return packs, routes, history
 
 
+class SummaryRows:
+    """Reuse exact task JSON from the preceding native summary in this process only.
+
+    Parse the entire surrounding object on every call. Task order is a hint,
+    never an identity check. Unsupported layouts use the strict generic decoder.
+    """
+    def __init__(self):
+        self.previous = []
+
+    def decode(self, text):
+        decoder = json.JSONDecoder(object_pairs_hook=unique)
+        start = text.find(',"tasks":[')
+        if start < 0 or len(text) < 262144:
+            self.previous = []
+            return decoder.decode(text)
+        # The compact CLI format has an array of objects at the top level.
+        # Neither escaped text nor a nested key may stand in for this member.
+        pos = start + len(',"tasks":[')
+        rows, cache = [], []
+        try:
+            decoder.decode(text[:pos] + ']}')
+            while text[pos] == '{':
+                i = len(rows)
+                if i < len(self.previous) and text.startswith(self.previous[i][0], pos):
+                    raw, row = self.previous[i]
+                    pos += len(raw)
+                else:
+                    row, end = decoder.raw_decode(text, pos)
+                    raw = text[pos:end]
+                    pos = end
+                rows.append(row)
+                cache.append((raw, row))
+                if text[pos] == ']':
+                    break
+                if text[pos:pos+2] != ',{':
+                    raise ValueError
+                pos += 1
+            if text[pos] != ']':
+                raise ValueError
+            envelope = decoder.decode(text[:start+len(',"tasks":[')] + text[pos:])
+        except (ValueError, IndexError):
+            self.previous = []
+            return decoder.decode(text)
+        envelope["tasks"] = rows
+        self.previous = cache
+        return envelope
+
+
 class Center:
-    def __init__(self, store, backend="blood", demo=False, assistant=None):
+    def __init__(self, store, backend="blood", demo=False, assistant=None, reviewer=None):
         self.assistant = assistant
+        self.reviewer = reviewer
         self.store = Path(store).absolute()
         self.backend = backend
         self.demo = demo
@@ -193,13 +248,17 @@ class Center:
         self.validated = set()
         self.cached = {}
         self.generation = None
+        self.summary_rows = SummaryRows()
+        # Only the most recent display generation. Native operations never use this mapping.
+        self.display = (None, {})
         self.serial = threading.Lock()
+        self.reviews = reviews.Reviews(self, Problem)
 
     def run(self, *args, accept=(0,)):
         try:
             result = subprocess.run(
                 [self.binary, *args], stdin=subprocess.DEVNULL, capture_output=True,
-                timeout=8, text=True, encoding="utf-8",
+                timeout=250 if args[0] in ("backup", "restore") else (40 if args[0] == "summary" else 8), text=True, encoding="utf-8",
                 env={"CENTER_DIR": str(self.store), "LC_ALL": "C.UTF-8"})
         except subprocess.TimeoutExpired as exc:
             raise Problem("Center timed out. Refresh and check the task before retrying.", 503) from exc
@@ -213,6 +272,8 @@ class Center:
     def query(self, *args, accept=(0,)):
         _, text = self.run(*args, accept=accept)
         try:
+            if args == ("summary", "--json"):
+                return self.summary_rows.decode(text)
             return json.loads(text, object_pairs_hook=unique)
         except ValueError as exc:
             raise Problem("Center returned an unreadable report. Check the installed version.", 502) from exc
@@ -222,12 +283,14 @@ class Center:
         # the group ledger because they affect the displayed available amount.
         files = {}
         size = 0
-        for path in self.store.iterdir():
-            if path.name == ".envelopes" or path.name.endswith(".json"):
-                st = path.lstat()
-                files[path.name] = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
-                size += st.st_size
-        require(size <= MAX_STORE and len(files) <= 2001,
+        # DirEntry avoids materializing thousands of Path instances on every poll.
+        with os.scandir(self.store) as entries:
+            for path in entries:
+                if path.name == ".envelopes" or path.name.endswith(".json"):
+                    st = path.stat(follow_symlinks=False)
+                    files[path.name] = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+                    size += st.st_size
+        require(size <= MAX_STORE and len(files) - int(".envelopes" in files) <= checkpoints.MAX_TASKS,
                 "This workspace exceeds the dashboard limit. Use the CLI for larger stores.", 413)
         return files
 
@@ -280,20 +343,43 @@ class Center:
                 markers = {}
                 if if_current is not None:
                     inputs = [before, plans, packs, routes, history, self.backend, self.demo,
-                              self.assistant.model if self.assistant else None]
+                              self.assistant.model if self.assistant else None,
+                              self.reviewer.model if self.reviewer else None]
                     key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
                     if if_current == key:
                         return {"unchanged": True}
                     markers["snapshotId"] = key
-                indexed = {t["spec"]["id"]: t for t in planning.coordinate(
-                    plans, report["tasks"], report["inbox"]["incomplete"])}
-                projected = [indexed[t["spec"]["id"]] for t in report["tasks"]]
+                projected = planning.project(plans, report["tasks"], report["inbox"]["incomplete"])
                 return dict(report, **markers, tasks=projected, usage=dict(size=sum(x[-1] for x in before.values()),
                             limit=MAX_STORE, tasks=len(projected)), backend=self.backend, demo=self.demo, packs=packs, routes=routes, planning=plans, skillsHistory=history,
+                            reviewModel=self.reviewer.model if self.reviewer else None,
                             localModel=self.assistant.model if self.assistant else None)
             except (FileNotFoundError, BlockingIOError):
                 continue
         raise Problem("Workspace changed during refresh. Try again.", 409)
+
+    def refresh(self, marker):
+        """Compute a transport delta only after full replay and dependency projection."""
+        require(isinstance(marker, str) and len(marker) <= 64, "Invalid refresh marker.")
+        current = self.state(marker)
+        if current.get("unchanged"):
+            return current
+        previous, old = self.display
+        rows = current["tasks"]
+        index = {t["spec"]["id"]: t for t in rows}
+        if (current["inbox"]["incomplete"] or current["planning"].get("error")
+                or len(index) != len(rows)):
+            self.display = (None, {})
+            return current
+        self.display = (current["snapshotId"], index)
+        if not marker or marker != previous:
+            return current
+        # Funding and proof on untouched files can change through siblings or plans.
+        # Compare the projected rows, never infer a change set from filenames alone.
+        changed = [t for name, t in index.items() if old.get(name) != t]
+        if len(changed) >= len(rows):
+            return current
+        return dict(current, tasks=changed, deltaFrom=marker, taskOrder=list(index))
 
     def snapshot(self, task, data, state=None):
         if state is None:
@@ -343,12 +429,27 @@ class Center:
                 path.write_text(json.dumps(pack_input(skill)))
                 paths.append(path)
             if op == "new":
+                files = self.fingerprint()
+                require(len(files) - int(".envelopes" in files) < checkpoints.MAX_TASKS,
+                        "Task limit reached. Keep this workspace and start another for new work.", 413)
                 self.run("new", task, *paths)
             else:
                 self.run("validate", task, *paths)
                 if op == "routes":
                     save_default(self.store, "routes.json", routes, data.get("expected"))
             return {}
+
+    def critique_input(self, data):
+        require(self.reviewer, "Start Center with a local review model to request a critique.", 409)
+        state = self.state()
+        require(not state["inbox"]["incomplete"] and not state["planning"].get("error"),
+                "Check the workspace before requesting a critique.", 409)
+        require("funding" in data, "Reopen this task before sharing it.", 409)
+        view = self.snapshot(identifier(data.get("id")), data, state)
+        try:
+            return advisor.review_input(view, data.get("proposal"), self.reviewer.model)
+        except ValueError:
+            raise Problem("Use a proposal of up to 4 KiB and a task with 1 to 24 requirements.") from None
 
     def advice_input(self, data):
         require(self.assistant, "Local suggestions are off for this session.", 409)
@@ -359,21 +460,30 @@ class Center:
             raise Problem("Choose fields from this task and review the input again.") from None
 
     def suggest(self, data):
+        review = data.get("op") == "critique"
+        prepare = self.critique_input if review else self.advice_input
         with self.serial:
-            payload = self.advice_input(data)
+            payload = prepare(data)
             require(data.get("context") == payload and data.get("confirm") is True,
                     "Review the current model input before asking.", 409)
         # Network inference holds neither the adapter mutex nor the native lock.
-        result = self.assistant.suggest(payload, Problem, identifier(data.get("job")))
+        engine = self.reviewer if review else self.assistant
+        result = engine.suggest(payload, Problem, identifier(data.get("job")))
         with self.serial:
-            require(self.advice_input(data) == payload, "Task changed. Review it and ask again.", 409)
+            require(prepare(data) == payload, "Task changed. Review it and ask again.", 409)
         return result
 
     def dispatch(self, data):
         require(isinstance(data, dict), "Expected a JSON object.")
         op = data.get("op")
         if op == "state":
+            if data.get("incremental") is True:
+                return self.refresh(data.get("ifCurrent", ""))
             return self.state(data.get("ifCurrent"))
+        if op == "review":
+            return self.reviews.dispatch(data)
+        if op == "critiquePreview":
+            return self.critique_input(data)
         if op == "advicePreview":
             return self.advice_input(data)
         if op == "simulate":
@@ -573,15 +683,20 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 data = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
             center = self.server.center
-            if isinstance(data, dict) and data.get("op") == "advise":
+            if isinstance(data, dict) and data.get("op") == "reviewRun":
+                result = center.reviews.run(data)
+            elif isinstance(data, dict) and data.get("op") in ("advise", "critique"):
                 result = center.suggest(data)
+            elif isinstance(data, dict) and data.get("op") == "critiqueCancel":
+                require(center.reviewer, "Local review is off for this session.", 409)
+                result = center.reviewer.status(identifier(data.get("job")), True)
             elif isinstance(data, dict) and data.get("op") in ("adviceStatus", "adviceCancel"):
                 require(center.assistant, "Local suggestions are off for this session.", 409)
                 result = center.assistant.status(identifier(data.get("job")), data["op"] == "adviceCancel")
             else:
                 with center.serial:
                     result = center.dispatch(data)
-            self.response(200, json.dumps(safe_cents(result), allow_nan=False).encode())
+            self.response(200, encode_response(result))
         except Problem as problem:
             self.response(problem.status, json.dumps({"error": str(problem)}).encode())
         except (ValueError, RecursionError):
@@ -601,7 +716,15 @@ def main():
     source.add_argument("--demo", action="store_true", help="Use a disposable sample store")
     parser.add_argument("--local-model", help="Opt in to reviewed, read-only llama.cpp suggestions")
     parser.add_argument("--model-port", type=int, default=8080)
+    parser.add_argument("--review-model", help="Separate local alias for proposal critique")
+    parser.add_argument("--review-port", type=int, default=8081)
     args = parser.parse_args()
+    if args.review_model is not None and (
+            not 1 <= args.review_port <= 65535
+            or not re.fullmatch("[a-zA-Z0-9._/-]{1,128}", args.review_model)
+            or (args.local_model and (args.model_port == args.review_port or
+                                      args.local_model == args.review_model))):
+        parser.error("Use a separate alias and loopback port for the reviewer.")
     if not 1 <= args.model_port <= 65535 or (args.local_model is not None and
             not re.fullmatch("[a-zA-Z0-9._/-]{1,128}", args.local_model)):
         parser.error("Choose a local model alias and a port between 1 and 65535.")
@@ -619,7 +742,8 @@ def main():
             else:
                 store = args.store or Path(os.environ.get("CENTER_DIR", ".center"))
             assistant = advisor.Advisor(args.local_model,args.model_port) if args.local_model else None
-            center = Center(store, args.backend, args.demo, assistant)
+            reviewer = advisor.Advisor(args.review_model, args.review_port) if args.review_model else None
+            center = Center(store, args.backend, args.demo, assistant, reviewer)
             if args.demo:
                 seed(store, center.binary)
                 save_default(store, "routes.json", demo_routes, ROUTES)

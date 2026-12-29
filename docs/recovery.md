@@ -24,7 +24,7 @@ Workspace checks, backup, verification and restore check references from plans, 
 
 Checkpoints contain a UTC timestamp, task and shared budget IDs, revisions, exact cents, funding fingerprints and SHA-256 hashes of native files. Authorized spend and confirmed net excess loss are separate. The file omits goals, evidence text, dashboard settings and paths. Byte changes such as reformatting can produce differences. A checksum detects accidental edits. Anyone able to replace this file can also recompute it. A stale or replaced checkpoint can hide a rollback. Keep a complete backup as well.
 
-Center copies the native files under the workspace lock, replays them in a temporary private directory, and checks the live file identities again under lock. Missing shared members, unfinished writes, unreadable tasks and concurrent changes block a match. Only the original, unedited JSON is accepted. Downloads require at least one task and a complete checkpoint within 1 MiB. The separate comparison endpoint accepts only the raw checkpoint. An empty workspace can still be compared with a previously saved file.
+Center copies the native files under the workspace lock, replays them in a temporary private directory, and checks the live file identities again under lock. Missing shared members, unfinished writes, unreadable tasks and concurrent changes block a match. Only the original, unedited JSON is accepted. Downloads require at least one task and a complete checkpoint within 6 MiB. The separate comparison endpoint accepts only the raw checkpoint. An empty workspace can still be compared with a previously saved file.
 
 ## Restore without overwriting
 
@@ -37,9 +37,23 @@ To recover a copy from another trusted device, place its complete, originally na
 - The native CLI stages a locked backup. The dashboard then acquires the same lock and checks all task and ledger file identities against the pre-backup scan. A concurrent native update aborts the capture. Dashboard settings are copied while the lock is held.
 - A SHA-256 manifest records each file. The directory name includes a digest of the manifest. Verification independently enumerates allowed files and checks their contents before and after replay. This detects accidental edits, missing files and same-size replacements. Anyone who controls the store can replace the entire snapshot and its name. Keep an independent trusted copy.
 - The adapter accepts only its own snapshot names, rejects linked or unexpected snapshot files, and publishes a restore only in a new directory. Workspace parents and operating-system access must remain trusted.
-- Dashboard backup payloads are bounded to 64 MiB and 4,096 files. Current dashboard limits also apply to live task files. A timeout can leave a finished backup. Check the list before retrying.
+- Dashboard backup payloads are bounded to 64 MiB, 10,000 task files and 4,096 additional entries. Current dashboard limits also apply to live task files. A timeout can leave a finished backup. Check the list before retrying.
 - CLI `backup` and `restore` cover native records. For complete dashboard recovery, use this workflow. Do not restore an individual task or split a shared budget from its member histories.
 
 Run `python3 -B dashboard/test_recovery.py -v` with both local engines built. The tests use disposable workspaces, including mixed-engine recovery after damage.
 
 After building the dashboard, run `node dashboard/checkpoint.browser.mjs` to check downloads and comparisons in a temporary workspace with each engine.
+
+## Temporary storage for large backups
+
+For 512 or more native entries the dashboard can ask the CLI to create its verified copy in an owner-only temporary directory under Linux `/dev/shm` if there is at least 192 MiB free and enough inodes. The adapter writes a private disk stage in batches of 96, syncs every file, checks the bytes and syncs the directory before the existing publication checks. If shared memory is unavailable the CLI uses disk directly. On slow disks the native step can time out after 250 seconds. The browser limits a recovery request to 300 seconds.
+
+Normal cleanup removes temporary copies. After a forced stop, treat any leftover `center-private-*` directory, hidden disk stage and swap as sensitive plaintext. Check ownership and stop all writers before cleaning up. A temporary copy is never a recovery point. Use a separately kept checkpoint and check actual commitments before resuming work.
+
+## Compare before switching
+
+In **Verify backup** or **Compare checkpoint**, choose **Show tasks** to inspect changes by type. Check balances and shared commitments first. Compare recorded spending, losses, holds and remaining amounts with independent records. A changed shared limit or sibling settlement can affect a task whose own file never changed.
+
+A backup can establish that the original terms and every saved event still match the beginning of a longer history. That produces **Advanced**. A compact checkpoint contains hashes and totals and cannot prove continuity. Longer histories there appear as **More events · unverified**. A shorter or divergent history needs investigation. A missing or unreadable shared member can prevent validation of the entire group. Treat an unavailable comparison as unresolved.
+
+Preview uses disposable copies of the native files and rechecks the live fingerprint. Restores still create a separate directory. There is no merge, automatic switch or automatic permission to resume spending.

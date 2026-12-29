@@ -47,4 +47,4 @@ The scope is bounded to 32 tasks and 600 events with a time limit. The simulatio
 
 ## Recovery and scale
 
-The dashboard warns near 1,500 tasks or 24 MiB of native task and ledger data. The scan limit is 2,001 native files including the shared ledger and 32 MiB. Review the [measured workloads](results.md) and [complete backup procedure](recovery.md). Keep a trusted checkpoint outside the workspace. Verify it against actual spending before using an older copy.
+The dashboard warns near 7,500 tasks or 24 MiB of native task and ledger data. The scan limit is 10,000 task files plus the shared ledger and 32 MiB. Review the [measured workloads](results.md) and [complete backup procedure](recovery.md). Keep a trusted checkpoint outside the workspace. Verify it against actual spending before using an older copy.

@@ -1,3 +1,4 @@
+import { Insight } from './Insight'
 import { actual } from './core'
 import { useState, useRef, useEffect } from 'react'
 import { ArrowRight, ListChecks, Search } from 'lucide-react'
@@ -378,6 +379,7 @@ function ModelGuide({ task: t }: { task: Task }) {
               </div>
               <details open={!result}>
                 <summary>Exact task fields</summary>
+                <p>{new TextEncoder().encode(JSON.stringify(context)).length.toLocaleString()} bytes of context · Local inference cost unknown</p>
                 <pre>{JSON.stringify(context, null, 2)}</pre>
               </details>
             </>
@@ -519,6 +521,7 @@ function Brief({ task: t }: { task: Task }) {
           </button>
         </div>
       </section>
+      <Insight t={t} />
       <SavedSuggestions task={t} key={data.planning.revision} />
       <details className="guideSection" open={t.spec.constraints.length > 0}>
         <summary>Constraints and permissions</summary>
@@ -634,7 +637,9 @@ export function Guide() {
         {t && (
           <Brief
             task={t}
-            key={[t.spec.id, t.history.length, t.available, data.planning.revision].join('/')}
+            key={[t.spec.id, t.history.length, t.available, t.funding, data.planning.revision].join(
+              '/',
+            )}
           />
         )}
       </div>

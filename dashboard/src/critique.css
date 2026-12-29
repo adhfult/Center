@@ -1,0 +1,21 @@
+.reviewItems, .reviewPair {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin: 12px 0;
+  border: 0;
+  padding: 0;
+}
+.reviewItems legend { font-weight: 650; margin-bottom: 8px; }
+.reviewDesk .insightRow > * + * { margin-top: 8px; }
+.reviewDesk q {
+  display: block;
+  padding: 8px 12px;
+  border-left: 3px solid var(--action);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reviewDesk q + q { border-color: var(--amber); }
+.reviewDesk small { display: block; }
+.reviewDesk input[type='checkbox'] { width: 16px; height: 16px; vertical-align: middle; margin-right: 8px; }
+.reviewDesk button { white-space: normal; overflow-wrap: anywhere; }

@@ -1,0 +1,175 @@
+{
+  "pins": {
+    "v03_cases.json": "e250c46844b9053e53f0852b9dc775a69ca54492b181705b999601d65acf49d4",
+    "v03_labels.json": "22e8babfef3b29847cefcc35c7cb4e88d6ef6dfc78973fa2a3928b419c385c6b",
+    "v03_conflicts.json": "067d8c5e50ac13887ee8bc303ff89bf6ce11f5beb3ceae83b5d765e184e7bbfc",
+    "advisor.py": "3471482465a6f5cd8242c826067a32112b0df6dfe77eaabb84e2f13120ae87e2",
+    "countercheck.py": "85454a5b0bf32fef61ca5c5bc130d26e12067b9ec8bf89a77658cbd6caadc6b4"
+  },
+  "observations": [
+    {
+      "case": 3,
+      "criterion": 0,
+      "finding": {
+        "status": "none"
+      },
+      "us": 627.7
+    },
+    {
+      "case": 3,
+      "criterion": 1,
+      "finding": {
+        "status": "none"
+      },
+      "us": 69.0
+    },
+    {
+      "case": 3,
+      "criterion": 2,
+      "finding": {
+        "status": "none"
+      },
+      "us": 51.1
+    },
+    {
+      "case": 1,
+      "criterion": 0,
+      "finding": {
+        "status": "conflict",
+        "support": {
+          "start": 0,
+          "end": 30,
+          "text": "Each crate contains 8 lanterns"
+        },
+        "contrary": {
+          "start": 31,
+          "end": 74,
+          "text": " The complete shipment contains 40 lanterns"
+        }
+      },
+      "us": 67.5
+    },
+    {
+      "case": 1,
+      "criterion": 1,
+      "finding": {
+        "status": "none"
+      },
+      "us": 114.1
+    },
+    {
+      "case": 1,
+      "criterion": 2,
+      "finding": {
+        "status": "none"
+      },
+      "us": 57.5
+    },
+    {
+      "case": 0,
+      "criterion": 0,
+      "finding": {
+        "status": "conflict",
+        "support": {
+          "start": 0,
+          "end": 48,
+          "text": "The signed packing list says 36 filters per case"
+        },
+        "contrary": {
+          "start": 49,
+          "end": 128,
+          "text": " The supplier's current invoice says 24 filters per case for that same shipment"
+        }
+      },
+      "us": 83.3
+    },
+    {
+      "case": 0,
+      "criterion": 1,
+      "finding": {
+        "status": "none"
+      },
+      "us": 43.9
+    },
+    {
+      "case": 0,
+      "criterion": 2,
+      "finding": {
+        "status": "none"
+      },
+      "us": 39.0
+    },
+    {
+      "case": 5,
+      "criterion": 0,
+      "finding": {
+        "status": "none"
+      },
+      "us": 22.4
+    },
+    {
+      "case": 5,
+      "criterion": 1,
+      "finding": {
+        "status": "none"
+      },
+      "us": 22.5
+    },
+    {
+      "case": 5,
+      "criterion": 2,
+      "finding": {
+        "status": "none"
+      },
+      "us": 23.2
+    },
+    {
+      "case": 2,
+      "criterion": 0,
+      "finding": {
+        "status": "none"
+      },
+      "us": 24.7
+    },
+    {
+      "case": 2,
+      "criterion": 1,
+      "finding": {
+        "status": "none"
+      },
+      "us": 21.6
+    },
+    {
+      "case": 2,
+      "criterion": 2,
+      "finding": {
+        "status": "none"
+      },
+      "us": 21.9
+    },
+    {
+      "case": 4,
+      "criterion": 0,
+      "finding": {
+        "status": "none"
+      },
+      "us": 45.6
+    },
+    {
+      "case": 4,
+      "criterion": 1,
+      "finding": {
+        "status": "none"
+      },
+      "us": 38.1
+    },
+    {
+      "case": 4,
+      "criterion": 2,
+      "finding": {
+        "status": "none"
+      },
+      "us": 38.4
+    }
+  ]
+}

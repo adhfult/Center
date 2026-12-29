@@ -2,3 +2,7 @@
 /.center/
 /.playwright-mcp/
 /dist/
+
+.env
+.env.*
+!.env.example

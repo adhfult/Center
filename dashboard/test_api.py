@@ -74,7 +74,7 @@ class API(unittest.TestCase):
         self.send(raw, 403, {"Origin":"null"}, "/checkpoint")
         self.send(raw, 409, {"X-Center-Instance":"previous"}, "/checkpoint")
         self.send(dict(op="recovery", action="backup", confirm=True), 409, path="/checkpoint")
-        self.send("", 413, {"Content-Length": str(1024 * 1024 + 1)}, "/checkpoint")
+        self.send("", 413, {"Content-Length": str(6 * 1024 * 1024 + 1)}, "/checkpoint")
         self.assertFalse((self.store / ".snapshots").exists())
 
     def test_read_only_suggestions(self):

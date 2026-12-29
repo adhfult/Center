@@ -16,16 +16,32 @@ case ${CENTER_STRESS_ROUND:-0} in
   1|2) copies=2; priority=0 ;;
   *) echo 'Expected round 0, 1 or 2' >&2; exit 2 ;;
 esac
+if [[ ${CENTER_BASELINE:-} == v02 || ${CENTER_BASELINE:-} == v021 || ${CENTER_BASELINE:-} == v022 || ${CENTER_BASELINE:-} == v03 ]]; then
+  case ${CENTER_WORKERS:-8} in
+    8) copies=2 ;;
+    12) copies=3 ;;
+    *) exit 2 ;;
+  esac
+fi
 workers=()
 cleanup() {
   for pid in "${workers[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait || true
 }
 trap cleanup EXIT
+trap 'exit 130' HUP
 trap 'exit 130' INT TERM
 for ((i=0; i<copies; i++)); do
   for core in "${cores[@]}"; do
-    taskset -c "$core" nice -n "$priority" timeout --kill-after=5s 575 python3 -B -c 'while True: pass' &
+    # Use a direct child so workers also exit when a terminal or session kills the launcher.
+    taskset -c "$core" nice -n "$priority" python3 -B -c '
+import os, signal, sys
+signal.alarm(575)
+launcher = int(sys.argv[1])
+while os.getppid() == launcher:
+    for _ in range(50000):
+        pass
+' "$$" &
     workers+=("$!")
   done
 done

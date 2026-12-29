@@ -47,22 +47,22 @@
 /* Both views keep the same inline size. Only the active one contributes
    height, receives input or appears in the accessibility tree. */
 .landingViews {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  /* Only one view contributes height. No overlapping grid or intrinsic track sizing. */
+  min-width: 0;
 }
 .landingView {
-  grid-area: 1 / 1;
+  contain: inline-size layout style;
   display: flex;
   flex-direction: column;
   gap: var(--gap);
-  align-self: start;
   min-width: 0;
 }
 .landingView[aria-hidden='true'] {
-  visibility: hidden;
-  max-height: 0;
-  overflow: clip;
+  /* Skip the inactive subtree without changing an inherited visibility value
+     on every descendant. The root remains inert and outside the a11y tree. */
   content-visibility: hidden;
+  block-size: 0;
+  overflow: clip;
 }
 .workNode {
   content-visibility: auto;
@@ -103,10 +103,14 @@
   max-width: 100%;
 }
 .withInspector {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 22vw);
+  display: flex;
+  align-items: flex-start;
 }
-/* The grid owns both column widths. Do not measure the entire timeline
+@media (min-width: 1351px) {
+  .withInspector > main { flex: 1 1 0; }
+  .withInspector > .inspector { flex: 0 0 calc(22vw - 32px); }
+}
+/* The two columns have definite widths. Do not measure the entire timeline
    and every task option to find a new intrinsic width on each switch. */
 .withInspector > .inspector,
 .withInspector > main {
@@ -116,6 +120,7 @@
    repaints. On small screens the inspector scrolls with the page. */
 @media (min-width: 1351px) {
   .withInspector > .inspector {
+    min-width: 0;
     transform: translateZ(0);
   }
 }
@@ -125,7 +130,7 @@
 }
 @media (max-width: 1350px) {
   .withInspector {
-    display: flex;
+    align-items: stretch;
     flex-direction: column-reverse;
   }
   .inspector {

@@ -44,6 +44,20 @@ def summarize(logs):
         raise ValueError("Invalid qualification header")
     prior = "activity-1" if qualify else "navigation" if activity_build else "software"
     previous = json.loads((ROOT / f"comparison/results/{prior}.json").read_text())
+    if header.get("release") is not None:
+        if not qualify or header["release"] not in ("521d490", "v02", "v021", "v022", "v03"):
+            raise ValueError("Unknown comparison release")
+        if header["release"] in ("v02", "v021", "v022", "v03"):
+            if header.get("workers") not in (8, 12):
+                raise ValueError("Unknown worker count")
+            for row in blocks.values():
+                traces = row.get("traces", [])
+                if len(traces) != 10 or any(len(t) != 2 or not all(map(math.isfinite, t))
+                                             for t in traces):
+                    raise ValueError("Missing dispatch traces")
+            previous = json.loads((ROOT / "comparison/results" / (header["release"] + ".json")).read_text())
+        else:
+            previous = json.loads((ROOT / "comparison/results/response.json").read_text())["rounds"][0]
     for asset in ("app.js", "app.css"):
         expected = (previous["hashes"]["current/" + asset] if activity_build
                     else previous["sha256"]["dashboard/public/" + asset])
@@ -72,7 +86,7 @@ def summarize(logs):
                     if version == "current" and key in ("driver", "frame") and p95 >= 500:
                         passed = False
                 results.append(dict(backend=engine, activity=activity, version=version, **metrics))
-    return dict(**header, baseline="e99402f" if qualify else "5b29865" if activity_build else "cda3173", passed=passed, columns_ms=UNITS,
+    return dict(**header, baseline=header.get("release", "e99402f") if qualify else "5b29865" if activity_build else "cda3173", passed=passed, columns_ms=UNITS,
                 summary_ms="median, nearest-rank p95", results=results,
                 blocks=[blocks[key] for key in sorted(blocks)])
 
@@ -88,7 +102,7 @@ def qualification(logs):
         report = summarize(logs[2*i:2*i+2])
         if not report.get("qualify") or report["round"] != i % 2 + 1:
             raise ValueError("Expected qualifying rounds in order 1, 2, 1, 2")
-        settings = report["chrome"], report["hashes"], report["blocks"][0]["cpus"]
+        settings = report["chrome"], report["hashes"], report["blocks"][0]["cpus"], report.get("workers")
         if common is not None and settings != common:
             raise ValueError("Chrome, builds or CPU affinity changed between rounds")
         common = settings

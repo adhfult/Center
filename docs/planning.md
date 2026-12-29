@@ -26,6 +26,6 @@ The template refers to the original task's frozen skills, model labels, constrai
 
 The private workspace stores plans, views and workflows in plain JSON under `.dashboard/planning.json`. Native task files and exported evidence stay separate. Back up dashboard settings with the matching task store. Avoid secrets in every field. An unreadable planning file produces a warning. Existing native tasks remain accessible and Center refuses to overwrite the damaged plans.
 
-The server checks the displayed revision and replaces the file atomically while holding the workspace lock. A stale edit needs a refresh. The file is limited to 2 MiB, 2,000 plans, 100 views and 100 templates. Each plan supports up to 128 dependencies and 100 subtasks. The system stays within the existing dashboard's 256 KiB request limit.
+The server checks the displayed revision and replaces the file atomically while holding the workspace lock. A stale edit needs a refresh. The file is limited to 2 MiB, 10,000 plans, 100 views and 100 templates. Each plan supports up to 128 dependencies and 100 subtasks. The system stays within the existing dashboard's 256 KiB request limit.
 
 Run `python3 -B dashboard/test_planning.py -v` after building both engines. All tests use temporary stores.

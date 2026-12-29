@@ -1,4 +1,5 @@
 """Verified whole-workspace snapshots. No paths come from the browser."""
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -35,6 +36,9 @@ def directory(path, create=False):
         return False
     require(stat.S_ISDIR(mode) and mode & 0o077 == 0,
             "Use a real private backup directory with owner-only permissions.")
+    if create:
+        # Also cover retries after a failed directory sync, or a concurrent mkdir.
+        sync_dir(path.parent)
     return True
 
 
@@ -96,7 +100,7 @@ def manifest(root):
         if path.name == ".dashboard":
             continue
         if path.name in (".manifest", ".lock"):
-            regular(path, 1024 * 1024 if path.name == ".manifest" else 0)
+            regular(path, 3 * 1024 * 1024 if path.name == ".manifest" else 0)
             continue
         if TASK.fullmatch(path.name):
             count += 1
@@ -104,7 +108,7 @@ def manifest(root):
             require(path.name in (".inventory", ".envelopes"))
         entries.append(path)
     entries.extend(settings(root / ".dashboard"))
-    require(len(entries) <= 4096, "Too many files in this backup.")
+    require(count <= checkpoints.MAX_TASKS and len(entries) - count <= 4096, "Too many files in this backup.")
     hashes = {}
     for path in entries:
         size += regular(path)
@@ -163,46 +167,104 @@ def validate_settings(root, defaults):
 
 
 def comparison(center, result, lock):
-    """Use independently replayed balances. A longer history need not be a continuation."""
-    saved = type(center)(result, center.backend).state()
-    try:
-        live = center.state()
-    except (RuntimeError, ValueError, OSError, RecursionError, KeyError):
-        return ["The live workspace cannot be compared. Inspect it separately."]
-    old = {t["spec"]["id"]: t for t in saved["tasks"]}
-    new = {t["spec"]["id"]: t for t in live["tasks"]}
+    """Compare two validated, disposable native projections without replaying live files."""
+    saved = checkpoints.snapshot(type(center)(result, center.backend), lock)
     changes = []
-    if live["inbox"]["incomplete"]:
-        changes.append("Live records are incomplete. Missing tasks may also be unreadable.")
-    def balance(t):
-        return f'revision {len(t["history"])}, {int(t["spent"])+int(t["loss"])}¢ spent, {t["held"]}¢ held'
+
     def settings_index(folder):
         return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in settings(folder)}
-    with lock(center.store) as config:
-        center.check_snapshot()
-        source, current = settings_index(result / ".dashboard"), settings_index(config)
+
+    with checkpoints.projection(center, lock) as (current, staged):
+        def extends(name):
+            # Compare unredacted event values locally, including original terms and
+            # enrollment. A summary omits evidence and cannot establish continuity.
+            a, b = [json.loads((root / (name + ".json")).read_bytes())
+                    for root in (result, staged)]
+            prefix, events = a.pop("history"), b.pop("history")
+            return a == b and events[:len(prefix)] == prefix
+
+        preview = checkpoints.grouped(saved, current, extends)
+        source = settings_index(result / ".dashboard")
+        with lock(center.store) as config:
+            active = settings_index(config)
         for prefix, label in (("knowledge.", "Project facts"), ("experiments.", "Experiment records"),
                               ("pack-", "Skill templates"), ("revision-", "Archived skills"),
                               ("routes.", "Model choices"), ("planning.", "Plans, templates or views")):
-            if any(source.get(k) != current.get(k) for k in source.keys() | current.keys()
+            if any(source.get(k) != active.get(k) for k in source.keys() | active.keys()
                    if k.startswith(prefix)):
                 changes.append(label + " differ.")
-        different = {name for name in old.keys() & new.keys() if
-                     json.loads((result / (name + ".json")).read_bytes()) !=
-                     json.loads((center.store / (name + ".json")).read_bytes())}
-    for name in sorted(old.keys() | new.keys()):
-        if name not in old:
-            changes.append(f"{name} appears only in the live workspace.")
-        elif name not in new:
-            changes.append(f"{name} appears only in the backup.")
-        else:
-            a, b = old[name], new[name]
-            if a != b or name in different:
-                changes.append(f"{name} changed. Backup {balance(a)}. Live {balance(b)}.")
-    if saved["groups"] != live["groups"]:
-        changes.append("Shared budget membership, limits or commitments differ.")
-    center.check_snapshot()
-    return changes
+        for row in preview["rows"]:
+            name = row["name"]
+            if row["status"] == "added":
+                changes.append(f"{name} appears only in the live workspace.")
+            elif row["status"] == "missing":
+                changes.append(f"{name} appears only in the backup.")
+            elif row["status"] != "unchanged":
+                changes.append(f"{name} changed. Backup {row['before']}. Live {row['after']}.")
+        if preview["ledgerChanged"]:
+            changes.append("Shared budget membership, limits or commitments differ.")
+    return changes, preview
+
+
+BATCH_THRESHOLD = 512
+BATCH_SIZE = 96
+
+
+def copy_native(source, dest):
+    """Write a fresh private stage, flush every descriptor, then verify exact bytes."""
+    require(directory(source))
+    dest.mkdir(mode=0o700)
+    paths = list(source.iterdir())
+    require(len(paths) <= checkpoints.MAX_TASKS + 3)
+    total = 0
+    for offset in range(0, len(paths), BATCH_SIZE):
+        batch = paths[offset:offset+BATCH_SIZE]
+        with ExitStack() as stack:
+            outputs = []
+            for path in batch:
+                require(TASK.fullmatch(path.name) or path.name in (".inventory", ".lock", ".envelopes"))
+                total += regular(path)
+                require(total <= LIMIT)
+                flags = os.O_EXCL | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW
+                out = stack.enter_context(os.fdopen(os.open(dest / path.name, flags, 0o600), "wb"))
+                with path.open("rb") as src:
+                    while piece := src.read(131072):
+                        out.write(piece)
+                out.flush()
+                outputs.append(out)
+            # Files in one batch can share the same filesystem journal commit.
+            for out in outputs:
+                os.fsync(out.fileno())
+        for path in batch:
+            with path.open("rb") as original, (dest / path.name).open("rb") as copy:
+                while True:
+                    piece = original.read(131072)
+                    require(piece == copy.read(131072), "Backup byte check failed.")
+                    if not piece:
+                        break
+    sync_dir(dest)
+
+
+def native_copy(center, dest, count, source=None):
+    """Only the native CLI builds and replays the inventory. Never publish the RAM copy."""
+    args = ("backup",) if source is None else ("restore", source)
+    if count >= BATCH_THRESHOLD:
+        try:
+            info = os.statvfs("/dev/shm")
+            # Leave headroom for filesystem blocks, tmp files and other processes.
+            if info.f_bavail * info.f_frsize >= 3 * LIMIT and info.f_favail > count + 16:
+                scratch = tempfile.TemporaryDirectory(dir="/dev/shm", prefix="center-private-")
+            else:
+                scratch = None
+        except OSError:
+            scratch = None
+        if scratch:
+            with scratch as private:
+                transient = Path(private) / "workspace"
+                center.run(*args, transient)
+                copy_native(transient, dest)
+            return
+    center.run(*args, dest)
 
 
 def capture(center, lock, defaults, snapshots):
@@ -212,7 +274,7 @@ def capture(center, lock, defaults, snapshots):
     before = center.fingerprint()
     with tempfile.TemporaryDirectory(dir=snapshots, prefix=".capture-") as stage:
         source = Path(stage) / "workspace"
-        center.run("backup", source)
+        native_copy(center, source, len(before))
         with lock(center.store) as config:
             require(before == center.fingerprint(), "The workspace changed during backup. Try again.")
             copy_settings(config, source / ".dashboard")
@@ -235,16 +297,18 @@ def recover(center, defaults, source, restore, problem, inspection, lock):
     directory(parent, create=True)
     with tempfile.TemporaryDirectory(dir=parent, prefix=".verify-") as stage:
         result = Path(stage) / "workspace"
-        center.run("restore", source, result)
+        native_copy(center, result, count, source)
         copy_settings(source / ".dashboard", result / ".dashboard")
         issues = validate_settings(result, defaults)
         verify_files(source)
         if not restore:
             try:
-                changes = comparison(center, result, lock)
-            except (problem, OSError, ValueError, RecursionError):
+                changes, preview = comparison(center, result, lock)
+            except (problem, OSError, ValueError, RecursionError, KeyError):
+                preview = None
                 changes = ["Live comparison unavailable. Recheck the active workspace separately."]
-            return dict(id=source.name, path=str(source), tasks=count, size=size, issues=issues, changes=changes)
+            return dict(id=source.name, path=str(source), tasks=count, size=size, issues=issues,
+                        changes=changes, preview=preview)
         require(not issues or inspection, "Incomplete workspace. Confirm an inspection copy first.")
         dest = parent / (source.name[:21] + "-" + uuid.uuid4().hex)
         require(not os.path.lexists(dest), "The recovery location already exists. Try again.")

@@ -1,0 +1,234 @@
+--- a/server.py
++++ b/server.py
+@@ -201,4 +201,2 @@
+         self.generation = None
+-        # Only the most recent display generation. Native operations never use this mapping.
+-        self.display = (None, {})
+         self.serial = threading.Lock()
+@@ -306,25 +304,2 @@
+         raise Problem("Workspace changed during refresh. Try again.", 409)
+-
+-    def refresh(self, marker):
+-        """Compute a transport delta only after full replay and dependency projection."""
+-        require(isinstance(marker, str) and len(marker) <= 64, "Invalid refresh marker.")
+-        current = self.state(marker)
+-        if current.get("unchanged"):
+-            return current
+-        previous, old = self.display
+-        rows = current["tasks"]
+-        index = {t["spec"]["id"]: t for t in rows}
+-        if (current["inbox"]["incomplete"] or current["planning"].get("error")
+-                or len(index) != len(rows)):
+-            self.display = (None, {})
+-            return current
+-        self.display = (current["snapshotId"], index)
+-        if not marker or marker != previous:
+-            return current
+-        # Funding and proof on untouched files can change through siblings or plans.
+-        # Compare the projected rows, never infer a change set from filenames alone.
+-        changed = [t for name, t in index.items() if old.get(name) != t]
+-        if len(changed) >= len(rows):
+-            return current
+-        return dict(current, tasks=changed, deltaFrom=marker, taskOrder=list(index))
+ 
+@@ -426,4 +401,2 @@
+         if op == "state":
+-            if data.get("incremental") is True:
+-                return self.refresh(data.get("ifCurrent", ""))
+             return self.state(data.get("ifCurrent"))
+--- a/src/app.tsx
++++ b/src/app.tsx
+@@ -1,3 +1,2 @@
+ import { memo, useLayoutEffect, useState, useEffect, useRef, useCallback, useMemo } from 'react'
+-import type { Snapshot } from './refresh'
+ import { createRoot } from 'react-dom/client'
+@@ -475,5 +474,5 @@
+   const lastPage = useRef(page)
+-  const snapshot = useRef<Snapshot | undefined>(undefined)
++  const snapshot = useRef('')
+   const sequence = useRef(0)
+-  const refresh = useCallback(async (silent = false, afterWrite = false) => {
++  const refresh = useCallback(async (silent = false) => {
+     const n = ++sequence.current
+@@ -481,10 +480,8 @@
+     try {
+-      const prior = snapshot.current
+-      const reply = await api<Snapshot | { unchanged: true }>({
++      const v = await api<(Workspace & { snapshotId: string }) | { unchanged: true }>({
+         op: 'state',
+-        incremental: true,
+-        ifCurrent: (silent || afterWrite) && prior ? prior.snapshotId : '',
+-      }, prior)
++        ifCurrent: silent ? snapshot.current : '',
++      })
+       if (n !== sequence.current) return
+-      if ('unchanged' in reply) {
++      if ('unchanged' in v) {
+         // Keep the snapshot identity. The separate clock already notified
+@@ -494,5 +491,4 @@
+       }
+-      const v = reply
++      snapshot.current = v.snapshotId
+       v.tasks.sort((a, b) => latest(b) - latest(a))
+-      snapshot.current = v
+       setData(v)
+@@ -501,6 +497,3 @@
+     } catch (e) {
+-      if (n === sequence.current) {
+-        snapshot.current = undefined
+-        error((e as Error).message)
+-      }
++      if (n === sequence.current) error((e as Error).message)
+     } finally {
+@@ -611,3 +604,3 @@
+       notice(msg)
+-      await refresh(false, true)
++      await refresh()
+       if ('op' in body && body.op === 'new') go('Task board')
+--- a/src/core.tsx
++++ b/src/core.tsx
+@@ -1,2 +1 @@
+-import { assemble, type Snapshot } from './refresh'
+ import {
+@@ -293,3 +292,3 @@
+ const instance = document.querySelector<HTMLMetaElement>('meta[name="center-instance"]')!.content
+-export async function api<T>(body: object, prior?: Snapshot): Promise<T> {
++export async function api<T>(body: object): Promise<T> {
+   let response: Response
+@@ -324,3 +323,3 @@
+   }
+-  let payload = await response.json()
++  const payload = await response.json()
+   if (!response.ok) throw Error(payload.error || 'Request failed. Refresh and try again.')
+@@ -356,11 +355,2 @@
+       invalid()
+-    // Inbox entries may reference unchanged siblings. Validate the entire reconstructed
+-    // snapshot, including every balance and revision. The prior is never sent to the API.
+-    if ('deltaFrom' in payload || 'taskOrder' in payload) {
+-      if (!('incremental' in body && body.incremental === true && 'ifCurrent' in body &&
+-            body.ifCurrent === payload.deltaFrom && Array.isArray(payload.taskOrder)) ||
+-          payload.inbox.incomplete || payload.planning.error) invalid()
+-      payload = assemble(prior, payload)
+-    }
+-    if (payload.usage.tasks !== payload.tasks.length) invalid()
+     const tasks = new Map<string, Task>()
+--- a/src/Insight.tsx
++++ b/src/Insight.tsx
+@@ -371,5 +371,3 @@
+   const [context, preview] = useState<ReviewInput>()
+-  type Review = { ratings: Record<string, string>; excerpts: Record<string, string> }
+-  const [review, result] = useState<Review>()
+-  const ratings = review?.ratings
++  const [ratings, result] = useState<Record<string, string>>()
+   const [error, fail] = useState('')
+@@ -400,3 +398,3 @@
+       } else {
+-        const reply = await api<Review>({
++        const reply = await api<{ ratings: Record<string, string> }>({
+           ...request,
+@@ -407,3 +405,3 @@
+         })
+-        if (job.current === key) result(reply)
++        if (job.current === key) result(reply.ratings)
+       }
+@@ -475,9 +473,3 @@
+                 <p key={id}>
+-                  {context.criteria[id]} · <strong>{rating}</strong>
+-                  <br />
+-                  {review.excerpts?.[id] ? (
+-                    <q>{review.excerpts[id]}</q>
+-                  ) : (
+-                    <small>No matching passage quoted. Check the proposal yourself.</small>
+-                  )}
++                  {context.criteria[id]} · {rating}
+                 </p>
+--- a/src/Operations.tsx
++++ b/src/Operations.tsx
+@@ -3,3 +3,3 @@
+ import { actual } from './core'
+-import { useMemo, useState } from 'react'
++import { useState } from 'react'
+ import { ArrowRight, CalendarDays, GitBranch, ShieldCheck, Clock3 } from 'lucide-react'
+@@ -443,25 +443,15 @@
+   const { data, open, go, taskName } = useCenter()
+-  const [requested, set] = useState('')
++  const [filter, set] = useState('')
+   const [schedule, showSchedule] = useState(false)
+-  // Reuse the index on paging, selection and schedule changes. Keep date labels live.
+-  const { groups, tasks } = useMemo(() => {
+-    const groups = projectMap(data)
+-    const due = (t: Task) => lookup(data.planning.plan, t.spec.id)?.due || 'z'
+-    for (const rows of groups.values()) rows.sort((a, b) => due(a).localeCompare(due(b)))
+-    return { groups, tasks: new Map(data.tasks.map(t => [t.spec.id, t])) }
+-  }, [data])
+-  const filter = groups.has(requested) ? requested : ''
+-  if (requested !== filter) set(filter)
++  const groups = projectMap(data)
+   const state = plans(data)
+-  const list = useMemo(
+-    () => filter ? (groups.get(filter) ?? []) : [...groups.values()].flat(),
+-    [groups, filter],
+-  )
++  const ordered = [...groups].filter(([p]) => !filter || filter === p)
++  for (const [, rows] of ordered)
++    rows.sort((a, b) =>
++      (state(a.spec.id).plan?.due || 'z').localeCompare(state(b.spec.id).plan?.due || 'z'),
++    )
++  const list = ordered.flatMap(([, rows]) => rows)
+   const view = useWindow(list.length, filter)
+-  const visible = new Map<string, Task[]>()
+-  for (const task of view.slice(list)) {
+-    const project = lookup(data.planning.plan, task.spec.id)?.project || ''
+-    if (!visible.has(project)) visible.set(project, [])
+-    visible.get(project)!.push(task)
+-  }
++  const visible = new Set(view.slice(list))
++  const tasks = new Map(data.tasks.map((t) => [t.spec.id, t]))
+   return (
+@@ -529,6 +519,5 @@
+       {view.controls}
+-      {[...visible].map(([p, rows]) => {
+-        const group = groups.get(p)!
++      {ordered.map(([p, group]) => {
+         const milestones = new Map<string, Task[]>()
+-        for (const t of rows) {
++        for (const t of group.filter((t) => visible.has(t))) {
+           const key = state(t.spec.id).plan?.milestone || 'No milestone'
+@@ -537,2 +526,3 @@
+         }
++        if (!milestones.size) return null
+         return (
+--- a/src/WorkspaceTools.tsx
++++ b/src/WorkspaceTools.tsx
+@@ -190,3 +190,2 @@
+   const { open } = useCenter()
+-  if (!group.some(t => t.work.waiting.length)) return null
+   // Work.waiting comes from the validated dependency graph, including cross-project prerequisites.
+--- a/src/tools.css
++++ b/src/tools.css
+@@ -49,7 +49,9 @@
+ .landingViews {
+-  /* Only one view contributes height. No overlapping grid or intrinsic track sizing. */
+-  min-width: 0;
++  display: grid;
++  grid-template-columns: minmax(0, 1fr);
+ }
+ .landingView {
+-  contain: inline-size layout style;
++  /* Keep the same layout boundary on both sides of a warm route change. */
++  contain: layout style;
++  grid-area: 1 / 1;
+   display: flex;
+@@ -57,2 +59,3 @@
+   gap: var(--gap);
++  align-self: start;
+   min-width: 0;
+--- a/src/workspace.css
++++ b/src/workspace.css
+@@ -179,6 +179,2 @@
+ .workNode {
+-  /* A simple vertical stack avoids a second grid sizing pass per card. */
+-  display: flex;
+-  flex-direction: column;
+-  align-items: stretch;
+   padding: 12px 16px;

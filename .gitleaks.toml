@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "SHA-256 of the published synthetic comparison/review_key.json answer key"
+regexTarget = "secret"
+regexes = ['^db1d350814f717550ad53eb9d928847685027252136c05f11cf121c94ea08c65$']

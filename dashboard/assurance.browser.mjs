@@ -418,7 +418,15 @@ try {
         await Promise.all([response, click('Refresh workspace')])
         await page.locator('.refresh:disabled').waitFor({ state: 'detached' })
       }
-      await reload()
+      const refreshed = page.waitForResponse(r => r.url() === origin + '/api' &&
+        r.request().postDataJSON()?.op === 'state' && r.request().postDataJSON()?.incremental)
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      const delta = await (await refreshed).json()
+      assert(delta.deltaFrom)
+      assert.deepEqual(delta.tasks.map(t => t.spec.id), ['test1'])
+      assert.equal(delta.taskOrder.length, 500)
+      await follow.locator('option:checked').filter({ hasText: 'Updated while away' })
+        .waitFor({ state: 'attached' })
       assert.equal(await follow.inputValue(), 'test1')
       assert.equal(await follow.locator('option:checked').textContent(), 'Updated while away')
       await projects.click()
@@ -475,7 +483,10 @@ try {
         () => cli('request', 'test1', 'briefing', 'local', 'draft', 'write', 'document.md', '1'),
         (err) => err.status === 2,
       )
-      assert.equal((await backgroundRefresh()).tasks.length, 500)
+      const changed = await backgroundRefresh()
+      assert.deepEqual(changed.tasks.map(t => t.spec.id), ['test1'])
+      assert.equal(changed.taskOrder.length, 500)
+      assert.equal(changed.inbox.incomplete, false)
       await overview.click()
       const age = page.locator('.queueitem .end small').first()
       await age.waitFor()

@@ -1,6 +1,7 @@
+import { Briefing } from './Insight'
 import { Rows, TodayLayout, CriticalPath, useWindow } from './WorkspaceTools'
 import { actual } from './core'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowRight, CalendarDays, GitBranch, ShieldCheck, Clock3 } from 'lucide-react'
 import {
   countLabel,
@@ -185,6 +186,7 @@ export function Today() {
           ))}
         </div>
       </div>
+      <Briefing />
       <TodayLayout>
         <section className="panel workStack">
           <h2>
@@ -439,18 +441,29 @@ function ProjectDetails({ task: t }: { task: Task }) {
 
 export function Projects() {
   const { data, open, go, taskName } = useCenter()
-  const [filter, set] = useState('')
-  const groups = projectMap(data)
+  const [requested, set] = useState('')
+  const [schedule, showSchedule] = useState(false)
+  // Reuse the index on paging, selection and schedule changes. Keep date labels live.
+  const { groups, tasks } = useMemo(() => {
+    const groups = projectMap(data)
+    const due = (t: Task) => lookup(data.planning.plan, t.spec.id)?.due || 'z'
+    for (const rows of groups.values()) rows.sort((a, b) => due(a).localeCompare(due(b)))
+    return { groups, tasks: new Map(data.tasks.map(t => [t.spec.id, t])) }
+  }, [data])
+  const filter = groups.has(requested) ? requested : ''
+  if (requested !== filter) set(filter)
   const state = plans(data)
-  const ordered = [...groups].filter(([p]) => !filter || filter === p)
-  for (const [, rows] of ordered)
-    rows.sort((a, b) =>
-      (state(a.spec.id).plan?.due || 'z').localeCompare(state(b.spec.id).plan?.due || 'z'),
-    )
-  const list = ordered.flatMap(([, rows]) => rows)
+  const list = useMemo(
+    () => filter ? (groups.get(filter) ?? []) : [...groups.values()].flat(),
+    [groups, filter],
+  )
   const view = useWindow(list.length, filter)
-  const visible = new Set(view.slice(list))
-  const tasks = new Map(data.tasks.map((t) => [t.spec.id, t]))
+  const visible = new Map<string, Task[]>()
+  for (const task of view.slice(list)) {
+    const project = lookup(data.planning.plan, task.spec.id)?.project || ''
+    if (!visible.has(project)) visible.set(project, [])
+    visible.get(project)!.push(task)
+  }
   return (
     <>
       <div className="toolbar">
@@ -462,8 +475,51 @@ export function Projects() {
             ))}
           </select>
         </Field>
+        <button aria-expanded={schedule} onClick={() => showSchedule(!schedule)}>
+          Milestone schedule
+        </button>
         <button onClick={() => go('Task board')}>Edit task plans</button>
       </div>
+      {schedule && (
+        <section className="panel workStack briefing">
+          <h2>Milestone schedule</h2>
+          <small>All matching tasks in deadline order. Open a task to edit its dependencies.</small>
+          {list.length ? (
+            <Rows
+              identity={filter}
+              items={[...list].sort((a, b) =>
+                (state(a.spec.id).plan?.due || 'z').localeCompare(
+                  state(b.spec.id).plan?.due || 'z',
+                ),
+              )}
+            >
+              {(t) => {
+                const plan = state(t.spec.id).plan
+                return (
+                  <button
+                    key={t.spec.id}
+                    className="plain scheduleRow"
+                    onClick={() => open({ kind: 'task', task: t })}
+                  >
+                    <strong>{plan?.due || 'Unscheduled'}</strong>
+                    <span>
+                      {plan?.milestone || 'No milestone'} · {taskName(t)}
+                      <small>
+                        {t.work.waiting.length
+                          ? 'Waiting on ' + t.work.waiting.join(', ')
+                          : status(t)}{' '}
+                        · {t.work.incomplete} open steps
+                      </small>
+                    </span>
+                  </button>
+                )
+              }}
+            </Rows>
+          ) : (
+            <p>Assign a project and deadline in a task plan to start a schedule.</p>
+          )}
+        </section>
+      )}
       {!groups.size && (
         <section className="panel workStack">
           <h2>Organize a project</h2>
@@ -471,14 +527,14 @@ export function Projects() {
         </section>
       )}
       {view.controls}
-      {ordered.map(([p, group]) => {
+      {[...visible].map(([p, rows]) => {
+        const group = groups.get(p)!
         const milestones = new Map<string, Task[]>()
-        for (const t of group.filter((t) => visible.has(t))) {
+        for (const t of rows) {
           const key = state(t.spec.id).plan?.milestone || 'No milestone'
           if (!milestones.has(key)) milestones.set(key, [])
           milestones.get(key)!.push(t)
         }
-        if (!milestones.size) return null
         return (
           <section className="panel workStack" key={p}>
             <div className="toolbar">
@@ -514,19 +570,21 @@ export function Projects() {
                         <strong>{taskName(t)}</strong>
                       </button>
                       {flags.length > 0 && <p className="riskText">{flags.join(' · ')}</p>}
-                      <div className="choices">
-                        {plan?.depends.map((id) => (
-                          <button
-                            key={id}
-                            className="dependency"
-                            disabled={!tasks.has(id)}
-                            onClick={() => open({ kind: 'task', task: tasks.get(id) })}
-                          >
-                            <GitBranch />
-                            {tasks.get(id)?.work.complete ? 'Verified' : 'Waiting on'} · {id}
-                          </button>
-                        ))}
-                      </div>
+                      {!!plan?.depends.length && (
+                        <div className="choices">
+                          {plan.depends.map((id) => (
+                            <button
+                              key={id}
+                              className="dependency"
+                              disabled={!tasks.has(id)}
+                              onClick={() => open({ kind: 'task', task: tasks.get(id) })}
+                            >
+                              <GitBranch />
+                              {tasks.get(id)?.work.complete ? 'Verified' : 'Waiting on'} · {id}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <small>
                         {t.skills
                           .map((s) => s.name + ' ' + (s.metadata?.version || ''))

@@ -188,24 +188,39 @@ export function Inspector({ dismiss }: { dismiss: () => void }) {
 }
 export function CriticalPath({ group, all }: { group: Task[]; all: Map<string, Task> }) {
   const { open } = useCenter()
+  if (!group.some(t => t.work.waiting.length)) return null
   // Work.waiting comes from the validated dependency graph, including cross-project prerequisites.
   const depth = new Map<string, number>()
   const previous = new Map<string, string>()
-  function visit(id: string): number {
-    if (depth.has(id)) return depth.get(id)!
-    const t = all.get(id)
-    if (!t || t.work.complete) return 0
-    depth.set(id, 0)
-    let longest = 0
-    for (const parent of t.work.waiting) {
-      const n = visit(parent)
-      if (n > longest) {
-        previous.set(id, parent)
-        longest = n
+  // Expand iteratively so an imported long dependency chain cannot exhaust the JS stack.
+  function visit(start: string): number {
+    if (depth.has(start)) return depth.get(start)!
+    const stack = [start]
+    while (stack.length) {
+      const id = stack.pop()!
+      const task = all.get(id)
+      if (!task || task.work.complete) {
+        depth.set(id, 0)
+        continue
       }
+      if (!depth.has(id)) {
+        depth.set(id, 0)
+        stack.push(id)
+        for (const parent of task.work.waiting) if (!depth.has(parent)) stack.push(parent)
+        continue
+      }
+      if (depth.get(id)) continue
+      let longest = 0
+      for (const parent of task.work.waiting) {
+        const n = depth.get(parent) || 0
+        if (n > longest) {
+          previous.set(id, parent)
+          longest = n
+        }
+      }
+      depth.set(id, longest + 1)
     }
-    depth.set(id, longest + 1)
-    return longest + 1
+    return depth.get(start)!
   }
   let end: string | undefined,
     length = 1

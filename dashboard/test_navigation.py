@@ -105,6 +105,48 @@ class NavigationReport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Baseline mismatch'):
             self.report()
 
+    def test_v02_reference(self):
+        for rows in self.logs.values():
+            rows[0].update(round=1, compareActivity=True, qualify=True, release="521d490")
+        results = navigation_report.ROOT / 'comparison/results'
+        previous = json.loads((results / 'navigation.json').read_text())
+        (results / 'activity-1.json').write_text("{}")
+        reference = results / 'response.json'
+        reference.write_text(json.dumps({"rounds": [previous]}))
+        self.assertEqual(self.report()['baseline'], '521d490')
+        previous["hashes"]["current/app.css"] = "other"
+        reference.write_text(json.dumps({"rounds": [previous]}))
+        with self.assertRaisesRegex(ValueError, 'Baseline mismatch'):
+            self.report()
+
+    def test_patch_load_and_traces(self):
+        results = navigation_report.ROOT / 'comparison/results'
+        for name in ('v02', 'activity-1'):
+            (results / f'{name}.json').write_bytes((results / 'navigation.json').read_bytes())
+        for rows in self.logs.values():
+            rows[0].update(round=1, compareActivity=True, qualify=True, release='v02', workers=8)
+            for row in rows[1:]:
+                row['traces'] = [[59, 25] for _ in range(10)]
+        self.assertEqual(self.report()['baseline'], 'v02')
+        for rows in self.logs.values():
+            rows[0]['workers'] = 12
+        self.assertEqual(self.report()['workers'], 12)
+        (results / 'v021.json').write_bytes((results / 'navigation.json').read_bytes())
+        for rows in self.logs.values():
+            rows[0]['release'] = 'v021'
+        self.assertEqual(self.report()['baseline'], 'v021')
+        (results / 'v022.json').write_bytes((results / 'navigation.json').read_bytes())
+        for rows in self.logs.values():
+            rows[0]['release'] = 'v022'
+        self.assertEqual(self.report()['baseline'], 'v022')
+        (results / 'v03.json').write_bytes((results / 'navigation.json').read_bytes())
+        for rows in self.logs.values():
+            rows[0]['release'] = 'v03'
+        self.assertEqual(self.report()['baseline'], 'v03')
+        self.open_rust['traces'].pop()
+        with self.assertRaisesRegex(ValueError, 'traces'):
+            self.report()
+
     def test_four_rounds_reject_reuse_and_preserve_one_miss(self):
         root = navigation_report.ROOT
         results = root / 'comparison/results'

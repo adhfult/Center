@@ -39,7 +39,7 @@ def validate(state):
     check(type(state["revision"]) is int and 0 <= state["revision"] < 2**53)
     for kind in KINDS:
         records = state[kind]
-        check(isinstance(records, dict) and len(records) <= (2000 if kind == "plan" else 100),
+        check(isinstance(records, dict) and len(records) <= (10_000 if kind == "plan" else 100),
               "There are too many plans, templates or saved views.")
         for name, item in records.items():
             if kind == "plan":
@@ -180,6 +180,22 @@ def save(folder, name, raw):
             Path(out.name).unlink(missing_ok=True)
 
 
+def project(state, tasks, incomplete):
+    """Preserve native order. Without plans there are no dependency edges or steps."""
+    if not state["plan"]:
+        unavailable = incomplete or "error" in state
+        return [with_work(task, [], 0, unavailable) for task in tasks]
+    indexed = {t["spec"]["id"]: t for t in coordinate(state, tasks, incomplete)}
+    return [indexed[t["spec"]["id"]] for t in tasks]
+
+
+def with_work(task, waiting, steps, unavailable):
+    ready = task["verify"]["readiness"] == "verified" and not (steps or waiting or unavailable)
+    shipped = task["verify"]["shipment"] == "shipped"
+    return dict(task, work=dict(waiting=waiting, incomplete=steps, ready=ready,
+                                complete=ready and shipped, unavailable=unavailable))
+
+
 def coordinate(state, tasks, incomplete):
     """Propagate invalidated proof through the whole dependency graph in one pass."""
     views = {t["spec"]["id"]: t for t in tasks}
@@ -194,10 +210,7 @@ def coordinate(state, tasks, incomplete):
         plan = state["plan"].get(key, {})
         waiting = [other for other in graph[key] if other not in completed]
         steps = sum(not step["done"] for step in plan.get("steps", []))
-        unavailable = incomplete or "error" in state
-        ready = task["verify"]["readiness"] == "verified" and not (steps or waiting or unavailable)
-        shipped = task["verify"]["shipment"] == "shipped"
-        if ready and shipped:
+        view = with_work(task, waiting, steps, incomplete or "error" in state)
+        if view["work"]["complete"]:
             completed.add(key)
-        yield dict(task, work=dict(waiting=waiting, incomplete=steps, ready=ready,
-                                   complete=ready and shipped, unavailable=unavailable))
+        yield view

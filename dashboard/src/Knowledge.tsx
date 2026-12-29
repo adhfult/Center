@@ -42,9 +42,12 @@ export function Knowledge({ clock }: { clock: number }) {
   }, [retry, data, clock])
   const facts = book?.facts || []
   const past = new Set(facts.filter((f) => f.superseded).map((f) => f.id))
+  const [lessons, showLessons] = useState(false)
+  const [lesson, setLesson] = useState(false)
   const [reviewsOnly, filter] = useState(false)
   const pending = facts.filter((f) => !f.superseded && recheck(f))
   const visible = (reviewsOnly ? pending : facts)
+    .filter((f) => !lessons || f.fact.startsWith('Lesson · '))
     .filter((f) =>
       [f.project, f.source, f.quote, f.task, f.fact, '#' + f.id]
         .join(' ')
@@ -53,7 +56,8 @@ export function Knowledge({ clock }: { clock: number }) {
     )
     .reverse()
   const task = data.tasks.find((t) => t.spec.id === link)
-  const start = (f?: Fact) => {
+  const start = (f?: Fact, asLesson = false) => {
+    setLesson(asLesson || !!f?.fact.startsWith('Lesson · '))
     choose(f || null)
     select(f?.task || '')
     ask(undefined)
@@ -76,6 +80,7 @@ export function Knowledge({ clock }: { clock: number }) {
       choose(undefined)
       ask(undefined)
       search('')
+      showLessons(false)
       filter(false)
       notice(
         action === 'remove'
@@ -103,6 +108,14 @@ export function Knowledge({ clock }: { clock: number }) {
           Only facts you add here are saved. They stay out of model suggestions and handoffs.
           Verification records your review of the source.
         </p>
+        <div className="actions">
+          <button disabled={busy || !book} onClick={() => start(undefined, true)}>
+            Add lesson
+          </button>
+          <button aria-pressed={lessons} onClick={() => showLessons(!lessons)}>
+            {lessons ? 'Show facts and lessons' : 'Only lessons'}
+          </button>
+        </div>
         <Field name="Search facts">
           <input
             type="search"
@@ -141,16 +154,30 @@ export function Knowledge({ clock }: { clock: number }) {
             const get = (key: string) => String(d.get(key) || '').trim()
             apply('save', edit?.id || 0, {
               project: get('project'),
-              fact: get('fact'),
+              fact: (lesson ? 'Lesson · ' : '') + get('fact'),
               quote: get('quote'),
               source: get('source'),
               task: link,
               event: Number(get('event')),
             })
           }}
-          key={edit?.id || 0}
+          key={edit?.id || (lesson ? 'lesson' : 'fact')}
         >
-          <h2>{edit ? 'Replace fact #' + edit.id : 'New fact'}</h2>
+          <h2>
+            {lesson
+              ? edit
+                ? 'Revise lesson'
+                : 'New lesson'
+              : edit
+                ? 'Replace fact #' + edit.id
+                : 'New fact'}
+          </h2>
+          {lesson && (
+            <p>
+              Write what you would change next time. Link the source or event that supports it. Only
+              you decide when to use it.
+            </p>
+          )}
           <Field name="Project">
             <input
               autoFocus={!edit}
@@ -173,8 +200,13 @@ export function Knowledge({ clock }: { clock: number }) {
               <option key={p} value={p} />
             ))}
           </datalist>
-          <Field name="Fact">
-            <input required name="fact" defaultValue={edit?.fact} maxLength={600} />
+          <Field name={lesson ? 'Lesson' : 'Fact'}>
+            <input
+              required
+              name="fact"
+              defaultValue={lesson ? edit?.fact.slice(9) : edit?.fact}
+              maxLength={lesson ? 591 : 600}
+            />
           </Field>
           <Field name="Source">
             <input
@@ -215,7 +247,7 @@ export function Knowledge({ clock }: { clock: number }) {
           </div>
           <div className="actions">
             <button className="primary" disabled={busy}>
-              {edit ? 'Save replacement' : 'Save fact'}
+              {lesson ? 'Save lesson' : edit ? 'Save replacement' : 'Save fact'}
             </button>
             <button type="button" onClick={() => choose(undefined)}>
               Cancel

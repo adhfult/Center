@@ -875,6 +875,22 @@ export function TaskAction({ m }: { m: Modal }) {
                 <>
                   <DecisionBox d={explanation.current} original={explanation.original} />
                   <Changes t={t} events={explanation.intervening} />
+                  <div className="insightRow">
+                    <h3>Compare decisions</h3>
+                    <p>
+                      Reject · Keep {money(explanation.current.available_cents)} available. A new
+                      attempt needs a new request.
+                    </p>
+                    {canApprove && (
+                      <p>
+                        Approve once · Leave {money(explanation.current.after_cents)} available.
+                        {group && ' A hold also reduces shared funds.'}
+                        {['send', 'publish', 'delete'].includes(req.permission) &&
+                          ' Check the exact destination and contents. The outside action may be irreversible.'}
+                        {t.work.waiting.length > 0 && ' Unfinished dependencies remain.'}
+                      </p>
+                    )}
+                  </div>
                 </>
               ) : (
                 !failure && <small role="status">Checking this request…</small>

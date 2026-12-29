@@ -1,10 +1,14 @@
 # Center
 
+**Center 0.3.1** · [Benchmarks and engineering audit](docs/v031.md) · [0.3 results](docs/v03.md) · [0.2.2 results](docs/v022.md) · [Gambit design comparison](docs/gambit.md) · [0.2.1 results](docs/v021.md) · [Walk through the new workspace](docs/v02.md) · [Read the 0.2 engineering review](docs/v02-audit.md)
+
 A local command center for agent work. Open tasks, choose a skill and model role, review individual actions, track a fixed budget and leave an evidence-backed handoff. Blood is the primary native CLI. Rust independently implements the same commands, locking and JSON histories. New tasks use v2. Both CLIs still replay and update v1.
+
+Open **Task guide → Independent proposal review** to compare conflicting passages, retry unfinished requirements or save a private review. **Handoffs → Cost breakdown** reconciles requests with recorded totals. **Backups and recovery** separates verified history advances from possible conflicts. These tools work with both native engines. Model review is optional.
 
 Use [Today and Projects](docs/workspace.md) to follow deadlines and dependencies. Review [shared budgets](docs/operations.md#upgrading-a-shared-budget), [local suggestions](docs/advisor.md) and [blinded experiments](docs/insights.md) before relying on them. The notebook is manual. Simulation opens on recorded history. Proposed changes run in temporary copies.
 
-Start with the [operator guide](docs/operations.md), [implementation record](docs/implementation.md), [software checks](docs/software-qualification.md), [current stress tests](docs/response.md), [earlier Activity results](docs/activity.md), [native comparison](docs/results.md) or [research and roadmap](docs/roadmap.md).
+Start with the [operator guide](docs/operations.md), [implementation record](docs/implementation.md), [software checks](docs/software-qualification.md), [previous stress tests](docs/response.md), [earlier Activity results](docs/activity.md), [native comparison](docs/results.md) or [research and roadmap](docs/roadmap.md).
 
 **An approval is a recorded decision.** You operate any external tools yourself. Neither CLI executes commands, calls models, publishes or pays. The optional dashboard advisor sends reviewed fields only to a local model you configure. It cannot act on suggestions.
 

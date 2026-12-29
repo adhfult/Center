@@ -1,0 +1,49 @@
+.costBreakdown {
+  padding: 16px 20px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.costBreakdown > summary {
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+.costBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.costStats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+  gap: 12px;
+}
+.costStats strong,
+.costRequest small {
+  display: block;
+}
+.costStats strong {
+  color: var(--ink);
+  font-size: 18px;
+}
+.costSummary {
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 12px 16px;
+}
+.costRequest {
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-top: 12px;
+}
+.costRequest > div {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.costRequest select {
+  width: min(100%, 180px);
+}

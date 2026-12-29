@@ -91,8 +91,12 @@ npm test --prefix dashboard
 
 The browser checks use local Chrome. Override `CHROME_BIN` for another Chromium executable. They exercise both CLIs, empty and populated stores, cross-writer conflicts, mobile navigation, light and dark modes, policy and evidence workflows, and byte comparison of exported files. Screenshots go to `target/dashboard-*.png`. Run `bash dashboard/check.sh` for the combined native, API and browser release check. Use `python3 -B dashboard/measure.py` to measure cold and warm summary reads on 15, 100 and 1,000 synthetic tasks.
 
-The dedicated read-only checkpoint comparison accepts one raw JSON file up to 1 MiB. The adapter caps ordinary requests at 256 KiB, event fields at 8,192 bytes, and native store scans at 32 MiB or 2,001 files including the envelope ledger. The overview uses one versioned native summary for changed tasks and loads private evidence only when opening individual records. Use the native tools for larger stores, advanced accounting, batch evaluations and recovery.
+The dedicated read-only checkpoint comparison accepts one raw JSON file up to 6 MiB. The adapter caps ordinary requests at 256 KiB, event fields at 8,192 bytes, and native store scans at 32 MiB or 10,000 tasks plus the envelope ledger. The overview uses one versioned native summary for changed tasks and loads private evidence only when opening individual records. Use the native tools for larger stores, advanced accounting, batch evaluations and recovery.
 
 ## Offline kit
 
 After building the assets and both binaries, run `python3 -B dashboard/kit.py x86_64`. For ARM64, first prepare the cross-builds with `bash comparison/emulate.sh` using the compiler, sysroot and QEMU paths described in that script, then use `python3 -B dashboard/kit.py arm64`. The archives in `dist/` contain named assets, licenses, guides, samples, reports, operator scripts, the adapter and the two architecture-checked executables. References to development sources, tests and build tools in these guides apply to the full source checkout. Extract into an empty directory, enter `center/` and use the launch command above. ARM64 correctness was tested in emulation. Native hardware performance remains unmeasured.
+
+## Center 0.3
+
+See [the review and recovery walkthrough](v03.md) for offline comparisons, separate model checks, selective retries, private decision records and the handoff cost breakdown. The original read-only command-line workflows remain available on both engines.

@@ -56,6 +56,59 @@ class WorkspaceTests(unittest.TestCase):
             (c.store / "brief.json").rename(c.store / ".missing")
             self.assertTrue(read(marker)["inbox"]["incomplete"])
 
+    def test_incremental_transport(self):
+        for engine, writer in (("blood", "rust"), ("rust", "blood")):
+            c = self.seed(engine)
+            peer = Center(c.store, writer)
+            def read(marker=""):
+                return c.dispatch(dict(op="state", ifCurrent=marker, incremental=True))
+
+            with self.assertRaises(Problem):
+                read({})
+            first = read()["snapshotId"]
+            self.assertEqual(read(first), {"unchanged": True})
+            self.plan(peer, "brief", workflow(steps=[dict(title="New step", done=False)]))
+            step = read(first)
+            self.assertEqual(step["deltaFrom"], first)
+            self.assertEqual([t["spec"]["id"] for t in step["tasks"]], ["brief"])
+            self.assertEqual(step["tasks"][0]["work"]["incomplete"], 1)
+            self.assertEqual(step["taskOrder"], ["brief", "next"])
+            peer.run("evidence", "brief", "decision", "Local", "NEVER_ECHO")
+            delta = read(step["snapshotId"])
+            self.assertNotIn("NEVER_ECHO", json.dumps(delta))
+            self.assertEqual(len(delta["tasks"]), 1)
+            self.assertEqual(len(read(first)["tasks"]), 2)  # missed generation
+            self.assertNotIn("deltaFrom", c.state(first))  # legacy clients
+            peer.run("envelope", "shared", "100", "brief", "next")
+            full = read(delta["snapshotId"])
+            self.assertEqual(len(full["tasks"]), 2)
+            self.assertNotIn("deltaFrom", full)
+            (c.store / "brief.json").rename(c.store / ".missing")
+            broken = read(full["snapshotId"])
+            self.assertTrue(broken["inbox"]["incomplete"])
+            self.assertNotIn("deltaFrom", broken)
+
+    def test_incremental_removal_and_funding(self):
+        for engine in ("blood", "rust"):
+            c = self.seed(engine)
+            peer = Center(c.store, "rust" if engine == "blood" else "blood")
+            spec, pack = [json.loads((HERE.parent / f"examples/{name}.json").read_text())
+                          for name in ("task", "skill")]
+            peer.dispatch(dict(op="new", spec=dict(spec, id="third"), skills=[pack]))
+            peer.run("envelope", "shared", "100", "brief", "next")
+            before = c.refresh("")
+            peer.run("request", "brief", "briefing", "local", "draft", "write", "draft.md", "80", accept=(2,))
+            peer.run("approve", "brief", "1", "Approved")
+            update = c.refresh(before["snapshotId"])
+            self.assertEqual({t["spec"]["id"] for t in update["tasks"]}, {"brief", "next"})
+            sibling = next(t for t in update["tasks"] if t["spec"]["id"] == "next")
+            self.assertEqual(sibling["available"], "20")
+            self.assertEqual(sibling["history"], [])
+            (c.store / "third.json").rename(c.store / ".removed")
+            deleted = c.refresh(update["snapshotId"])
+            self.assertEqual(deleted["taskOrder"], ["brief", "next"])
+            self.assertEqual(deleted["tasks"], [])
+
     def test_unfinished_and_withdrawn(self):
         for engine in ("blood", "rust"):
             c = self.seed(engine)
@@ -79,7 +132,11 @@ class WorkspaceTests(unittest.TestCase):
             step["done"] = True
             self.plan(c, "brief", workflow(steps=[step]))
             self.assertEqual(state()["next"]["waiting"], [])
+            marker = c.refresh("")["snapshotId"]
             check("correct", "3", "Withdraw")
+            refreshed = c.refresh(marker)
+            self.assertEqual(next(t["work"]["waiting"] for t in refreshed["tasks"]
+                                  if t["spec"]["id"] == "next"), ["brief"])
             self.assertEqual(state()["next"]["waiting"], ["brief"])
             self.assertIn("failed", [r["need"] for r in c.state()["inbox"]["rows"]])
             check("flag", "task.1", "1", "Editor", "Check")

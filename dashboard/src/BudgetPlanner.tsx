@@ -1,3 +1,4 @@
+import { ProjectForecast } from './Insight'
 import { actual, pool } from './core'
 import { useState } from 'react'
 import { api, cents, ErrorBox, Field, money, sum, useCenter } from './core'
@@ -129,6 +130,7 @@ export function BudgetPlanner({ expanded = false }: { expanded?: boolean }) {
           )
         })}
       <h3>Planned and actual costs</h3>
+      {expanded && <ProjectForecast />}
       {!estimated.length && (
         <p>Add an estimated cost in a task’s project plan to compare it with actual spending.</p>
       )}

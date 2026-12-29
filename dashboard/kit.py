@@ -7,14 +7,17 @@ import tarfile
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ("index.html", "app.css", "app.js", "dm-sans.woff2", "app.js.LEGAL.txt",
           "FONT-LICENSE.txt", "THIRD-PARTY.txt")
-DOCS = ("advisor", "workspace", "dashboard", "architecture", "security", "operations", "qualification", "proof", "insights", "planning", "recovery", "upgrade", "results", "software-qualification", "navigation", "activity", "response")
+DOCS = ("advisor", "workspace", "dashboard", "architecture", "security", "operations", "qualification", "proof", "insights", "planning", "recovery", "upgrade", "results", "software-qualification", "navigation", "activity", "response", "v02", "v02-audit", "v021", "v022", "v03", "v031", "gambit")
 
 
 def kit(arch):
-    files = {f"dashboard/{name}.py": f"dashboard/{name}.py" for name in ("server", "demo", "verify_kit", "planning", "recovery", "checkpoints", "advisor", "evaluation", "experiments", "knowledge", "simulation")}
+    files = {f"dashboard/{name}.py": f"dashboard/{name}.py" for name in ("server", "demo", "verify_kit", "planning", "recovery", "checkpoints", "advisor", "countercheck", "reviews", "evaluation", "experiments", "knowledge", "simulation")}
     files.update({f"docs/{name}.md": f"docs/{name}.md" for name in DOCS})
     files["README.md"] = "dashboard/START.md"
-    for name in ("comparison/lab.py", "comparison/repair_text.py", "comparison/pilot.py", "comparison/human_trial.py", "dashboard/advisor_trial.py",
+    for name in ("comparison/lab.py", "comparison/repair_text.py", "comparison/pilot.py", "comparison/human_trial.py", "dashboard/advisor_trial.py", "dashboard/critique_trial.py",
+                 "dashboard/review_holdout.py", "comparison/v031_cases.json", "comparison/v031_labels.json", "comparison/v031_conflicts.json",
+                 "comparison/v03_cases.json", "comparison/v03_labels.json", "comparison/v03_conflicts.json",
+                 "comparison/fresh_cases.json", "comparison/fresh_labels.json", "comparison/independent_cases.json", "comparison/independent_labels.json", "comparison/review_cases.json", "comparison/review_key.json",
                  "examples/evaluation/cases.json", "examples/evaluation/results.json",
                  "examples/evaluation/pilot.json"):
         files[name] = name
@@ -22,7 +25,7 @@ def kit(arch):
                  "comparison/results/qualification-main.json", "comparison/results/software.json",
                  "comparison/results/navigation.json", "comparison/results/navigation-first.json",
                  "comparison/results/navigation-routing.json",
-                 "comparison/results/response.json", "comparison/results/candidate-response.json",
+                 "comparison/results/response.json", "comparison/results/v031.json", "comparison/results/v03.json", "comparison/results/v022.json", "comparison/results/v021.json", "comparison/results/v02.json", "comparison/results/v02-native.json", "comparison/results/candidate-response.json",
                  "comparison/results/activity-1.json", "comparison/results/activity-2.json",
                  "comparison/results/activity-repeat-1.json", "comparison/results/activity-repeat-2.json",
                  "comparison/results/activity-diagnostic.json", "comparison/results/activity-ordinary.json",

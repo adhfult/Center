@@ -12,12 +12,16 @@ const backend = process.argv[2]
 const round = Number(process.env.CENTER_STRESS_ROUND || 0)
 assert([0, 1, 2].includes(round))
 const qualify = process.env.CENTER_QUALIFY === '1'
+const reference = process.env.CENTER_BASELINE
+const paired = ['v02', 'v021', 'v022', 'v03'].includes(reference)
+const workers = Number(process.env.CENTER_WORKERS || 8)
+if (paired) assert(qualify && [8, 12].includes(workers))
 const refreshOnly = process.env.CENTER_MEASURE_REFRESH === '1'
 assert(!qualify || round, 'Qualification requires eight workers in round 1 or 2')
 assert(!refreshOnly || !round, 'Measure refresh separately from navigation')
 const compareActivity =
   refreshOnly || qualify || !!round || process.env.CENTER_COMPARE_ACTIVITY === '1'
-const baseline = qualify || refreshOnly ? 'e99402f' : compareActivity ? '5b29865' : 'cda3173'
+const baseline = paired ? reference : qualify || refreshOnly ? '521d490' : compareActivity ? '5b29865' : 'cda3173'
 const first = Number(process.argv[3] ?? 0)
 const end = Number(process.argv[4] ?? 10)
 assert(['blood', 'rust'].includes(backend))
@@ -89,11 +93,12 @@ try {
 
     // Alternate trusted local builds on one tab and unchanged store. Both timers
     // refer to the same real activation. There is no API stub or mocked clock.
-    const previous = await json(
+    const history = await json(
       '../comparison/results/' +
-        (qualify || refreshOnly ? 'activity-1' : compareActivity ? 'navigation' : 'software') +
+        (paired ? reference : qualify || refreshOnly ? 'response' : compareActivity ? 'navigation' : 'software') +
         '.json',
     )
+    const previous = paired ? history : qualify || refreshOnly ? history.rounds[0] : history
     let version
     const hashes = {}
     for (const file of ['app.js', 'app.css']) {
@@ -126,6 +131,8 @@ try {
         round,
         compareActivity,
         qualify,
+        ...(qualify ? { release: baseline } : {}),
+        ...(paired ? { workers } : {}),
       }),
     )
     const cdp = await page.context().newCDPSession(page)
@@ -140,6 +147,7 @@ try {
         (e) => {
           if (!e.target.closest('a[href="#projects"]')) return
           const t = performance.now()
+          const clicked = performance.timeOrigin + t
           window.completed = new Promise((resolve) => {
             function ready() {
               const cards = document.querySelectorAll('.workNode')
@@ -147,9 +155,10 @@ try {
                 cards.length === 24 &&
                 cards[0].getBoundingClientRect().height > 0 &&
                 getComputedStyle(cards[0]).visibility === 'visible'
-              )
-                requestAnimationFrame(() => resolve(performance.now() - t))
-              else requestAnimationFrame(ready)
+              ) {
+                const visible = performance.now() - t
+                requestAnimationFrame(() => resolve({ frame: performance.now() - t, visible, clicked }))
+              } else requestAnimationFrame(ready)
             }
             requestAnimationFrame(ready)
           })
@@ -237,6 +246,7 @@ try {
         }
         const before = await stats()
         const observations = []
+        const traces = []
         for (let i = 0; i <= 10; i++) {
           await page.getByRole('link', { name: 'Overview', exact: true }).click()
           await page.locator('.workNode').first().waitFor({ state: 'hidden' })
@@ -249,7 +259,11 @@ try {
           await page.locator('.workNode').nth(23).waitFor()
           const driver = performance.now() - start
           const b = await metrics()
-          const frame = await page.evaluate(() => window.completed)
+          const { frame, visible, clicked } = await page.evaluate(() => window.completed)
+          // The automation driver and Chromium use the same machine clock.
+          // Keep its approximate dispatch interval separate from the two gate timers.
+          if (paired && i)
+            traces.push([clicked - (performance.timeOrigin + start), visible].map((v) => +v.toFixed(1)))
           const times = [
             driver,
             frame,
@@ -279,6 +293,7 @@ try {
             busy,
             load: [before.load, after.load],
             observations,
+            ...(paired ? { traces } : {}),
           }),
         )
       }

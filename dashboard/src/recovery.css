@@ -63,3 +63,19 @@
 .checkpoint .difference {
   color: var(--amber);
 }
+.recoveryPreview,
+.recoveryPreview article {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.recoveryPreview article {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.recoveryPreview .difference {
+  color: var(--amber);
+}

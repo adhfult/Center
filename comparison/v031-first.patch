@@ -1,0 +1,65 @@
+--- a/advisor.py
++++ b/advisor.py
+@@ -265,22 +265,2 @@
+ 
+-# An event or organization named in a quote does not establish a person's role.
+-_ROLE = re.compile(r"\b(sponsor|supplier|director|manager|organizer|owner|coordinator|"
+-                   r"vendor|supervisor|author|editor|approver|reviewer|recipient|sender)s?\b", re.I)
+-_PRICE = re.compile(r"\b(?:price|fee|cost|fare|charge)\b", re.I)
+-_MONEY = re.compile(r"[$£€¥]\s*\d|\d(?:\.\d+)?\s*(?:usd|eur|dollars?|euros?|cents?|pounds?)\b", re.I)
+-
+-
+-def lacks_role(label, text):
+-    roles = {m[1].lower() for m in _ROLE.finditer(label)}
+-    return roles and not roles.issubset(m[1].lower() for m in _ROLE.finditer(text))
+-
+-
+-def approximate_price(label, text):
+-    if not _PRICE.search(label):
+-        return False
+-    topics = terms(_PRICE.sub("", label))
+-    return any(_MONEY.search(part) and _HEDGE.search(part) and (not topics or topics & terms(part))
+-               for part in re.split(r"(?<=[.!?;])\s+|\n+", text))
+-
+-
+ _ATTRIBUTES = (
+@@ -289,3 +269,2 @@
+     (r"email|e-mail", r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
+-    (r"(?:postal|mailing|shipping|delivery|street) address", r"\baddress\b|\d+\s+[A-Za-z]+\s+\w+"),
+     (r"phone|telephone", r"\d(?:[\s().-]*\d){6,14}\b"),
+@@ -369,5 +348,2 @@
+                     reason = "The passage does not clearly identify the requested detail."
+-                elif lacks_role(label, sentence):
+-                    rating = "missing" if lacks_role(label, proposal) else "unclear"
+-                    reason = "The selected passage does not establish the requested role."
+                 elif countercheck.wrong_role(label, sentence):
+@@ -392,4 +368,2 @@
+                 rating, reason = "unclear", "Check whether the proposal gives a precise time."
+-        if rating == "missing" and approximate_price(label, proposal):
+-            rating, reason = "unclear", "A possible price is qualified. Verify the amount."
+         result["ratings"][key] = rating
+--- a/countercheck.py
++++ b/countercheck.py
+@@ -4,3 +4,3 @@
+ 
+-VERSION = "center-review-3.1.2"
++VERSION = "center-review-3.1.1"
+ SYSTEM = (
+@@ -90,7 +90,4 @@
+ 
+-_TIMING = (re.compile(r"\barriv\w*", re.I),
+-           re.compile(r"\b(?:depart\w*|leave[sd]?|leaving)\b", re.I),
+-           re.compile(r"\b(?:start\w*|begin\w*|open\w*)\b", re.I),
+-           re.compile(r"\b(?:end\w*|finish\w*|clos\w*)\b", re.I))
+-
++_ARRIVE = re.compile(r"\barriv\w*", re.I)
++_DEPART = re.compile(r"\b(?:depart\w*|leave[sd]?|leaving)\b", re.I)
+ 
+@@ -98,5 +95,4 @@
+ def wrong_role(label, text):
+-    requested = {i for i, pattern in enumerate(_TIMING) if pattern.search(label)}
+-    events = {i for i, pattern in enumerate(_TIMING) if pattern.search(text)}
+-    return bool(requested and events and requested.isdisjoint(events))
++    return any(a.search(label) and not b.search(label) and b.search(text) and not a.search(text)
++               for a, b in ((_ARRIVE, _DEPART), (_DEPART, _ARRIVE)))
+ 

@@ -177,6 +177,10 @@ aside {
   left: -29px;
 }
 .workNode {
+  /* A simple vertical stack avoids a second grid sizing pass per card. */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   padding: 12px 16px;
   border-radius: 10px;
   border: 1px solid var(--border);

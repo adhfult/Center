@@ -1,3 +1,4 @@
+import { Replay } from './Insight'
 import { Rows } from './WorkspaceTools'
 import { actual, refundable, disputedExcess } from './core'
 import { useState } from 'react'
@@ -461,6 +462,7 @@ export function TaskDetail({ t }: { t: Task }) {
             Simulate changes
           </button>
         </div>
+        <Replay t={t} />
         <h3>Task history</h3>
         <div className="actions historySearch">
           <input

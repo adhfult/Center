@@ -1,3 +1,4 @@
+import { CostAttribution } from "./CostAttribution"
 import { useEffect, useRef, useState } from 'react'
 import { Download, ArrowRight } from 'lucide-react'
 import { zipSync, strToU8 } from 'fflate'
@@ -142,6 +143,7 @@ function HandoffPreview({ t }: { t: Task }) {
           <Download /> {checking ? 'Checking files…' : 'Download ZIP'}
         </button>
       </section>
+      <CostAttribution t={t} privateMode={privateMode} />
       <section className="panel packet">
         <div className="panelHead">
           <strong>Evidence and cost checks</strong>

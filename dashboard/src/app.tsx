@@ -1,4 +1,5 @@
 import { memo, useLayoutEffect, useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import type { Snapshot } from './refresh'
 import { createRoot } from 'react-dom/client'
 import {
   Search,
@@ -135,8 +136,20 @@ function Finder() {
   )
   const skills = catalog(data).filter((p) => matches(p.name + ' ' + p.purpose))
   const names = (Object.keys(pages) as Page[]).filter(matches)
-  const count = names.length + tasks.length + skills.length
-  const shown = names.length + Math.min(20, tasks.length) + Math.min(20, skills.length)
+  const commands: [string, () => void][] = [
+    ['Create a task or reuse a workflow', () => open({ kind: 'create' })],
+    ['Open task guide', () => open({ kind: 'guide' })],
+    ['Read daily briefing', () => go('Today')],
+    ['Check backups and recovery', () => open({ kind: 'settings' })],
+    ['Compare agent performance', () => go('Analytics')],
+    ['Review approval requests', () => go('Approvals')],
+    ['Compare models on examples', () => go('Experiments')],
+    ['Open project lessons', () => go('Knowledge')],
+  ]
+  const actions = commands.filter(([name]) => matches(name))
+  const count = names.length + tasks.length + skills.length + actions.length
+  const shown =
+    actions.length + names.length + Math.min(20, tasks.length) + Math.min(20, skills.length)
   return (
     <Overlay name="Search workspace">
       <div className="dialogbody">
@@ -144,14 +157,15 @@ function Finder() {
           <Search />
           <input
             autoFocus
-            placeholder="Find a task, skill or page…"
+            placeholder="Find a task, skill, command or page…"
             aria-label="Search workspace"
             value={q}
             onChange={(e) => query(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault()
-                if (names.length) go(names[0])
+                if (actions.length) actions[0][1]()
+                else if (names.length) go(names[0])
                 else if (tasks.length) open({ kind: 'task', task: tasks[0] })
                 else if (skills.length) open({ kind: 'pack', pack: skills[0] })
               }
@@ -164,10 +178,16 @@ function Finder() {
               ? (shown < count ? 'Showing ' + shown + ' of ' : '') +
                 count +
                 (count === 1 ? ' match' : ' matches') +
-                ' in tasks, skills and pages'
-              : 'No matches in tasks, skills or pages. Try searching history.')}
+                ' in tasks, skills, commands and pages'
+              : 'No matches in tasks, skills, commands or pages. Try searching history.')}
         </small>
         <SearchHistory query={q.trim()} key={q.trim()} />
+        {actions.map(([name, run]) => (
+          <button key={name} className="plain result" onClick={run}>
+            <ArrowRight />
+            {name}
+          </button>
+        ))}
         {names.map((name) => {
           const Icon = pages[name]
           return (
@@ -376,7 +396,7 @@ window.history.scrollRestoration = 'manual'
 
 function focusHeading() {
   document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
-  window.scrollTo(0, 0)
+  if (window.scrollX || window.scrollY) window.scrollTo(0, 0)
 }
 
 // Keep at most the two read-only landing views while switching between them.
@@ -386,19 +406,19 @@ const ProjectTimeline = memo(Projects)
 const WorkspaceOverview = memo(Overview)
 const ActivityPanel = memo(Inspector)
 function LandingView({ active, View }: { active: boolean; View: typeof ProjectTimeline }) {
-  const [retain, keep] = useState(active)
-  useEffect(() => {
-    if (active) keep(true)
-  }, [active])
-  if (!active && !retain) return null
+  // Reset interactive views on departure. Keep pristine views mounted.
+  const [state, setState] = useState<'unused' | 'ready' | 'dirty'>(active ? 'ready' : 'unused')
+  if (active && state === 'unused') setState('ready')
+  if (!active && state === 'dirty') setState('unused')
+  if (!active && state !== 'ready') return null
   return (
     <div
       className="landingView"
       aria-hidden={!active}
       inert={!active}
-      onChangeCapture={() => keep(false)}
+      onChangeCapture={() => setState('dirty')}
       onClickCapture={(event) => {
-        if ((event.target as Element).closest('button,summary')) keep(false)
+        if ((event.target as Element).closest('button,summary')) setState('dirty')
       }}
     >
       <View />
@@ -453,30 +473,36 @@ function App() {
   const [clock, tick] = useState(Date.now())
   const names = useMemo(() => displayNames(data), [data?.tasks])
   const lastPage = useRef(page)
-  const snapshot = useRef('')
+  const snapshot = useRef<Snapshot | undefined>(undefined)
   const sequence = useRef(0)
-  const refresh = useCallback(async (silent = false) => {
+  const refresh = useCallback(async (silent = false, afterWrite = false) => {
     const n = ++sequence.current
     if (!silent) loading(true)
     try {
-      const v = await api<(Workspace & { snapshotId: string }) | { unchanged: true }>({
+      const prior = snapshot.current
+      const reply = await api<Snapshot | { unchanged: true }>({
         op: 'state',
-        ifCurrent: silent ? snapshot.current : '',
-      })
+        incremental: true,
+        ifCurrent: (silent || afterWrite) && prior ? prior.snapshotId : '',
+      }, prior)
       if (n !== sequence.current) return
-      if ('unchanged' in v) {
+      if ('unchanged' in reply) {
         // Keep the snapshot identity. The separate clock already notified
         // relative timestamps and the independently stored notebook.
         error('')
         return
       }
-      snapshot.current = v.snapshotId
+      const v = reply
       v.tasks.sort((a, b) => latest(b) - latest(a))
+      snapshot.current = v
       setData(v)
       setSelected((id) => id || v.tasks[0]?.spec.id || '')
       error('')
     } catch (e) {
-      if (n === sequence.current) error((e as Error).message)
+      if (n === sequence.current) {
+        snapshot.current = undefined
+        error((e as Error).message)
+      }
     } finally {
       if (n === sequence.current) loading(false)
     }
@@ -583,7 +609,7 @@ function App() {
             : note
       show(null)
       notice(msg)
-      await refresh()
+      await refresh(false, true)
       if ('op' in body && body.op === 'new') go('Task board')
     },
     [go, refresh],
@@ -912,9 +938,9 @@ function App() {
                         </div>
                       </section>
                     )}
-                    {(data.usage.size >= data.usage.limit * 0.75 || data.usage.tasks >= 1500) && (
+                    {(data.usage.size >= data.usage.limit * 0.75 || data.usage.tasks >= 7500) && (
                       <div className="callout">
-                        Approaching the dashboard limit · {data.usage.tasks} of 2,000 tasks ·{' '}
+                        Approaching the dashboard limit · {data.usage.tasks} of 10,000 tasks ·{' '}
                         {(data.usage.size / 1048576).toFixed(1)} of 32 MiB. Back up before adding
                         more work.{' '}
                         <button className="link" onClick={() => open({ kind: 'settings' })}>

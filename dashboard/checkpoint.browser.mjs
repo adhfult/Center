@@ -64,6 +64,8 @@ try {
       await click('Compare checkpoint')
       await page.getByText(/More events, continuity unverified/).waitFor()
       assert.equal(await match.count(), 0)
+      await page.getByRole('region', {name: 'Checkpoint comparison'}).getByRole('combobox').selectOption('unverified')
+      await page.getByText('brief · More events · unverified').waitFor()
       assert(await page.locator('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth))
       await input.setInputFiles({
         name: 'bad.json',

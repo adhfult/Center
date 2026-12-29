@@ -1,0 +1,314 @@
+--- a/server.py
++++ b/server.py
+@@ -5,3 +5,2 @@
+ import advisor
+-import reviews
+ import contextlib
+@@ -205,3 +204,2 @@
+         self.serial = threading.Lock()
+-        self.reviews = reviews.Reviews(self, Problem)
+ 
+@@ -431,4 +429,2 @@
+             return self.state(data.get("ifCurrent"))
+-        if op == "review":
+-            return self.reviews.dispatch(data)
+         if op == "critiquePreview":
+@@ -634,5 +630,3 @@
+             center = self.server.center
+-            if isinstance(data, dict) and data.get("op") == "reviewRun":
+-                result = center.reviews.run(data)
+-            elif isinstance(data, dict) and data.get("op") in ("advise", "critique"):
++            if isinstance(data, dict) and data.get("op") in ("advise", "critique"):
+                 result = center.suggest(data)
+--- a/src/Guide.tsx
++++ b/src/Guide.tsx
+@@ -381,3 +381,2 @@
+                 <summary>Exact task fields</summary>
+-                <p>{new TextEncoder().encode(JSON.stringify(context)).length.toLocaleString()} bytes of context · Local inference cost unknown</p>
+                 <pre>{JSON.stringify(context, null, 2)}</pre>
+--- a/src/Handoffs.tsx
++++ b/src/Handoffs.tsx
+@@ -1,2 +1 @@
+-import { CostAttribution } from "./CostAttribution"
+ import { useEffect, useRef, useState } from 'react'
+@@ -145,3 +144,2 @@
+       </section>
+-      <CostAttribution t={t} privateMode={privateMode} />
+       <section className="panel packet">
+--- a/src/Insight.tsx
++++ b/src/Insight.tsx
+@@ -1,4 +1,4 @@
+-import { Critique } from './Critique'
+-import { useState } from 'react'
++import { useEffect, useRef, useState } from 'react'
+ import {
++  api,
+   actual,
+@@ -7,2 +7,3 @@
+   describe,
++  ErrorBox,
+   Field,
+@@ -365,2 +366,128 @@
+ 
++type ReviewInput = { proposal: string; reviewer: string; criteria: Record<string, string> }
++function Critique({ t }: { t: Task }) {
++  const { data } = useCenter()
++  const [proposal, write] = useState('')
++  const [context, preview] = useState<ReviewInput>()
++  type Review = { ratings: Record<string, string>; excerpts: Record<string, string> }
++  const [review, result] = useState<Review>()
++  const ratings = review?.ratings
++  const [error, fail] = useState('')
++  const [busy, wait] = useState(false)
++  const job = useRef('')
++  function cancel() {
++    if (job.current) void api({ op: 'critiqueCancel', job: job.current }).catch(() => {})
++    job.current = ''
++  }
++  useEffect(() => () => cancel(), [])
++  async function submit() {
++    const request = {
++      proposal,
++      id: t.spec.id,
++      revision: t.history.length,
++      balance: t.available,
++      funding: t.funding,
++    }
++    const key = crypto.randomUUID()
++    job.current = key
++    wait(true)
++    fail('')
++    result(undefined)
++    try {
++      if (!context) {
++        const input = await api<ReviewInput>({ ...request, op: 'critiquePreview' })
++        if (job.current === key) preview(input)
++      } else {
++        const reply = await api<Review>({
++          ...request,
++          op: 'critique',
++          job: key,
++          confirm: true,
++          context,
++        })
++        if (job.current === key) result(reply)
++      }
++    } catch (e) {
++      if (job.current === key) {
++        fail((e as Error).message)
++        preview(undefined)
++      }
++    } finally {
++      if (job.current === key) {
++        job.current = ''
++        wait(false)
++      }
++    }
++  }
++  return (
++    <details className="guideSection">
++      <summary>Independent proposal review</summary>
++      {!data.reviewModel ? (
++        <p>
++          To ask a second local model, start Center with --review-model and --review-port. You can
++          still review each requirement in the context packet.
++        </p>
++      ) : (
++        <div className="workStack">
++          <p>
++            {data.reviewModel} will receive your proposal and the requirement labels after
++            confirmation. Use a different model from the author. This checks labels only. Exact test
++            rules and private evidence are excluded. Ratings cannot pass a test or grant permission.
++          </p>
++          <Field name="Proposal for review">
++            <textarea
++              rows={4}
++              disabled={busy}
++              value={proposal}
++              onChange={(e) => {
++                write(e.target.value)
++                preview(undefined)
++                result(undefined)
++                fail('')
++              }}
++            />
++          </Field>
++          {context && <pre>{JSON.stringify(context, null, 2)}</pre>}
++          {!busy && !ratings && (
++            <button disabled={!proposal.trim()} onClick={submit}>
++              {context ? 'Send preview to reviewer' : 'Preview review input'}
++            </button>
++          )}
++          {busy && (
++            <button
++              onClick={() => {
++                cancel()
++                wait(false)
++              }}
++            >
++              Cancel review
++            </button>
++          )}
++          <ErrorBox error={error} />
++          {ratings && context && (
++            <div role="status">
++              <strong>Advisory review</strong>
++              <p>
++                Check each rating against your proposal. The reviewer can miss details or
++                mistake a partial answer for a complete one.
++              </p>
++              {Object.entries(ratings).map(([id, rating]) => (
++                <p key={id}>
++                  {context.criteria[id]} · <strong>{rating}</strong>
++                  <br />
++                  {review.excerpts?.[id] ? (
++                    <q>{review.excerpts[id]}</q>
++                  ) : (
++                    <small>No matching passage quoted. Check the proposal yourself.</small>
++                  )}
++                </p>
++              ))}
++            </div>
++          )}
++        </div>
++      )}
++    </details>
++  )
++}
++
+ export function Insight({ t }: { t: Task }) {
+@@ -403,3 +530,2 @@
+         </label>
+-        <small>{new TextEncoder().encode(packet).length.toLocaleString()} bytes of context</small>
+         <pre>{packet}</pre>
+--- a/src/Recovery.tsx
++++ b/src/Recovery.tsx
+@@ -16,76 +16,2 @@
+ }
+-const statusLabels = {
+-  conflicting: 'Conflicting history',
+-  missing: 'Missing from workspace',
+-  funding: 'Funding changed',
+-  advanced: 'Advanced',
+-  unverified: 'More events · unverified',
+-  added: 'Only in workspace',
+-  unchanged: 'Unchanged',
+-}
+-type Difference = {
+-  name: string
+-  status: keyof typeof statusLabels
+-  financial?: boolean
+-  shared?: boolean
+-  before?: string
+-  after?: string
+-}
+-type Preview = { ledgerChanged: boolean; rows: Difference[] }
+-
+-function RecoveryPreview({ preview, source }: { preview: Preview; source: 'Backup' | 'Checkpoint' }) {
+-  const { rows, ledgerChanged } = preview
+-  const changed = rows.filter((row) => row.status !== 'unchanged')
+-  const [filter, select] = useState(changed.length ? 'changes' : 'unchanged')
+-  const counts = new Map<string, number>()
+-  for (const row of rows) counts.set(row.status, (counts.get(row.status) ?? 0) + 1)
+-  const financial = changed.filter((r) => r.financial)
+-  const shown = filter === 'changes' ? changed : filter === 'balances' ? financial :
+-    rows.filter((row) => row.status === filter)
+-  return (
+-    <section className="recoveryPreview" aria-label={source + ' comparison'}>
+-      <h3>Review before switching workspaces</h3>
+-      {(ledgerChanged || financial.length > 0) && (
+-        <p className="difference">
+-          {ledgerChanged && 'Shared budget records changed. '}
+-          Check commitments against your own records before approving any costs.
+-        </p>
+-      )}
+-      {rows.length > 0 && (
+-        <>
+-          <Field name="Show tasks">
+-            <select value={filter} onChange={(e) => select(e.target.value)}>
+-              <option value="changes">All changes ({changed.length})</option>
+-              <option value="balances">Check balances ({financial.length})</option>
+-              {Object.entries(statusLabels).map(([key, label]) => (
+-                <option key={key} value={key}>{label} ({counts.get(key) || 0})</option>
+-              ))}
+-            </select>
+-          </Field>
+-          <small>
+-            {changed.length} changed · {rows.length - changed.length} unchanged · shared commitments first
+-          </small>
+-          {source === 'Checkpoint' && counts.has('unverified') && (
+-            <small>A checkpoint cannot confirm that earlier events are still intact.</small>
+-          )}
+-          {source === 'Backup' && counts.has('advanced') && (
+-            <small>Advanced means all saved events and original terms still match.</small>
+-          )}
+-          {!shown.length && <p>No tasks in this group.</p>}
+-          <Rows identity={filter} items={shown}>
+-            {(row) => (
+-              <article key={row.name}>
+-                <b>{row.name} · {statusLabels[row.status]}</b>
+-                {row.before && <small>{source} · {row.before}</small>}
+-                {row.after && <small>Workspace · {row.after}</small>}
+-              </article>
+-            )}
+-          </Rows>
+-        </>
+-      )}
+-      <small>Compare again after edits. Restoring creates a separate copy and never merges histories.</small>
+-    </section>
+-  )
+-}
+-
+ type Result = {
+@@ -97,3 +23,2 @@
+   changes?: string[]
+-  preview?: Preview | null
+ }
+@@ -130,3 +55,2 @@
+   changes: string[]
+-  preview?: Preview
+ }
+@@ -357,3 +281,2 @@
+             ))}
+-            {done.preview && <RecoveryPreview preview={done.preview} source="Backup" />}
+             {done.changes && (
+@@ -364,3 +287,5 @@
+                 </small>
+-                <Rows items={done.changes}>{(line) => <p key={line}>{line}</p>}</Rows>
++                {done.changes.map((line, i) => (
++                  <p key={i}>{line}</p>
++                ))}
+               </details>
+@@ -428,5 +353,2 @@
+               </small>
+-              {comparison.preview && (
+-                <RecoveryPreview preview={comparison.preview} source="Checkpoint" />
+-              )}
+               <Rows items={comparison.changes}>{(change) => <p key={change}>{change}</p>}</Rows>
+--- a/src/core.tsx
++++ b/src/core.tsx
+@@ -316,3 +316,3 @@
+           ? 300000
+-          : 'op' in body && (body.op === 'advise' || body.op === 'critique' || body.op === 'reviewRun')
++          : 'op' in body && (body.op === 'advise' || body.op === 'critique')
+             ? 155000
+--- a/src/recovery.css
++++ b/src/recovery.css
+@@ -65,17 +65 @@
+ }
+-.recoveryPreview,
+-.recoveryPreview article {
+-  display: grid;
+-  min-width: 0;
+-  grid-template-columns: minmax(0, 1fr);
+-  gap: 8px;
+-  overflow-wrap: anywhere;
+-}
+-.recoveryPreview article {
+-  border-top: 1px solid var(--line);
+-  padding-top: 8px;
+-  font-variant-numeric: tabular-nums;
+-}
+-.recoveryPreview .difference {
+-  color: var(--amber);
+-}

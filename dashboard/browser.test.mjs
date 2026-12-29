@@ -246,7 +246,7 @@ async function exercise(backend, demo) {
       await page.getByRole('slider').press('ArrowLeft')
       assert.equal(await page.getByRole('slider').getAttribute('aria-valuenow'), '6')
       await page.keyboard.press('Control+k')
-      await page.getByPlaceholder('Find a task, skill or page…').waitFor()
+      await page.getByPlaceholder('Find a task, skill, command or page…').waitFor()
       await page.keyboard.type('checkout-a11y')
       await page.keyboard.press('Enter')
       await wait('Task details')
@@ -387,7 +387,7 @@ async function exercise(backend, demo) {
         await page.locator('[name=permissions][value=' + v + ']').check()
       await save('Save skill')
       await page.keyboard.press('Control+k')
-      await page.getByPlaceholder('Find a task, skill or page…').fill('qa-check')
+      await page.getByPlaceholder('Find a task, skill, command or page…').fill('qa-check')
       await page.locator('dialog .result').filter({ hasText: 'Qa Check' }).click()
       await click('Save as copy')
       assert.equal(await page.getByLabel('Short name').inputValue(), 'qa-check-copy')
@@ -463,6 +463,9 @@ async function exercise(backend, demo) {
       }
       await wait('Checked')
       await nav('Handoffs')
+      await page.locator('.costBreakdown summary').click()
+      await page.getByText(/This breakdown stays outside/).waitFor()
+      await page.locator('.costBreakdown summary').click()
       for (const profile of ['Shareable', 'Private']) {
         await click(profile)
         await click('EVIDENCE.md')
@@ -690,7 +693,7 @@ async function exercise(backend, demo) {
         .first()
         .waitFor()
       await page.keyboard.press('Control+k')
-      await page.getByPlaceholder('Find a task, skill or page…').fill('Keep on hold')
+      await page.getByPlaceholder('Find a task, skill, command or page…').fill('Keep on hold')
       await click('Search history')
       await page.locator('dialog .result').filter({ hasText: 'Decision #' }).first().click()
       await wait('History record')
@@ -762,7 +765,11 @@ async function exercise(backend, demo) {
   }
 }
 try {
-  for (const b of ['blood', 'rust']) for (const demo of [true, false]) await exercise(b, demo)
+  const [engine, mode] = process.argv.slice(2)
+  assert(!engine || ['blood', 'rust'].includes(engine))
+  assert(!mode || ['demo', 'new'].includes(mode))
+  for (const b of engine ? [engine] : ['blood', 'rust'])
+    for (const demo of mode ? [mode === 'demo'] : [true, false]) await exercise(b, demo)
 } finally {
   await browser.close()
 }

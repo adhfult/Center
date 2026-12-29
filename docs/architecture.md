@@ -90,3 +90,25 @@ The adapter computes coordination in dependency order for a full refresh. A back
 A full view returns waiting tasks, open step counts, unavailable state, operational readiness and verified completion alongside the unchanged native verification and outcome. The CLI has no dependency on dashboard planning files. The browser presents these independent facts together. See [workspace semantics](workspace.md).
 
 The notebook and experiment files use revision or record comparisons under the same configuration lock as plans. The notebook loads explicitly. Experiments use a frozen design and a single collection per run. Repeat measurements receive new identities. Historical simulation reads validated receipts and balances from a single workspace generation, discarding results on concurrent modification. Proposed changes build disposable stores and call the selected engine for each replayed decision. Neither simulation nor experiment reports grant access to tools or models.
+
+## Version 0.2
+
+Daily issues, agent profiles, cost forecasts and deadline ordering are projections of the same locked native summaries and planning records. Replay uses detail records only after a reviewed task opens. The shared interface keeps native accounting and event replay identical on Blood and Rust. Lesson entries use the notebook's existing explicit write, replace and remove protocol. The optional reviewer shares the guide's bounded transport, with a separate fixed local alias, validation schema and cancellation slot. See [the workflow guide](v02.md).
+
+## Incremental dashboard refresh
+
+Automatic polls and refreshes after writes can opt in with `incremental: true` and `ifCurrent`. A manual refresh always requests a complete snapshot. The adapter retains a single in-memory display generation. It checks both filesystem fingerprints, validates the settings and re-reads the plan as before. A native file change triggers a complete native summary under the existing lock. It then compares the projected rows, including work status, sibling funding and redacted history, with that generation. The transport can send only changed tasks. The native read still covers the whole store.
+
+A delta contains `deltaFrom`, the full ordered `taskOrder`, changed `tasks` and all current workspace metadata. A missing generation, incomplete store, damaged plan or change to every task returns a full response. A stale browser response cannot replace a newer request. The client reconstructs membership before validating every inbox row against its task. A failed merge blocks actions and invalidates the local marker. The next refresh asks for a full snapshot. The display generation is never used for authorizing actions. See [measurements](v022.md).
+
+## Review sessions and cost breakdowns
+
+The shared adapter owns the [0.3 review workflow](v03.md). Session lookup, task snapshot validation and assigning an attempt happen under the adapter lock. Network I/O occurs after releasing it. The cancellable job exists before that release. Completion takes the lock again and checks session identity, attempt identity and pinned task inputs. Changing the proposal or closing its guide requests session disposal. Each attempt records its own status. A model response can populate ratings or add a counterexample, with no native write path. Manual comparisons convert UTF-16 browser selections to Unicode code point offsets, then validate both passages against the original text on the server.
+
+Handoff costs come from replayed request events. The display groups net settlements, losses and open holds by operator-selected purpose and compares the totals against the native projection. Shared budgets use all members. A discrepancy suppresses the breakdown. The display never reserves, settles or refunds money. Labels exist only while viewing a breakdown.
+
+## Version 0.3.1
+
+For compact native summaries at least 256 KiB long, the adapter keeps the previous serialized task rows and their decoded objects in process memory. Each candidate must match the exact task JSON at the same position, including nested values. An edit or reorder triggers normal decoding there. It parses the outer object and inbox on each new summary, checks separators and duplicate keys, and falls back to full decoding for unfamiliar layouts. Treat decoded rows as immutable. A projection adds display information to a separate dictionary. This trades memory for less repeated parsing and does not change the native lock, replay, funding or proof rules.
+
+First reviews use an ordered map of up to 64 numbered passages. Concatenation in insertion order recovers the original proposal, including whitespace. The model selects a passage ID or zero. Center derives a single focus from the requirement or asks the model to select from its parts when several are available. A compound requirement cannot get an automatic positive. A passage over 160 characters is withheld instead of shortened. The independent challenge still takes the original string with one requirement and validates two distinct excerpts. See the [comparison and limitations](v031.md).

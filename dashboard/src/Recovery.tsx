@@ -14,6 +14,80 @@ type Health = {
   copies: string[]
   issues: string[]
 }
+const statusLabels = {
+  conflicting: 'Conflicting history',
+  missing: 'Missing from workspace',
+  funding: 'Funding changed',
+  advanced: 'Advanced',
+  unverified: 'More events · unverified',
+  added: 'Only in workspace',
+  unchanged: 'Unchanged',
+}
+type Difference = {
+  name: string
+  status: keyof typeof statusLabels
+  financial?: boolean
+  shared?: boolean
+  before?: string
+  after?: string
+}
+type Preview = { ledgerChanged: boolean; rows: Difference[] }
+
+function RecoveryPreview({ preview, source }: { preview: Preview; source: 'Backup' | 'Checkpoint' }) {
+  const { rows, ledgerChanged } = preview
+  const changed = rows.filter((row) => row.status !== 'unchanged')
+  const [filter, select] = useState(changed.length ? 'changes' : 'unchanged')
+  const counts = new Map<string, number>()
+  for (const row of rows) counts.set(row.status, (counts.get(row.status) ?? 0) + 1)
+  const financial = changed.filter((r) => r.financial)
+  const shown = filter === 'changes' ? changed : filter === 'balances' ? financial :
+    rows.filter((row) => row.status === filter)
+  return (
+    <section className="recoveryPreview" aria-label={source + ' comparison'}>
+      <h3>Review before switching workspaces</h3>
+      {(ledgerChanged || financial.length > 0) && (
+        <p className="difference">
+          {ledgerChanged && 'Shared budget records changed. '}
+          Check commitments against your own records before approving any costs.
+        </p>
+      )}
+      {rows.length > 0 && (
+        <>
+          <Field name="Show tasks">
+            <select value={filter} onChange={(e) => select(e.target.value)}>
+              <option value="changes">All changes ({changed.length})</option>
+              <option value="balances">Check balances ({financial.length})</option>
+              {Object.entries(statusLabels).map(([key, label]) => (
+                <option key={key} value={key}>{label} ({counts.get(key) || 0})</option>
+              ))}
+            </select>
+          </Field>
+          <small>
+            {changed.length} changed · {rows.length - changed.length} unchanged · shared commitments first
+          </small>
+          {source === 'Checkpoint' && counts.has('unverified') && (
+            <small>A checkpoint cannot confirm that earlier events are still intact.</small>
+          )}
+          {source === 'Backup' && counts.has('advanced') && (
+            <small>Advanced means all saved events and original terms still match.</small>
+          )}
+          {!shown.length && <p>No tasks in this group.</p>}
+          <Rows identity={filter} items={shown}>
+            {(row) => (
+              <article key={row.name}>
+                <b>{row.name} · {statusLabels[row.status]}</b>
+                {row.before && <small>{source} · {row.before}</small>}
+                {row.after && <small>Workspace · {row.after}</small>}
+              </article>
+            )}
+          </Rows>
+        </>
+      )}
+      <small>Compare again after edits. Restoring creates a separate copy and never merges histories.</small>
+    </section>
+  )
+}
+
 type Result = {
   id: string
   path: string
@@ -21,6 +95,7 @@ type Result = {
   size: number
   issues: string[]
   changes?: string[]
+  preview?: Preview | null
 }
 type Action = 'backup' | 'verify' | 'restore'
 const stamp = (id: string) => {
@@ -53,6 +128,7 @@ type Comparison = {
   captured: string
   checked: string
   changes: string[]
+  preview?: Preview
 }
 
 export function Recovery() {
@@ -84,8 +160,8 @@ export function Recovery() {
         link.click()
         setTimeout(() => URL.revokeObjectURL(link.href), 1000)
       } else if (action === 'compare') {
-        if (!file || !file.size || file.size > 1024 * 1024)
-          throw Error('Choose a Center checkpoint up to 1 MiB.')
+        if (!file || !file.size || file.size > 6 * 1024 * 1024)
+          throw Error('Choose a Center checkpoint up to 6 MiB.')
         const checkpoint = await file.text()
         if (
           checkpoint.length !== file.size ||
@@ -279,15 +355,14 @@ export function Recovery() {
             {done.issues.map((issue, i) => (
               <p key={i}>{issue}</p>
             ))}
+            {done.preview && <RecoveryPreview preview={done.preview} source="Backup" />}
             {done.changes && (
               <details open={!!done.changes.length}>
                 <summary>Compare with active workspace · {done.changes.length} differences</summary>
                 <small>
                   Task histories, shared budgets and dashboard files at verification time
                 </small>
-                {done.changes.map((line, i) => (
-                  <p key={i}>{line}</p>
-                ))}
+                <Rows items={done.changes}>{(line) => <p key={line}>{line}</p>}</Rows>
               </details>
             )}
             <code>{done.path}</code>
@@ -351,6 +426,9 @@ export function Recovery() {
               <small>
                 Workspace · {comparison.checked} · {taskCount(comparison.current)}
               </small>
+              {comparison.preview && (
+                <RecoveryPreview preview={comparison.preview} source="Checkpoint" />
+              )}
               <Rows items={comparison.changes}>{(change) => <p key={change}>{change}</p>}</Rows>
               <small>
                 Check later charges against independent records. Compare again after any edits.

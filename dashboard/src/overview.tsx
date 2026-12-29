@@ -1,4 +1,5 @@
-import { actual, pool } from './core'
+import { ProfilePanel } from './Insight'
+import { actual, pool, checkProblems } from './core'
 import { useMemo, useState } from 'react'
 import {
   ArrowUpRight,
@@ -399,28 +400,7 @@ export function missingChecks(tasks: Task[]) {
     t.verify.criteria.some((c) => ['missing', 'reported', 'legacy_report'].includes(c.status)),
   )
 }
-export function checkProblems(tasks: Task[]) {
-  return tasks.filter(
-    (t) =>
-      (t.verify.shipment === 'shipped' && t.verify.readiness !== 'verified') ||
-      t.verify.observations.some((s) => / (review_support|critical_review)$/.test(s)) ||
-      t.verify.objections.some((o) => !o.resolution) ||
-      t.verify.criteria.some((c) =>
-        [
-          'failed',
-          'reported_fail',
-          'legacy_fail',
-          'conflict',
-          'corrected',
-          'ambiguous_quote',
-          'missing_quote',
-          'stale_source',
-          'stale_artifact',
-        ].includes(c.status),
-      ),
-  )
-}
-
+export { checkProblems } from './core'
 function Attention() {
   const { data, go, taskName } = useCenter()
   const [selected, choose] = useState('')
@@ -495,6 +475,13 @@ function Attention() {
 }
 
 export function Overview() {
+  const [charts, showCharts] = useState(() => {
+    try {
+      return localStorage.getItem('center-charts') !== 'hidden'
+    } catch {
+      return true
+    }
+  })
   const { data, go, open } = useCenter(),
     tasks = activeTasks(data.tasks),
     packs = agents(tasks),
@@ -627,9 +614,28 @@ export function Overview() {
         </details>
       )}
       <PlanAlerts />
+      <div className="actions">
+        <button
+          className="link"
+          aria-expanded={charts}
+          onClick={() => {
+            showCharts(!charts)
+            try {
+              localStorage.setItem('center-charts', charts ? 'hidden' : 'shown')
+            } catch {
+              /* Session only */
+            }
+          }}
+        >
+          {charts ? 'Hide charts' : 'Show charts'}
+        </button>
+        <button className="link" onClick={() => go('Today')}>
+          Daily briefing <ArrowRight />
+        </button>
+      </div>
       <div className="mainGrid">
-        <SpendChart />
-        <Ring />
+        {charts && <SpendChart />}
+        {charts && <Ring />}
         <section className="panel taskbox">
           <div className="panelHead">
             <h2>Active tasks</h2>
@@ -752,6 +758,10 @@ export function Analytics() {
   ]
   return (
     <>
+      <section className="panel workStack briefing">
+        <h2>Agent performance</h2>
+        <ProfilePanel />
+      </section>
       <div className="between checkpoint">
         <label>
           Shipped tasks using
