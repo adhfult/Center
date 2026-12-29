@@ -1,0 +1,181 @@
+"""Exercise the actual loopback protocol and both CLIs in disposable stores."""
+import http.client
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from server import Center, Dashboard, FILES, HERE, MAX_BODY, ROUTES, U64
+
+
+EXAMPLES = HERE.parent / "examples"
+
+
+class API(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.store = self.root / "tasks"
+        self.server = Dashboard(Center(self.store), 0)
+        self.addCleanup(self.server.server_close)
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
+        self.thread.start()
+        self.addCleanup(self.thread.join, 2)
+        self.addCleanup(self.server.shutdown)
+        self.spec = json.loads((EXAMPLES / "task.json").read_bytes())
+        self.pack = json.loads((EXAMPLES / "skill.json").read_bytes())
+
+    def send(self, data, status=200, headers=None, path="/api", method="POST"):
+        h = {"Origin": self.server.origin, "Content-Type": "application/json", "X-Center": "1",
+             "X-Center-Instance": self.server.instance}
+        h.update(headers or {})
+        body = data if isinstance(data, str) else json.dumps(data)
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=10)
+        try:
+            conn.request(method, path, body, h)
+            response = conn.getresponse()
+            result = response.read()
+            self.assertEqual(response.status, status, result[:300])
+            self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
+            self.assertIn("frame-ancestors 'none'", response.getheader("Content-Security-Policy"))
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            if method == "GET" and status == 200:
+                return result, response.getheader("Content-Type")
+            value = json.loads(result)
+            if status != 200:
+                self.assertTrue(value["error"])
+            return value
+        finally:
+            conn.close()
+
+    def state(self):
+        return self.send(dict(op="state"))
+
+    def create(self):
+        self.send(dict(op="new", spec=self.spec, skills=[self.pack]))
+
+    def event(self, verb, *args, status=200, **overrides):
+        t = self.state()["tasks"][0]
+        rev = len(t["history"])
+        event = dict(op="event", id=t["spec"]["id"], verb=verb, revision=rev,
+                     balance=t["available"], key=f"test-{rev}", args=list(args))
+        event.update(overrides)
+        return self.send(event, status)
+
+    def test_loopback_only(self):
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+        for headers in [{"Host": "other.test"}, {"Origin": "null"},
+                        {"Origin": "https://example.com"}, {"X-Center": "0"}]:
+            self.send(dict(op="new", spec=self.spec, skills=[self.pack]), 403, headers)
+        self.assertEqual(self.state()["tasks"], [])
+        self.send({}, 415, {"Content-Type": "text/plain"})
+        self.send('{"op":"state","op":"state"}', 400)
+        self.send("{", 400)
+        self.send("", 413, {"Content-Length": str(MAX_BODY + 1)})
+        self.send({"op": "restore", "id": "brief"}, 400)
+        self.send({"op": "state"}, 404, path="/other")
+
+    def test_previous_launch_cannot_write(self):
+        with Dashboard(Center(self.root / "other"), 0) as previous:
+            old = previous.instance
+        body, _ = self.send("", method="GET", path="/")
+        self.assertIn(self.server.instance.encode(), body)
+        self.assertNotIn(old.encode(), body)
+        self.send(dict(op="new", spec=self.spec, skills=[self.pack]), 409,
+                  {"X-Center-Instance": old})
+        self.assertEqual(self.state()["tasks"], [])
+
+    def test_static_allowlist(self):
+        folder = self.root / "public"
+        folder.mkdir()
+        (folder / "a.woff2").write_bytes(b"font")
+        (folder / "b.js").symlink_to(EXAMPLES / "task.json")
+        with patch("server.HERE", self.root):
+            self.assertEqual(self.send("", method="GET", path="/a.woff2"), (b"font", "font/woff2"))
+            for path in ["/../server.py", "/b.js", "/data.json", "/%2e%2e/file.js", "/api"]:
+                self.send("", 404, method="GET", path=path)
+
+    def test_configuration_and_exact_amounts(self):
+        self.pack["cost_estimate_cents"] = "0"
+        self.spec["budget_cents"] = str(U64)
+        self.create()
+        routes = {**ROUTES, "local": "updated-local"}
+        for backend in ("rust", "blood"):
+            self.server.center = Center(self.store, backend)
+            self.send(dict(op="routes", routes=routes))
+            self.send(dict(op="savePack", pack=self.pack))
+            self.send(dict(op="savePack", pack={**self.pack, "name": "../escape"}), 400)
+            self.send(dict(op="savePack", pack={**self.pack, "tools": []}), 409)
+            self.send(dict(op="routes", routes=dict(routes, local="")), 409)
+            state = self.state()
+            self.assertEqual(state["backend"], backend)
+            self.assertEqual(state["routes"], routes)
+            self.assertEqual(state["packs"], [self.pack])
+            self.assertEqual(state["tasks"][0]["spec"], self.spec)
+            self.assertEqual(state["tasks"][0]["available"], str(U64))
+        self.assertEqual((self.store / ".dashboard").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.store / ".dashboard/routes.json").stat().st_mode & 0o777, 0o600)
+        self.send(dict(op="new", spec=dict(self.spec, id="n", budget_cents=str(U64 + 1)),
+                       skills=[self.pack]), 400)
+
+    def test_decisions(self):
+        self.create()
+        target = f"$(touch {self.root}/unexpected)"
+        args = ["briefing", "coding", "draft", "write", target, "70"]
+        preview = self.send(dict(op="preview", id="brief", args=args))
+        self.assertEqual(preview["current"]["rule"], "review_required")
+        self.assertEqual(self.state()["tasks"][0]["history"], [])
+        self.assertEqual(self.event("request", *args)["code"], 2)
+        self.assertEqual(self.state()["inbox"]["rows"][0]["ceiling_cents"], "70")
+        self.assertTrue(self.send(dict(op="explain", id="brief", event=1))["pending"])
+        self.event("approve", "1", "yes", revision=0, status=409)
+        self.event("approve", "1", "yes", balance="90", status=409)
+        receipt = self.event("approve", "1", "yes")
+        self.server.center = Center(self.store, "rust")
+        retry = dict(key="test-1", revision=1, balance="100")
+        self.assertEqual(receipt, self.event("approve", "1", "yes", **retry))
+        self.event("approve", "1", "different", **retry, status=409)
+        self.assertEqual(self.state()["tasks"][0]["held"], "70")
+        self.assertEqual(self.event("request", *args)["code"], 3)
+        self.event("settle", "1", "71", status=409)
+        self.event("settle", "1", "42")
+        self.assertEqual(self.state()["tasks"][0]["available"], "58")
+        self.assertFalse((self.root / "unexpected").exists())
+        for verb in ["shell", "backup", "handoff", "--op"]:
+            self.event(verb, "h", status=400)
+
+    def test_legacy_and_corrupt(self):
+        path = self.store / "brief.json"
+        path.write_bytes((EXAMPLES / "sample/state/brief.json").read_bytes())
+        (self.store / "broken.json").write_text("{}")
+        before = path.read_bytes()
+        state = self.state()
+        self.assertEqual(state["inbox"]["errors"], ["broken"])
+        self.assertEqual(state["tasks"][0]["version"], 1)
+        self.event("evidence", "file", "some", "text", status=409)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_refresh_and_packet(self):
+        self.create()
+        self.state()
+        # A CLI writer in another process can alter an envelope's free balance.
+        cli = Center(self.store, "rust")
+        cli.run("envelope", "projects", "25", "brief")
+        self.assertEqual(self.state()["tasks"][0]["available"], "25")
+        self.event("proof", "source", "interview", "Notes", "offline", "private", "TEST_PRIVATE")
+        self.event("proof", "quote", "1", "TEST_PRIVATE", "line 1")
+        self.event("proof", "check", "task.1", "2", "quote", "unique")
+        self.assertEqual(self.state()["tasks"][0]["verify"]["criteria"][0]["status"], "checked")
+        self.send(dict(op="packet", id="brief", profile="private", revision=2), 409)
+        for profile in ["private", "shareable"]:
+            packet = self.send(dict(op="packet", id="brief", profile=profile, since=1, revision=3))["files"]
+            self.assertEqual(set(packet), set(FILES))
+            self.assertEqual("TEST_PRIVATE" in "".join(packet.values()), profile == "private")
+        self.send(dict(op="packet", id="brief", profile="../../etc"), 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""Local-only dashboard. The chosen native Center CLI owns every task decision."""
+import argparse
+import contextlib
+import fcntl
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import subprocess
+import tempfile
+import threading
+from urllib.parse import urlsplit
+
+HERE = Path(__file__).resolve().parent
+BINARIES = {"blood": "center-blood", "rust": "center"}
+ROUTES = dict(triage="economy-classifier", coding="strong-coder",
+              red_team="independent-critic", local="local-instruct")
+EVENTS = frozenset("request approve reject settle evidence proof outcome resume stop observe "
+                   "incident resolve".split())
+FILES = ("SPEC.md", "EVIDENCE.md", "ACCEPTANCE.md")
+MAX_BODY = 256 * 1024
+MAX_STORE = 32 * 1024 * 1024
+U64 = 2**64 - 1
+
+
+class Problem(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def require(condition, message, status=400):
+    if not condition:
+        raise Problem(message, status)
+
+
+def identifier(value):
+    require(isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", value),
+            "Use 1–64 letters, digits, underscores or hyphens for IDs and names.")
+    return value
+
+
+def unsigned(value):
+    if isinstance(value, str) and re.fullmatch("[0-9]{1,20}", value):
+        value = int(value)
+    require(type(value) is int and 0 <= value <= U64, "Expected a nonnegative whole number.")
+    return value
+
+
+def arguments(data):
+    args = data.get("args")
+    require(isinstance(args, list) and len(args) <= 40 and all(
+        isinstance(s, str) and "\0" not in s and len(s.encode()) <= 8192 for s in args
+    ), "Supply at most 40 text fields, each up to 8,192 bytes.")
+    return args
+
+
+def unique(fields):
+    result = dict(fields)
+    require(len(result) == len(fields), "Duplicate JSON key.")
+    return result
+
+
+def safe_cents(value):
+    # JS numbers cannot represent the full unsigned integer range.
+    if isinstance(value, list):
+        return [safe_cents(v) for v in value]
+    if isinstance(value, dict):
+        return {k: str(v) if k.endswith("_cents") and type(v) is int else safe_cents(v)
+                for k, v in value.items()}
+    return value
+
+
+def pack_input(pack):
+    require(isinstance(pack, dict), "Supply a skill pack.")
+    identifier(pack.get("name"))
+    pack["cost_estimate_cents"] = unsigned(pack.get("cost_estimate_cents"))
+    if isinstance(pack.get("metadata"), dict):
+        meta = pack["metadata"]
+        meta["max_cost_cents"] = unsigned(meta.get("max_cost_cents"))
+    return pack
+
+
+def trusted_directory(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(stat.S_ISDIR(path.lstat().st_mode), "Use a real, private directory.", 409)
+
+
+@contextlib.contextmanager
+def config_lock(store, *, create=False):
+    # Only operator defaults live outside the CLI's store format. Never hold the
+    # lock while calling a native command, which acquires the same lock itself.
+    with os.fdopen(os.open(store / ".lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR,
+                           0o600), "rb+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        folder = store / ".dashboard"
+        if create:
+            trusted_directory(folder)
+        else:
+            require(not folder.is_symlink() and (not folder.exists() or folder.is_dir()),
+                    "Invalid dashboard directory.", 409)
+        yield folder
+
+
+def save_default(store, name, item):
+    with config_lock(store, create=True) as folder:
+        with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as f:
+            try:
+                json.dump(item, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+                os.replace(f.name, folder / name)
+                fd = os.open(folder, os.O_DIRECTORY | os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            finally:
+                Path(f.name).unlink(missing_ok=True)
+
+
+def defaults(store):
+    packs, routes = [], ROUTES
+    with config_lock(store) as folder:
+        for path in sorted(folder.glob("*.json")):
+            if path.name != "routes.json" and not path.name.startswith("pack-"):
+                continue
+            info = path.lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_size <= 2 * MAX_BODY,
+                    "Invalid dashboard configuration.", 409)
+            data = json.loads(path.read_bytes(), object_pairs_hook=unique)
+            if path.name == "routes.json":
+                require(isinstance(data, dict) and data.keys() == ROUTES.keys(),
+                        "Invalid saved routes.", 409)
+                routes = data
+            else:
+                packs.append(pack_input(data))
+    return packs, routes
+
+
+class Center:
+    def __init__(self, store, backend="blood", demo=False):
+        self.store = Path(store).absolute()
+        self.backend = backend
+        self.demo = demo
+        self.binary = HERE.parent / "target/release" / BINARIES[backend]
+        require(self.binary.is_file() and os.access(self.binary, os.X_OK),
+                f"Build {self.binary.name} before starting the dashboard.")
+        trusted_directory(self.store)
+        self.cached = {}
+        self.generation = None
+        self.serial = threading.Lock()
+
+    def run(self, *args, accept=(0,)):
+        try:
+            result = subprocess.run(
+                [self.binary, *args], stdin=subprocess.DEVNULL, capture_output=True,
+                timeout=8, text=True, encoding="utf-8",
+                env={"CENTER_DIR": str(self.store), "LC_ALL": "C.UTF-8"})
+        except subprocess.TimeoutExpired as exc:
+            raise Problem("Center timed out. Refresh and check the task before retrying.", 503) from exc
+        if result.returncode not in accept:
+            detail = result.stderr.removeprefix("center: ").strip()[:512]
+            if "v2 and a non-reserved" in detail:
+                detail = "Use a v2 task and a unique operation key. Migrate legacy tasks in the CLI."
+            raise Problem(detail or "Center could not process this operation. Refresh and retry.", 409)
+        return result.returncode, result.stdout
+
+    def query(self, *args, accept=(0,)):
+        _, text = self.run(*args, accept=accept)
+        return json.loads(text)
+
+    def fingerprint(self):
+        # Atomic file replacement changes the inode. Include every sibling and
+        # the group ledger because they affect the displayed available amount.
+        files = {}
+        size = 0
+        for path in self.store.iterdir():
+            if path.name == ".envelopes" or path.name.endswith(".json"):
+                st = path.lstat()
+                files[path.name] = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+                size += st.st_size
+        require(size <= MAX_STORE and len(files) <= 2001,
+                "This workspace exceeds the dashboard limit. Use the CLI for larger stores.", 413)
+        return files
+
+    def task_view(self, task):
+        data = self.query("inspect", task)
+        data["verify"] = self.query("verify", task, "--json")
+        # Parse only the native integer-cent header. Free cents include group limits.
+        _, costs = self.run("costs", task)
+        match = re.match(r"cap \d+c settled (\d+)c held (\d+)c pending \d+c available (\d+)c ", costs)
+        require(match, "Unexpected cost report. Check your Center version.", 502)
+        data["spent"], data["held"], data["available"] = match.groups()
+        return data
+
+    def state(self):
+        # Each native read has its own lock. If an external writer slips between
+        # commands retry the projection. Mutations always have native preconditions.
+        for attempt in range(3):
+            try:
+                before = self.fingerprint()
+                inbox = self.query("inbox", "--json", accept=(0, 1))
+                tasks = {}
+                same_store = self.generation == before
+                for filename in sorted(before):
+                    if filename == ".envelopes" or filename[:-5] in inbox["errors"]:
+                        continue
+                    task = identifier(filename[:-5])
+                    unchanged = same_store or (
+                        self.generation is not None and ".envelopes" not in self.generation
+                        and ".envelopes" not in before
+                        and self.generation.get(filename) == before[filename])
+                    if unchanged and task in self.cached:
+                        tasks[task] = self.cached[task]
+                    else:
+                        tasks[task] = self.task_view(task)
+                packs, routes = defaults(self.store)
+                if before != self.fingerprint():
+                    continue
+                self.cached, self.generation = tasks, before
+                return dict(backend=self.backend, demo=self.demo, tasks=list(tasks.values()),
+                            inbox=inbox, packs=packs, routes=routes)
+            except (FileNotFoundError, BlockingIOError):
+                continue
+        raise Problem("Workspace changed during refresh. Try again.", 409)
+
+    def intake(self, op, data):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            if op == "savePack":
+                pack = pack_input(data.get("pack"))
+                path = base / "skill.json"
+                path.write_text(json.dumps(pack))
+                self.run("pack", "diff", path, path)
+                save_default(self.store, f"pack-{pack['name']}.json", pack)
+                return {}
+            if op == "routes":
+                routes = data.get("routes")
+                require(isinstance(routes, dict) and routes.keys() == ROUTES.keys(),
+                        "Supply all four route labels.")
+                # Validate labels with the CLI without creating a task.
+                spec = dict(id="draft", goal="Validate default routes", constraints=[],
+                            budget_cents=0, allowed_tools={}, approval_gates=[],
+                            acceptance=["Check route labels"], routes=routes)
+                skills = [dict(name="draft", purpose="Validate", tools=["notes"],
+                               permissions=["read"], tests=["Review"], inputs=[], outputs=[],
+                               cost_estimate_cents=0)]
+            else:
+                spec, skills = data.get("spec"), data.get("skills")
+                require(isinstance(spec, dict) and isinstance(skills, list) and 1 <= len(skills) <= 64,
+                        "Provide a task and one to 64 skill packs.")
+                spec["budget_cents"] = unsigned(spec.get("budget_cents"))
+            task = base / "task.json"
+            task.write_text(json.dumps(spec))
+            paths = []
+            for i, skill in enumerate(skills):
+                path = base / f"skill-{i}.json"
+                path.write_text(json.dumps(pack_input(skill)))
+                paths.append(path)
+            if op == "new":
+                self.run("new", task, *paths)
+            else:
+                self.run("validate", task, *paths)
+                save_default(self.store, "routes.json", routes)
+            return {}
+
+    def dispatch(self, data):
+        require(isinstance(data, dict), "Expected a JSON object.")
+        op = data.get("op")
+        if op == "state":
+            return self.state()
+        if op in ("new", "savePack", "routes"):
+            return self.intake(op, data)
+        task = identifier(data.get("id"))
+        if op == "event":
+            verb = data.get("verb")
+            require(isinstance(verb, str) and verb in EVENTS, "Unsupported task event.")
+            code, text = self.run("--at", str(unsigned(data.get("revision"))),
+                                  "--balance", str(unsigned(data.get("balance"))),
+                                  "--op", identifier(data.get("key")), verb, task,
+                                  *arguments(data), accept=(0, 2, 3))
+            return {"code": code, "text": text.strip()}
+        if op == "preview":
+            return self.query("preview", task, *arguments(data), "--json")
+        if op == "explain":
+            return self.query("explain", task, str(unsigned(data.get("event"))), "--json")
+        if op == "packet":
+            profile = data.get("profile")
+            require(profile in ("shareable", "private"), "Select a handoff profile.")
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "packet"
+                self.run("handoff", task, path, f"--{profile}", "--since",
+                         str(unsigned(data.get("since", 0))))
+                files = {name: (path / name).read_text() for name in FILES}
+                revision = unsigned(data.get("revision"))
+                header = f"# Handoff\n\nPurpose: operator handoff | revision #{revision} | {profile}\n"
+                require(files["SPEC.md"].startswith(header),
+                        "Task revision changed. Refresh before exporting.", 409)
+                return {"files": files}
+        raise Problem("Unsupported operation.")
+
+
+TYPES = {
+    ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".woff": "font/woff",
+    ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
+    ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+}
+
+
+class Dashboard(ThreadingHTTPServer):
+    def __init__(self, center, port):
+        self.center = center
+        self.workers = threading.BoundedSemaphore(16)
+        super().__init__(("127.0.0.1", port), Handler)
+        self.host = "127.0.0.1:" + str(self.server_port)
+        self.origin = "http://" + self.host
+        # This public marker binds an open page to this particular server run.
+        # It is not authentication for other local users.
+        self.instance = secrets.token_hex(16)
+
+    def process_request(self, request, address):
+        if not self.workers.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        request.settimeout(10)
+        super().process_request(request, address)
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.workers.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Center"
+
+    def log_message(self, *_):
+        pass  # Never log task content or URL arguments.
+
+    def response(self, status, body, content_type="application/json; charset=utf-8"):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; "
+                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def check_host(self):
+        require(self.headers.get_all("Host") == [self.server.host], "Open the local dashboard URL.", 403)
+
+    def send_error(self, code, message=None, explain=None):
+        self.response(code, b'{"error":"Invalid request."}')
+
+    def do_GET(self):
+        try:
+            self.check_host()
+            path = urlsplit(self.path)
+            require(not path.scheme and not path.netloc, "Invalid URL.", 400)
+            name = path.path[1:] or "index.html"
+            base = HERE / "public"
+            file = base / name
+            require(file.suffix in TYPES and re.fullmatch(r"(?:assets/)*[\w-][\w.-]*", name)
+                    and file.resolve() == file and file.is_file(), "File not found.", 404)
+            body = file.read_bytes()
+            if name == "index.html":
+                body = body.replace(b"__CENTER_INSTANCE__", self.server.instance.encode())
+            self.response(200, body, TYPES[file.suffix])
+        except Problem as problem:
+            self.send_error(problem.status)
+        except (ValueError, RuntimeError, OSError):
+            self.send_error(404)
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        try:
+            self.check_host()
+            require(self.path == "/api", "Unknown endpoint.", 404)
+            require(self.headers.get_all("Origin") == [self.server.origin]
+                    and self.headers.get_all("X-Center") == ["1"], "Use this dashboard's origin.", 403)
+            require(self.headers.get_all("X-Center-Instance") == [self.server.instance],
+                    "Center restarted. Reload this page and verify the workspace before continuing.", 409)
+            require(self.headers.get_content_type() == "application/json", "Expected JSON.", 415)
+            lengths = self.headers.get_all("Content-Length", [])
+            require(not self.headers.get_all("Transfer-Encoding") and len(lengths) == 1
+                    and re.fullmatch("[0-9]{1,9}", lengths[0]), "Invalid body length.")
+            size = int(lengths[0])
+            require(0 < size <= MAX_BODY, "Request body must fit within 256 KiB.", 413)
+            body = self.rfile.read(size)
+            require(len(body) == size, "Incomplete request.")
+            data = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
+            center = self.server.center
+            with center.serial:
+                result = center.dispatch(data)
+            self.response(200, json.dumps(safe_cents(result), allow_nan=False).encode())
+        except Problem as problem:
+            self.response(problem.status, json.dumps({"error": str(problem)}).encode())
+        except (ValueError, RecursionError):
+            self.response(400, b'{"error":"Invalid JSON or unsupported text. Check the submitted fields."}')
+        except BlockingIOError:
+            self.response(409, b'{"error":"Another writer is busy. Refresh and retry."}')
+        except OSError:
+            self.response(503, b'{"error":"Local storage error. Check the store and refresh before retrying."}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=BINARIES, default="blood")
+    parser.add_argument("--port", type=int, default=4317)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--store", type=Path)
+    source.add_argument("--demo", action="store_true", help="Use a disposable sample store")
+    args = parser.parse_args()
+    if not 0 <= args.port < 65536:
+        parser.error("Choose a port from 0 to 65535.")
+    os.umask(0o077)
+    if not all((HERE / "public" / name).is_file() for name in
+               ("index.html", "app.js", "app.css", "dm-sans.woff2")):
+        parser.error("Build the UI with npm ci --prefix dashboard && npm run build --prefix dashboard")
+    try:
+        with contextlib.ExitStack() as stack:
+            if args.demo:
+                from demo import ROUTES as demo_routes, seed
+                store = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="center-demo-")))
+            else:
+                store = args.store or Path(os.environ.get("CENTER_DIR", ".center"))
+            center = Center(store, args.backend, args.demo)
+            if args.demo:
+                seed(store, center.binary)
+                save_default(store, "routes.json", demo_routes)
+            server = stack.enter_context(Dashboard(center, args.port))
+            mode = "disposable demo" if args.demo else "local store"
+            print(f"Center at {server.origin}  ({args.backend}, {mode})", flush=True)
+            server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    except (Problem, OSError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()
