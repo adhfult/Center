@@ -190,3 +190,7 @@ cannot authorize work, grant permissions or be imported as an approval.
 
 Run `python3 tests/proof.py PATH_TO_BLOOD_CLI PATH_TO_RUST_CLI` to test both
 writers and compare preview and exported bytes on synthetic histories.
+
+## Follow-up after shipment
+
+A shipment is a recorded outcome. If an operator withdraws a passing check or a newer revision invalidates it, the native inbox asks for review. A later manual report or waiver cannot silently remove the need to recheck a lost machine result. A passing replacement and resolved disputes clear the alert. Use `packet ID --preview --shareable --since N` to compare technical readiness and outcome against a replay at event N. Disputes, withdrawals, failures and resolutions appear even when they occurred between two identical final check states.

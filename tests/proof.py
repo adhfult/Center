@@ -402,6 +402,20 @@ def problems(root, writers):
         assert "Problem #9 skill.1.1 on #4 from failure #7 [resolved by #15]" in packet
         assert "skill.1.1 checked #5 -> checked #16" in packet
         assert (PRIVATE in packet) == (profile == "--private")
+        assert "#9 Dispute opened on skill.1.1" in packet and "#15 Problem #9 resolved" in packet
+    proof("correct", "16", PRIVATE)
+    for binary in BINS:
+        rows = json.loads(call(binary, "inbox", "--json"))["rows"]
+        assert [r["need"] for r in rows] == ["failed"], rows
+    packet = both("packet", "brief", "--preview", "--shareable", "--since", "18")
+    assert "Readiness verified -> blocked" in packet and "Check #16 withdrawn" in packet
+    assert PRIVATE not in packet
+    proof("check", "skill.1.1", "14", "max_words", "49")
+    verify([])
+    proof("waive", "skill.1.1", "14", PRIVATE)
+    for binary in BINS:
+        rows = json.loads(call(binary, "inbox", "--json"))["rows"]
+        assert [r["need"] for r in rows] == ["failed"], rows
     saved = json.loads(path.read_text())
     saved["history"][14]["action"]["args"][0] = "10"
     path.write_text(json.dumps(saved))

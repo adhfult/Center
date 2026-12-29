@@ -622,13 +622,21 @@ pub fn counts(t: &Task) -> (usize, usize) {
         .iter()
         .any(|e| matches!(&e.action, Op::Outcome(o) if o.status == Status::Shipped));
     for item in items(t) {
-        let status = row(t, &states, item).status;
+        let current = row(t, &states, item);
+        let status = current.status;
         // Each unlinked failure was counted once above, even if multiple
         // criteria happen to share its label.
         if status == "legacy_fail" {
             continue;
         }
-        if failure(status) || (shipped && status.starts_with("stale_")) {
+        // A withdrawal may reveal a prior manual report or waiver. It does
+        // not replace a machine result, even when the row no longer says corrected.
+        let recheck = shipped && status != "checked" && (status.starts_with("stale_")
+            || status == "corrected" || t.history.iter().any(|entry| {
+                matches!(&entry.action, Op::Record {kind,args}
+                    if kind == "proof_check" && args[0] == current.criterion && args[2] != "reported")
+            }));
+        if failure(status) || recheck {
             failed += 1;
         } else if status != "checked" {
             missing += 1;
@@ -963,11 +971,41 @@ fn packet(t: &Task, s: &State, a: &[String], r: &Review, states: &[&str]) -> Res
     }
     let mut acceptance = format!("# Acceptance\n\n{header}{}", summary(r, private));
     if since > 0 {
-        let old = states_at(t, since);
+        let mut prefix = t.clone();
+        prefix.history.truncate(since);
+        let old = review(&prefix, &prefix.replay()?, &states_at(&prefix, since));
         writeln!(acceptance, "\n## Check changes since #{since}\n").unwrap();
-        let mut changed = false;
-        for (item, now) in items(t).into_iter().zip(&r.criteria) {
-            let prior = row(t, &old, item);
+        let mut changed = old.readiness != r.readiness || old.shipment != r.shipment;
+        if changed {
+            writeln!(
+                acceptance,
+                "    Readiness {} -> {} | outcome {} -> {}",
+                old.readiness, r.readiness, old.shipment, r.shipment
+            )
+            .unwrap();
+        }
+        // Report both events even when an issue was raised and resolved between reviews.
+        for (i, e) in t.history.iter().enumerate().skip(since) {
+            let note = match &e.action {
+                Op::Record { kind, args } if kind == "proof_flag" => {
+                    format!("Dispute opened on {}", args[0])
+                }
+                Op::Record { kind, args } if kind == "proof_resolve_flag" => {
+                    format!("Problem #{} resolved", args[0])
+                }
+                Op::Record { kind, args } if kind == "proof_correct" => {
+                    format!("Check #{} withdrawn", args[0])
+                }
+                Op::Evidence {
+                    kind: Kind::TestFail,
+                    ..
+                } => "Failure reported".to_owned(),
+                _ => continue,
+            };
+            changed = true;
+            writeln!(acceptance, "    #{} {note}", i + 1).unwrap();
+        }
+        for (prior, now) in old.criteria.iter().zip(&r.criteria) {
             if (prior.status, &prior.event, &prior.conflict)
                 != (now.status, &now.event, &now.conflict)
             {

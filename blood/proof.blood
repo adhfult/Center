@@ -441,7 +441,16 @@ pub fn proof_counts(t: Task) -> (u64,u64) {
         let row = proof_row(t,states,item)
         // The unlinked report was counted once above, even for duplicate labels.
         if row.status == "legacy_fail" { continue }
-        if proof_failure(row.status) || (shipped && std.text.starts_with(row.status,"stale_")) { failed = failed + 1 }
+        let recheck = false
+        if shipped && row.status != "checked" {
+            recheck = std.text.starts_with(row.status,"stale_") || row.status == "corrected"
+            for e in t.history {
+                if e.action is .Record {kind: "proof_check", args} {
+                    if args[0] == row.criterion && args[2] != "reported" { recheck = true }
+                }
+            }
+        }
+        if proof_failure(row.status) || recheck { failed = failed + 1 }
         else if row.status != "checked" { missing = missing + 1 }
     }
     (missing,failed)
@@ -637,12 +646,28 @@ priv fn proof_packet(t: Task, s: State, a: Vec<str>, r: ProofReview, states: Vec
     }
     let acceptance = "# Acceptance\n\n$header${proof_summary(r,private)}"
     if since > 0 {
-        let old = proof_states_at(t,since)
-        let items = proof_items(t)
+        let prefix = t.clone()
+        prefix.history = t.history.slice(0,since)
+        let old = proof_review(prefix,replay(prefix)?,proof_states(prefix))
         acceptance.push("\n## Check changes since #$since\n\n")
-        let changed = false
-        for k in 0..items.len() {
-            let prior = proof_row(t,old,items[k])
+        let changed = old.readiness != r.readiness || old.shipment != r.shipment
+        if changed {
+            acceptance.push("    Readiness ${old.readiness} -> ${r.readiness} | outcome ${old.shipment} -> ${r.shipment}\n")
+        }
+        for j in since..t.history.len() {
+            let note = ""
+            if t.history[j].action is .Record {kind,args} {
+                if kind == "proof_flag" { note = "Dispute opened on ${args[0]}" }
+                else if kind == "proof_resolve_flag" { note = "Problem #${args[0]} resolved" }
+                else if kind == "proof_correct" { note = "Check #${args[0]} withdrawn" }
+            } else if t.history[j].action is .Evidence {kind: "test_fail", ..} { note = "Failure reported" }
+            if note != "" {
+                changed = true
+                acceptance.push("    #${j+1} $note\n")
+            }
+        }
+        for k in 0..old.criteria.len() {
+            let prior = old.criteria[k].clone()
             let now = r.criteria[k].clone()
             if prior.status != now.status || prior.event != now.event || prior.conflict != now.conflict {
                 changed = true
