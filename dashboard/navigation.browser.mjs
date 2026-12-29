@@ -11,8 +11,13 @@ process.chdir(import.meta.dirname)
 const backend = process.argv[2]
 const round = Number(process.env.CENTER_STRESS_ROUND || 0)
 assert([0, 1, 2].includes(round))
-const baseline = round || process.env.CENTER_COMPARE_ACTIVITY === '1' ? '5b29865' : 'cda3173'
-const compareActivity = baseline === '5b29865'
+const qualify = process.env.CENTER_QUALIFY === '1'
+const refreshOnly = process.env.CENTER_MEASURE_REFRESH === '1'
+assert(!qualify || round, 'Qualification requires eight workers in round 1 or 2')
+assert(!refreshOnly || !round, 'Measure refresh separately from navigation')
+const compareActivity =
+  refreshOnly || qualify || !!round || process.env.CENTER_COMPARE_ACTIVITY === '1'
+const baseline = qualify || refreshOnly ? 'e99402f' : compareActivity ? '5b29865' : 'cda3173'
 const first = Number(process.argv[3] ?? 0)
 const end = Number(process.argv[4] ?? 10)
 assert(['blood', 'rust'].includes(backend))
@@ -85,7 +90,9 @@ try {
     // Alternate trusted local builds on one tab and unchanged store. Both timers
     // refer to the same real activation. There is no API stub or mocked clock.
     const previous = await json(
-      '../comparison/results/' + (compareActivity ? 'navigation' : 'software') + '.json',
+      '../comparison/results/' +
+        (qualify || refreshOnly ? 'activity-1' : compareActivity ? 'navigation' : 'software') +
+        '.json',
     )
     let version
     const hashes = {}
@@ -112,7 +119,14 @@ try {
       )
     }
     console.log(
-      JSON.stringify({ backend, hashes, chrome: browser.version(), round, compareActivity }),
+      JSON.stringify({
+        backend,
+        hashes,
+        chrome: browser.version(),
+        round,
+        compareActivity,
+        qualify,
+      }),
     )
     const cdp = await page.context().newCDPSession(page)
     await cdp.send('Performance.enable', { timeDomain: 'threadTicks' })
@@ -185,6 +199,41 @@ try {
           await page.getByLabel('Follow task').selectOption('east')
           assert.equal(await page.locator('.inspector option').count(), 500)
           await page.getByRole('button', { name: 'Full task history' }).waitFor()
+        }
+        if (refreshOnly) {
+          // Isolate unchanged refresh with both views warm. This diagnostic
+          // has a separate output format and cannot qualify as navigation.
+          await page.getByRole('link', { name: 'Overview', exact: true }).click()
+          await page.locator('.workNode').first().waitFor({ state: 'hidden' })
+          await page.getByRole('link', { name: 'Projects', exact: true }).click()
+          await page.locator('.workNode').nth(23).waitFor()
+          const refresh = []
+          for (let i = 0; i <= 10; i++) {
+            const response = page.waitForResponse(
+              (r) =>
+                r.url() === origin + '/api' &&
+                r.request().postDataJSON()?.op === 'state' &&
+                !!r.request().postDataJSON()?.ifCurrent,
+            )
+            const a = await metrics()
+            await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+            assert.deepEqual(await (await response).json(), { unchanged: true })
+            await page.evaluate(
+              () =>
+                new Promise((done) =>
+                  requestAnimationFrame(() => requestAnimationFrame(() => done())),
+                ),
+            )
+            const b = await metrics()
+            if (i)
+              refresh.push(
+                ['ThreadTime', 'ScriptDuration'].map((k) => +((b[k] - a[k]) * 1000).toFixed(2)),
+              )
+          }
+          assert.equal(await page.locator('.workNode:visible').count(), 24)
+          assert.deepEqual(errors, [])
+          console.log(JSON.stringify({ backend, block, version, activity, refresh }))
+          continue
         }
         const before = await stats()
         const observations = []

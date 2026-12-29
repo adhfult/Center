@@ -35,10 +35,14 @@ def summarize(logs):
     if len(blocks) != 40 or len({row["cpus"] for row in blocks.values()}) != 1:
         raise ValueError("Need 40 complete blocks with the same CPU affinity")
     round_id = header.get("round", 0)
-    if round_id not in (0, 1, 2):
+    if type(round_id) is not int or round_id not in (0, 1, 2):
         raise ValueError("Unknown stress round")
     activity_build = bool(round_id or header.get("compareActivity"))
-    prior = "navigation" if activity_build else "software"
+    qualify = header.get("qualify", False)
+    if type(qualify) is not bool or (qualify and (
+            not round_id or header.get("compareActivity") is not True)):
+        raise ValueError("Invalid qualification header")
+    prior = "activity-1" if qualify else "navigation" if activity_build else "software"
     previous = json.loads((ROOT / f"comparison/results/{prior}.json").read_text())
     for asset in ("app.js", "app.css"):
         expected = (previous["hashes"]["current/" + asset] if activity_build
@@ -68,11 +72,38 @@ def summarize(logs):
                     if version == "current" and key in ("driver", "frame") and p95 >= 500:
                         passed = False
                 results.append(dict(backend=engine, activity=activity, version=version, **metrics))
-    return dict(**header, baseline="5b29865" if activity_build else "cda3173", passed=passed, columns_ms=UNITS,
+    return dict(**header, baseline="e99402f" if qualify else "5b29865" if activity_build else "cda3173", passed=passed, columns_ms=UNITS,
                 summary_ms="median, nearest-rank p95", results=results,
                 blocks=[blocks[key] for key in sorted(blocks)])
 
 
+def qualification(logs):
+    """Keep each heavy run independently accountable, including tail misses."""
+    if len(logs) != 8:
+        raise ValueError("Supply four consecutive pairs of complete engine logs")
+    rounds = []
+    common = None
+    seen = set()
+    for i in range(4):
+        report = summarize(logs[2*i:2*i+2])
+        if not report.get("qualify") or report["round"] != i % 2 + 1:
+            raise ValueError("Expected qualifying rounds in order 1, 2, 1, 2")
+        settings = report["chrome"], report["hashes"], report["blocks"][0]["cpus"]
+        if common is not None and settings != common:
+            raise ValueError("Chrome, builds or CPU affinity changed between rounds")
+        common = settings
+        for engine in ("blood", "rust"):
+            samples = [block["observations"] for block in report["blocks"]
+                       if block["backend"] == engine]
+            key = engine, json.dumps(samples)
+            if key in seen:
+                raise ValueError("Repeated engine measurements cannot confirm a result")
+            seen.add(key)
+        rounds.append(report)
+    return dict(passed=all(r["passed"] for r in rounds), rounds=rounds)
+
+
 if __name__ == "__main__":
-    report = summarize(sys.argv[1:])
+    report = (qualification(sys.argv[2:]) if sys.argv[1:2] == ["--qualify"]
+              else summarize(sys.argv[1:]))
     print(json.dumps(report, separators=(",", ":")).replace("},{", "},\n{"))

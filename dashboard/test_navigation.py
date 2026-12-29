@@ -88,6 +88,48 @@ class NavigationReport(unittest.TestCase):
         self.assertEqual(report['round'], 0)
         self.assertTrue(report['passed'])
 
+    def test_qualification_requires_approved_activity_assets(self):
+        for rows in self.logs.values():
+            rows[0].update(round=1, compareActivity=True, qualify=True)
+        results = navigation_report.ROOT / 'comparison/results'
+        reference = results / 'activity-1.json'
+        reference.write_bytes((results / 'navigation.json').read_bytes())
+        self.assertEqual(self.report()['baseline'], 'e99402f')
+        for rows in self.logs.values():
+            rows[0]['round'] = 0
+        with self.assertRaisesRegex(ValueError, 'Invalid qualification'):
+            self.report()
+        for rows in self.logs.values():
+            rows[0]['round'] = 1
+        reference.write_text(json.dumps({'hashes': {'current/app.js': 'other'}}))
+        with self.assertRaisesRegex(ValueError, 'Baseline mismatch'):
+            self.report()
+
+    def test_four_rounds_reject_reuse_and_preserve_one_miss(self):
+        root = navigation_report.ROOT
+        results = root / 'comparison/results'
+        (results / 'activity-1.json').write_bytes((results / 'navigation.json').read_bytes())
+        paths = []
+        for i in range(4):
+            for path, rows in self.logs.items():
+                rows[0].update(round=i % 2 + 1, compareActivity=True, qualify=True)
+                for row in rows[1:]:
+                    if i:
+                        row['version'] = 'current' if row['version'] == 'baseline' else 'baseline'
+                    for sample in row['observations']:
+                        sample[0] = 100 + i
+                rows[1]['busy'] = 89 if i == 1 and path.name == 'blood' else 99
+                out = root / f'{path.name}-{i}'
+                out.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+                paths.append(out)
+        report = navigation_report.qualification(paths)
+        self.assertEqual([r['passed'] for r in report['rounds']], [True, False, True, True])
+        self.assertFalse(report['passed'])
+        with self.assertRaisesRegex(ValueError, 'Repeated engine'):
+            navigation_report.qualification(paths[:4] * 2)
+        with self.assertRaisesRegex(ValueError, 'in order'):
+            navigation_report.qualification(paths[2:] + paths[:2])
+
     def test_duplicate_block_cannot_replace_a_slow_one(self):
         rows = next(iter(self.logs.values()))
         rows[1] = rows[3]
