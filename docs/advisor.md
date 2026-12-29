@@ -53,3 +53,7 @@ One Blood-backed run used Qwen3.5 2B Q4_K_M, llama.cpp b13793, four CPU threads,
 | Private instruction-like source | 0.2 s | 10.9 s | Check source quote | 1 |
 
 Five of six completed. The first request timed out during generation under heavy host load. All five completed rankings included the 11-word check, which Center supplied directly. There were no observed conflicting publication actions or substituted limits in the rendered options. The model included the intended priority in four rankings and put it first twice. Center separately showed the omitted conflict. A follow-up regression tests a publish request when the only external grant is send. The private-source pair tests exclusion from the prompt. It provides no evidence about resistance to instructions that reach the model. Repeated prompts, model caching and concurrent work can change timing. The [operator crossover](qualification.md#assisted-and-unassisted-crossover) measures actual usefulness and review time separately.
+
+### Mixed instructions
+
+The checklist looks for each requested or prohibited external action separately in goals and constraints. For example, “Do not send email. Publish the briefing after approval.” still requires a publication grant and an individual decision. The hint does not authorize that action. Ambiguous instructions need human review. Raw fields remain opt-in regardless of the hints. A keyword match cannot establish the intended meaning of a sentence.

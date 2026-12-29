@@ -54,6 +54,21 @@ class AdvisorTest(unittest.TestCase):
         self.assertIn("missed a possible conflict", result["warnings"][0])
         self.assertNotIn("external", payload["options"])
 
+    def test_mixed_prohibitions(self):
+        spec = self.view["spec"]
+        for text in ["Do not send email. Publish the briefing after approval.",
+                     "Never share this, but publish the final draft.",
+                     "Do not publish. Publish after review."]:
+            spec["constraints"] = [text]
+            for shared in [[], ["constraint.1"]]:
+                self.assertIn("conflict", advisor.context(self.view, ["test"], shared)["options"])
+        spec["constraints"] = ["Do not send email."]
+        self.assertNotIn("conflict", advisor.context(self.view, ["test"])["options"])
+        spec["goal"] = "Publish the final draft"
+        self.assertIn("conflict", advisor.context(self.view, ["test"])["options"])
+        spec["allowed_tools"]["notes"].append("publish")
+        self.assertIn("external", advisor.context(self.view, ["test"])["options"])
+
     def test_disallow_free_text_actions(self):
         reply = dict(ranked=["task.1", "skill.1.1", "Publish after review", "task.1"], skill="rogue")
         result = advisor.resolve(reply, self.payload)

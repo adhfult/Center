@@ -30,20 +30,29 @@ def context(task, names, include=()):
     """The exact user message. Allow field IDs only, never client-supplied text."""
     spec = task["spec"]
     choices = {"goal": spec["goal"]}
-    constraints, tags, requested = [], set(), set()
-    for i, text in enumerate(spec["constraints"], 1):
-        hints = [key for key, regex in HINTS.items() if re.search(regex, text, re.I)]
-        if "no_publication" in hints:
-            hints.remove("publication_review")
-        if "publication_review" in hints:
-            if re.search(r"\b(?:publish|publication|post)", text, re.I):
-                requested.add("publish")
-            if re.search(r"\b(?:send|shar)", text, re.I):
-                requested.add("send")
+    constraints, tags, requested, denied = [], set(), set(), set()
+    # Inspect each action separately. A prohibition on sending does not
+    # negate a later instruction to publish. Never infer a permission here.
+    for i, text in enumerate([spec["goal"], *spec["constraints"]]):
+        hints = {key for key, regex in HINTS.items()
+                 if key not in ("no_publication", "publication_review") and re.search(regex, text, re.I)}
+        for clause in re.split(r"[.!?,;:\n]|\b(?:but|however|then|instead)\b", text.lower().replace("’", "'")):
+            for match in re.finditer(r"\b(publish\w*|publication|post\w*|send\w*|shar\w*)\b", clause):
+                action = "send" if match[0].startswith(("send", "shar")) else "publish"
+                prefix = clause[:match.start()]
+                if re.search(r"\b(?:no|never|cannot|do not|don't|must not|not to|avoid)\s+(?:ever\s+)?$", prefix):
+                    denied.add(action)
+                    hints.add("no_publication")
+                else:
+                    requested.add(action)
+                    hints.add("publication_review")
+                    if re.search(r"\b(no|never|not|cannot|don't|avoid)\b", prefix):
+                        hints.add("manual_review")
         tags.update(hints)
-        key = f"constraint.{i}"
-        choices[key] = text
-        constraints.append(dict(id=key, hints=hints or ["manual_review"]))
+        if i:
+            key = f"constraint.{i}"
+            choices[key] = text
+            constraints.append(dict(id=key, hints=sorted(hints) or ["manual_review"]))
     gates = sorted(ALWAYS_REVIEW.union(spec["approval_gates"]))
     grants = []
     for pack in task["skills"]:
@@ -54,13 +63,13 @@ def context(task, names, include=()):
     external = {p for g in grants for p in g["actions"] if p in ("send", "publish")}
     options, limits = {}, []
     if "publication_review" in tags:
-        if tags.intersection({"local_only", "no_publication"}) or requested - external:
+        if "local_only" in tags or "manual_review" in tags or denied & requested or requested - external:
             options["conflict"] = "Resolve the publication request against local restrictions and missing permissions."
             limits.append("Publication may conflict with a constraint or a missing grant. Review the original wording.")
         else:
             options["external"] = "Review the destination, permission and one-time approval before any external action."
     if tags.intersection({"local_only", "no_publication"}):
-        options["local"] = "Check that the draft stays local and no external action is planned."
+        options["local"] = "Check the local restrictions and prohibited actions against the original wording."
     if constraints:
         options["constraints"] = "Review the original constraints with the operator before proceeding."
     report = task["verify"]
@@ -107,7 +116,7 @@ def context(task, names, include=()):
         policy=dict(grants=grants, one_time_approval=gates, positive_cost_requires="spend grant and approval",
                     missing_external_grants=sorted({"send", "publish"} - external),
                     constraints=constraints),
-        requirements=criteria, available_cents=task["available"], spent_cents=task["spent"],
+        requirements=criteria, available_cents=task["available"], spent_cents=str(int(task["spent"]) + int(task.get("loss", 0))),
         held_cents=task["held"], shared_text={k: choices[k] for k in include},
         options=options, limitations=limits,
     )
