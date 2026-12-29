@@ -68,7 +68,7 @@ async function exercise(backend, demo) {
     const done = page.waitForResponse(
       (r) => r.url().endsWith('/api') && r.request().postDataJSON().op !== 'state',
     )
-    await click(name)
+    await page.locator('dialog').getByRole('button', { name, exact: true }).click()
     const res = await done
     assert.equal(res.status(), 200, await res.text())
     await page.locator('dialog').waitFor({ state: 'hidden' })
@@ -390,6 +390,92 @@ async function exercise(backend, demo) {
       await nav('Handoffs')
       await click('ACCEPTANCE.md')
       assert((await page.locator('pre').innerText()).includes('conflict'))
+      // Freeze one exact quote and a word limit, then use the guided evidence flow.
+      await nav('Task board')
+      await page.locator('main .heading button.primary').click()
+      await page.getByLabel('Task goal').fill('Verify the launch brief')
+      const requirement = 'Find the launch date in the notes'
+      await fill({ id: 'launch', acceptance: requirement })
+      await fld('method-task.1').selectOption('quote')
+      await fill({ 'expected-task.1': 'Friday at noon' })
+      await fill({ acceptance: 'Another check\n' + requirement })
+      assert.equal(await fld('expected-task.2').inputValue(), 'Friday at noon')
+      await fill({ acceptance: 'Edited words' })
+      await page.locator('.testReset').waitFor()
+      assert(await button('Create task').isDisabled())
+      await fill({ acceptance: requirement })
+      await fld('method-skill.1.1').selectOption('max_words')
+      await fill({ 'expected-skill.1.1': '0' })
+      assert(await fld('expected-skill.1.1').evaluate((el) => !el.checkValidity()))
+      await fill({ 'expected-skill.1.1': '49' })
+      assert.equal(await page.locator('.testPreview').count(), 2)
+      for (const width of [1440, 768, 350]) {
+        await page.setViewportSize({ width, height: width > 900 ? 1000 : 844 })
+        await page.locator('.testPlan').evaluate((el) => el.scrollIntoView({ block: 'center' }))
+        assert(await page.locator('.dialogbody').evaluate((el) => el.scrollWidth <= el.clientWidth))
+        if (backend === 'blood')
+          await page.screenshot({ path: root + 'target/dashboard-tests-' + width + '.png' })
+      }
+      await save('Create task')
+      const launch = JSON.parse(await readFile(work + '/launch.json', 'utf8'))
+      assert.deepEqual(launch.spec.required_tests, {
+        version: 1,
+        tests: [
+          { criterion: 'task.1', method: 'quote', expected: 'Friday at noon', target: 'notes' },
+          { criterion: 'skill.1.1', method: 'max_words', expected: '49', target: 'draft' },
+        ],
+      })
+      await nav('Evidence')
+      await page.getByLabel('Select task').selectOption('launch')
+      const checks = page.locator('.proof-check')
+      const step = (i, name) => checks.nth(i).getByRole('button', { name, exact: true }).click()
+      await step(0, 'Add source')
+      assert.equal(await fld('Source ID').inputValue(), 'notes')
+      await fill({ Title: 'Launch', Origin: 'Studio', 'Source text': 'Due Friday at noon.' })
+      await save('Record evidence')
+      await step(0, 'Add quote')
+      assert.equal(await fld('Exact quote').inputValue(), 'Friday at noon')
+      assert(await fld('Exact quote').evaluate((el) => el.readOnly))
+      await fill({ Locator: 'Line 1' })
+      await save('Record evidence')
+      await step(0, 'Run test')
+      assert.equal(await fld('Target event').inputValue(), '2')
+      assert.equal(await fld('Method').count(), 0)
+      await save('Run test')
+      await checks.first().getByText('Checked').waitFor()
+      await step(1, 'Add draft')
+      assert.equal(await fld('Artifact ID').inputValue(), 'draft')
+      await fill({
+        Revision: 'r1',
+        Description: 'First version',
+        'File reference': 'brief.md',
+        'Artifact text': 'Ready on Friday.',
+      })
+      await save('Record evidence')
+      await checks.nth(1).getByRole('button', { name: 'Run test' }).waitFor()
+      await page.setViewportSize({ width: 1440, height: 1000 })
+      await click('Switch to dark mode')
+      if (backend === 'blood')
+        await page.screenshot({ path: root + 'target/dashboard-guided-dark.png' })
+      await click('Add evidence')
+      await page.getByLabel('Record type').selectOption('check')
+      await fld('Criterion').selectOption('skill.1.1')
+      assert.equal(await fld('Target event').inputValue(), '4')
+      assert.equal(await fld('Expected').count(), 0)
+      await save('Run test')
+      await wait('Selected checks passed')
+      cli(['verify', 'launch', '--strict'])
+      cli(['proof', 'launch', 'artifact', 'draft', 'r2', 'New version', 'brief.md', 'Revised.'])
+      await click('Refresh workspace')
+      await checks.nth(1).getByText('Draft changed').waitFor()
+      await step(1, 'Run test')
+      assert.equal(await fld('Target event').inputValue(), '6')
+      await save('Run test')
+      await wait('Selected checks passed')
+      cli(['verify', 'launch', '--strict'])
+      await nav('Handoffs')
+      await page.getByLabel('Select task').selectOption('brief')
+      await page.locator('pre').waitFor()
       // A missing selection must never silently export a different task.
       await writeFile(work + '/brief.json', '{}')
       await click('Refresh workspace')

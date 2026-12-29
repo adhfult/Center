@@ -5,6 +5,8 @@ import { zipSync, strToU8 } from 'fflate'
 import {
   useCenter,
   useTaskDetail,
+  RequiredTest,
+  testDescription,
   Check,
   Action,
   Task,
@@ -472,13 +474,17 @@ function EvidenceFields({ a, t }: { a: Action; t: Task }) {
               : 'Supporting event')
         return (
           <div key={i}>
-            <dt>{fieldNames[field] || field}</dt>
+            <dt>{field === 'Target event' ? 'Evidence' : fieldNames[field] || field}</dt>
             <dd>
               {field === 'Method'
                 ? methodNames[v] || v
                 : field === 'Criterion'
                   ? criterionName(t, v)
-                  : v}
+                  : field === 'Expected' && a.args[2] === 'quote'
+                    ? 'One match'
+                    : field === 'Target event' || field === 'Source event'
+                      ? 'Record #' + v
+                      : v}
             </dd>
           </div>
         )
@@ -487,8 +493,42 @@ function EvidenceFields({ a, t }: { a: Action; t: Task }) {
   )
 }
 
+// Resolve the next step from the native projection. A matching quote on an
+// older capture, or one disambiguated by extra context, cannot prove this rule.
+function testStep(t: Task, rule: RequiredTest, observations: Map<string, string>) {
+  let source = ''
+  const targets: string[] = []
+  for (const [i, { action }] of t.history.entries()) {
+    if (action.op !== 'record') continue
+    const id = String(i + 1)
+    const state = observations.get('#' + id)
+    const args = action.args
+    if (rule.method !== 'quote') {
+      if (action.kind === 'proof_artifact' && state === 'current' && args[0] === rule.target)
+        targets.push(id)
+    } else if (action.kind === 'proof_source' && state === 'current' && args[0] === rule.target) {
+      source = id
+    } else if (
+      action.kind === 'proof_quote' &&
+      args.length === 3 &&
+      args[0] === source &&
+      args[1] === rule.expected &&
+      state &&
+      !['stale_source', 'corrected'].includes(state)
+    ) {
+      targets.push(id)
+    }
+  }
+  if (targets.length) return { targets, source, type: 'check', label: 'Run test' }
+  if (rule.method !== 'quote') return { targets, source, type: 'artifact', label: 'Add draft' }
+  return source
+    ? { targets, source, type: 'quote', label: 'Add quote' }
+    : { targets, source, type: 'source', label: 'Add source' }
+}
+
 function Criteria({ t, jump }: { t: Task; jump: (id: string) => void }) {
   const { open } = useCenter()
+  const observations = observationMap(t)
   return (
     <section className="panel criteria">
       <div className="panelHead">
@@ -496,64 +536,96 @@ function Criteria({ t, jump }: { t: Task; jump: (id: string) => void }) {
         {t.verify.readiness !== 'verified' && <Status value={t.verify.readiness} />}
       </div>
       {t.verify.readiness === 'verified' && <p className="inset good">Selected checks passed</p>}
-      {t.verify.criteria.map((c) => (
-        <details
-          className="proof-check"
-          key={c.criterion}
-          open={c.status === 'conflict' || c.status.startsWith('stale_')}
-        >
-          <summary className="checkrow">
-            <Ready checked={c.status === 'checked'} />
-            <span>
-              {c.label}
-              <small>
-                {criterionName(t, c.criterion)} · {+c.event ? 'View evidence' : 'Add a check'}
-              </small>
-            </span>
-            <Status value={c.status} />
-          </summary>
-          <div className="proof-review">
-            {[c.event, c.conflict]
-              .filter((n) => Number(n) > 0)
-              .map((n, index) => {
-                const result = record(t, n)
-                const targetId = result?.args[1]
-                const target = targetId && record(t, targetId)
-                return (
-                  <div key={n}>
-                    <button className="link" onClick={() => jump(n)}>
-                      {index ? 'Conflicting record' : 'Record'} #{n} <ArrowRight />
-                    </button>
-                    {result?.kind === 'proof_check' && (
-                      <p>
-                        {methodNames[result.args[2]]} · {result.args[3]}
-                      </p>
-                    )}
-                    {result?.kind === 'proof_waive' && <p>Reason · {result.args[2]}</p>}
-                    {target && (
-                      <button className="link" onClick={() => jump(targetId)}>
-                        {target.kind === 'proof_quote'
-                          ? 'Quote'
-                          : target.args[0] + ' · ' + target.args[1]}{' '}
-                        #{targetId}
+      {t.verify.criteria.map((c) => {
+        const rule = t.spec.required_tests?.tests.find((r) => r.criterion === c.criterion)
+        const step = rule && testStep(t, rule, observations)
+        return (
+          <details
+            className="proof-check"
+            key={c.criterion}
+            open={
+              rule
+                ? c.status !== 'checked'
+                : c.status === 'conflict' || c.status.startsWith('stale_')
+            }
+          >
+            <summary className="checkrow">
+              <Ready checked={c.status === 'checked'} />
+              <span>
+                {c.label}
+                <small>
+                  {criterionName(t, c.criterion)} ·{' '}
+                  {rule ? 'Required test' : +c.event ? 'View evidence' : 'Add a check'}
+                </small>
+                {rule && <small className="test-rule">{testDescription(rule)}</small>}
+              </span>
+              <Status value={c.status} />
+            </summary>
+            <div className="proof-review">
+              {[c.event, c.conflict]
+                .filter((n) => Number(n) > 0)
+                .map((n, index) => {
+                  const result = record(t, n)
+                  const targetId = result?.args[1]
+                  const target = targetId && record(t, targetId)
+                  return (
+                    <div key={n}>
+                      <button className="link" onClick={() => jump(n)}>
+                        {index ? 'Conflicting record' : 'Record'} #{n} <ArrowRight />
                       </button>
-                    )}
-                    {target && target.kind === 'proof_quote' && (
-                      <button className="link" onClick={() => jump(target.args[0])}>
-                        Source #{target.args[0]}
-                      </button>
-                    )}
-                  </div>
-                )
-              })}
-            {t.version === 2 && (
-              <button onClick={() => open({ kind: 'proof', task: t, check: c })}>
-                {+c.event ? 'Check again' : 'Add check'}
-              </button>
-            )}
-          </div>
-        </details>
-      ))}
+                      {result?.kind === 'proof_check' && (
+                        <p>
+                          {methodNames[result.args[2]]} ·{' '}
+                          {result.args[2] === 'quote' ? 'One match' : result.args[3]}
+                        </p>
+                      )}
+                      {result?.kind === 'proof_waive' && <p>Reason · {result.args[2]}</p>}
+                      {target && (
+                        <button className="link" onClick={() => jump(targetId)}>
+                          {target.kind === 'proof_quote'
+                            ? 'Quote'
+                            : target.args[0] + ' · ' + target.args[1]}{' '}
+                          #{targetId}
+                        </button>
+                      )}
+                      {target && target.kind === 'proof_quote' && (
+                        <button className="link" onClick={() => jump(target.args[0])}>
+                          Source #{target.args[0]}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+              {rule && c.status === 'failed' && (
+                <p>
+                  Use Add evidence to save a revised draft named “{rule.target}”, then run the test
+                  again.
+                </p>
+              )}
+              {rule && ['ambiguous_quote', 'missing_quote'].includes(c.status) && (
+                <p>
+                  Review the source and quote. If the capture was wrong, add a new source named “
+                  {rule.target}” and quote it again.
+                </p>
+              )}
+              {step && step.type !== 'check' && (
+                <p>
+                  {step.type === 'source'
+                    ? 'Save the source first, then add the exact quote.'
+                    : step.type === 'quote'
+                      ? 'Save the quote from the current source before testing.'
+                      : 'Save a draft with this name before testing.'}
+                </p>
+              )}
+              {t.version === 2 && (
+                <button onClick={() => open({ kind: 'proof', task: t, check: c })}>
+                  {step?.label || (+c.event ? 'Check again' : 'Add check')}
+                </button>
+              )}
+            </div>
+          </details>
+        )
+      })}
     </section>
   )
 }
@@ -700,10 +772,32 @@ export function ProofForm({ t, check }: { t: Task; check?: Check }) {
     [key] = useState(receipts)
   const previous = check && record(t, check.event)
   const test = previous?.kind === 'proof_check' ? previous.args : undefined
-  const [type, set] = useState(check ? 'check' : 'source'),
-    [method, choose] = useState(test?.[2] || 'quote')
-  const current = check && currentTarget(t, check.target)
+  const [criterion, selectCriterion] = useState(check?.criterion || t.verify.criteria[0].criterion)
+  const rule = t.spec.required_tests?.tests.find((r) => r.criterion === criterion)
   const observations = observationMap(t)
+  const step = rule && testStep(t, rule, observations)
+  const [choice, set] = useState(
+    !check ? 'source' : step && step.type !== 'check' ? 'prepare' : 'check',
+  )
+  const [customMethod, choose] = useState(test?.[2] || 'quote')
+  const preparing = choice === 'prepare'
+  const type = preparing && step ? step.type : choice
+  const bound = type === 'check' || type === 'waive' ? rule : undefined
+  const method = bound?.method || customMethod
+  const testKey = (t.spec.required_tests ? criterion : '') + method
+  const missingTarget = bound && step && !step.targets.length
+  const original = check?.criterion === criterion ? check : undefined
+  const current = bound ? step?.targets.at(-1) : original && currentTarget(t, original.target)
+  const running = !!bound && type === 'check'
+  const fixed: Record<string, string> = {}
+  if (preparing && rule) {
+    fixed['Source ID'] = fixed['Artifact ID'] = rule.target
+    fixed['Exact quote'] = rule.expected
+  }
+  if (bound) {
+    fixed.Method = bound.method
+    fixed.Expected = bound.method === 'quote' ? 'unique' : bound.expected
+  }
   const fields = proofFields[type]
   const prior = t.history
     .map((e, i) => ({ n: String(i + 1), action: e.action }))
@@ -711,17 +805,26 @@ export function ProofForm({ t, check }: { t: Task; check?: Check }) {
   return (
     <Overlay name="Add evidence">
       <Form
-        button="Record evidence"
-        disabled={t.version !== 2}
+        button={running ? 'Run test' : 'Record evidence'}
+        disabled={t.version !== 2 || !!missingTarget}
         submit={(d) => {
-          const args = fields.flatMap((f) =>
-            f === 'Supporting events' ? lines(value(d, f).replaceAll(',', '\n')) : [value(d, f)],
-          )
+          const args = fields.flatMap((f) => {
+            if (f === 'Supporting events') return lines(value(d, f).replaceAll(',', '\n'))
+            if (fixed[f] !== undefined) return [fixed[f]]
+            if (
+              t.spec.required_tests &&
+              ['Source text', 'Exact quote', 'Artifact text'].includes(f)
+            )
+              return [String(d.get(f) || '')]
+            return [value(d, f)]
+          })
           if (type === 'check' && method === 'reported') args.push(value(d, 'summary'))
           const legacy = ['file', 'test_pass', 'test_fail'].includes(type)
           return commit(
             eventBody(t, legacy ? 'evidence' : 'proof', [type, ...args], key),
-            'Evidence recorded',
+            running
+              ? 'Test recorded. Review the result under Acceptance checks.'
+              : 'Evidence recorded',
           )
         }}
       >
@@ -729,7 +832,7 @@ export function ProofForm({ t, check }: { t: Task; check?: Check }) {
         {t.version !== 2 && (
           <ErrorBox error="This older task is read-only. Migrate it before adding evidence." />
         )}
-        {check && (
+        {original && !bound && type === 'check' && (
           <p className="callout">
             {current
               ? 'Review the test and the current record #' + current + ' before saving.'
@@ -751,8 +854,10 @@ export function ProofForm({ t, check }: { t: Task; check?: Check }) {
             ))}
           </select>
         </Field>
-        <div className="stack" key={type}>
+        <div className="stack" key={choice}>
           {fields.map((f) => {
+            if (bound && (f === 'Method' || f === 'Expected')) return null
+            if (missingTarget && f !== 'Criterion') return null
             let choices: [string, string][] | undefined
             if (f === 'Criterion')
               choices = t.verify.criteria.map((c) => [
@@ -782,7 +887,9 @@ export function ProofForm({ t, check }: { t: Task; check?: Check }) {
                     )
                   )
                     return false
-                  if (f === 'Source event') return k === 'source'
+                  if (f === 'Source event')
+                    return k === 'source' && (!preparing || e.n === step?.source)
+                  if (bound) return step?.targets.includes(e.n)
                   if (type === 'waive' || method === 'reported')
                     return ['artifact', 'quote'].includes(k)
                   return k === (method === 'quote' ? 'quote' : 'artifact')
@@ -811,22 +918,30 @@ export function ProofForm({ t, check }: { t: Task; check?: Check }) {
                 {choices ? (
                   <select
                     name={f}
-                    key={f === 'Target event' || f === 'Expected' ? method : f}
+                    key={f === 'Target event' || f === 'Expected' ? testKey : f}
+                    value={f === 'Method' ? method : undefined}
                     defaultValue={
                       f === 'Criterion'
-                        ? check?.criterion
-                        : f === 'Method'
-                          ? method
-                          : f === 'Target event' && check
-                            ? current || ''
-                            : f === 'Expected' && method === test?.[2]
-                              ? test[3]
-                              : undefined
+                        ? criterion
+                        : f === 'Target event' && (bound || original)
+                          ? current || ''
+                          : f === 'Expected' && original && method === test?.[2]
+                            ? test[3]
+                            : undefined
                     }
                     required
-                    onChange={f === 'Method' ? (e) => choose(e.target.value) : undefined}
+                    onChange={(e) => {
+                      if (f === 'Method') choose(e.target.value)
+                      if (f === 'Criterion') {
+                        selectCriterion(e.target.value)
+                        if (t.spec.required_tests)
+                          choose(
+                            e.target.value === check?.criterion ? test?.[2] || 'quote' : 'quote',
+                          )
+                      }
+                    }}
                   >
-                    {f === 'Target event' && check && !choices.some(([v]) => v === current) && (
+                    {f === 'Target event' && original && !choices.some(([v]) => v === current) && (
                       <option value="">Choose a record</option>
                     )}
                     {choices.map(([v, k]) => (
@@ -839,14 +954,41 @@ export function ProofForm({ t, check }: { t: Task; check?: Check }) {
                   <input
                     name={f}
                     required
-                    key={f === 'Expected' ? method : f}
-                    defaultValue={f === 'Expected' && method === test?.[2] ? test[3] : undefined}
+                    key={f === 'Expected' ? testKey : f}
+                    autoFocus={preparing && ['Title', 'Locator', 'Revision'].includes(f)}
+                    readOnly={fixed[f] !== undefined}
+                    defaultValue={
+                      fixed[f] ??
+                      (f === 'Expected' && original && method === test?.[2] ? test[3] : undefined)
+                    }
                   />
                 )}
               </Field>
             )
           })}
         </div>
+        {(preparing || bound) && rule && step && (
+          <div className="callout proof-guide">
+            <div aria-live="polite">
+              <strong>{preparing ? 'Preparing evidence' : 'Required test'}</strong>
+              <p className="test-rule">{testDescription(rule)}</p>
+              {preparing && (
+                <p>
+                  {type === 'source'
+                    ? 'After saving, choose Add quote under Acceptance checks.'
+                    : 'After saving, choose Run test under Acceptance checks.'}
+                </p>
+              )}
+              {missingTarget && <p>Add matching evidence before continuing.</p>}
+              {type === 'waive' && <p>An exception leaves this test unverified.</p>}
+            </div>
+            {missingTarget && (
+              <button type="button" onClick={() => set('prepare')}>
+                {step.label}
+              </button>
+            )}
+          </div>
+        )}
         {type === 'check' && method === 'reported' && (
           <Field name="Summary">
             <input required name="summary" />

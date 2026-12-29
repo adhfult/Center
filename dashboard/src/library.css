@@ -1,3 +1,20 @@
+.test-rule {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+.checkrow small.test-rule {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+.proof-guide {
+  flex-direction: column;
+  gap: 12px;
+}
+.proof-guide p {
+  margin-top: 4px;
+}
 .skill-diff,
 .proof-review {
   display: grid;

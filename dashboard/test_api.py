@@ -213,6 +213,29 @@ class API(unittest.TestCase):
         self.event("evidence", "file", "some", "text", status=409)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_required_test_cannot_be_changed_by_a_browser_request(self):
+        self.spec = json.loads((EXAMPLES / "required-tests.json").read_text())
+        self.create()
+        self.event("proof", "artifact", "draft", "r1", "First", "brief.md", "PRIVATE_DRAFT")
+        for backend in ("rust", "blood"):
+            self.server.center = Center(self.store, backend)
+            view = self.state()["tasks"][0]
+            self.assertEqual(view["spec"]["required_tests"], self.spec["required_tests"])
+            self.assertNotIn("PRIVATE_DRAFT", json.dumps(view))
+            self.event("proof", "check", "skill.1.1", "1", "max_words", "50", status=409)
+            self.assertEqual(self.state()["tasks"][0], view)
+        self.event("proof", "check", "skill.1.1", "1", "max_words", "49")
+        for backend in ("rust", "blood"):
+            self.server.center = Center(self.store, backend)
+            rule = self.state()["tasks"][0]["verify"]["criteria"][1]
+            self.assertEqual(rule["status"], "checked")
+            self.assertEqual(rule["required_test"], self.spec["required_tests"]["tests"][1])
+            for profile in ["private", "shareable"]:
+                files = self.send(dict(op="packet", id="brief", profile=profile,
+                                       revision=2, balance="0"))["files"]
+                self.assertIn("Required test quote", files["ACCEPTANCE.md"])
+                self.assertEqual("quiet launch" in "".join(files.values()), profile == "private")
+
     def test_refresh_and_packet(self):
         self.create()
         self.state()

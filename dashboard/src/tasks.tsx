@@ -4,6 +4,8 @@ import {
   useCenter,
   Task,
   Pack,
+  RequiredTest,
+  testDescription,
   Routes,
   Modal,
   Decision,
@@ -65,6 +67,119 @@ export function RoutesFields({ routes }: { routes: Routes }) {
 }
 export const readRoutes = (d: FormData) =>
   Object.fromEntries(roles.map((r) => [r, value(d, r)])) as Routes
+
+const testOptions: Record<string, [string, string, string]> = {
+  contains: ['Contains text', 'Exact text', 'Next steps'],
+  max_words: ['Word limit', 'Maximum words', '250'],
+  heading: ['Starts with a heading', 'Heading without #', 'Launch plan'],
+  quote: ['Unique quote', 'Exact words to quote', 'A quiet launch'],
+  json_field: ['Has a JSON field', 'Field name', 'title'],
+}
+
+// Keep tests with their text when lines move. Require review when an edit
+// makes duplicate labels ambiguous.
+function requirements(labels: string[], pack?: Pack) {
+  const counts = new Map<string, number>()
+  for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1)
+  const seen = new Map<string, number>()
+  return labels.map((label, i) => {
+    const occurrence = (seen.get(label) || 0) + 1
+    seen.set(label, occurrence)
+    return {
+      label,
+      title: (pack ? 'Skill' : 'Task') + ' requirement ' + (i + 1),
+      criterion: (pack ? 'skill.1.' : 'task.') + (i + 1),
+      id: JSON.stringify([pack?.name, label, counts.get(label), occurrence]),
+    }
+  })
+}
+type TestChoice = Omit<RequiredTest, 'criterion'>
+function TestSetup({
+  row,
+  choice,
+  change,
+}: {
+  row: ReturnType<typeof requirements>[number]
+  choice?: TestChoice
+  change: (next?: TestChoice) => void
+}) {
+  const { criterion, title, label } = row
+  const method = choice?.method || ''
+  const numeric = method === 'max_words'
+  const countError =
+    numeric && choice?.expected
+      ? !/^[1-9][0-9]*$/.test(choice.expected)
+        ? 'Enter at least 1, without leading zeros.'
+        : choice.expected.length > 20 || BigInt(choice.expected) > 2n ** 64n - 1n
+          ? 'That word limit is too large. Choose a smaller number.'
+          : ''
+      : ''
+  return (
+    <div className="testSetup" role="group" aria-label={title + ' · ' + label}>
+      <div className="testChoice">
+        <div>
+          <small>{title}</small>
+          <strong>{label}</strong>
+        </div>
+        <select
+          aria-label={'Test for ' + title.toLowerCase()}
+          name={'method-' + criterion}
+          value={method}
+          onChange={(e) => {
+            const next = e.target.value
+            const sameKind = (next === 'quote') === (method === 'quote')
+            const target = choice && sameKind ? choice.target : next === 'quote' ? 'notes' : 'draft'
+            change(next ? { method: next, target, expected: '' } : undefined)
+          }}
+        >
+          <option value="">No fixed test</option>
+          {Object.entries(testOptions).map(([id, [name]]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {choice && (
+        <>
+          <div className="two">
+            <Field name={method === 'quote' ? 'Source name' : 'Draft name'}>
+              <input
+                required
+                name={'key-' + criterion}
+                value={choice.target}
+                maxLength={64}
+                pattern="([A-Za-z0-9_]|-)+"
+                title="Use letters, numbers, underscores or hyphens."
+                onChange={(e) => change({ ...choice, target: e.target.value })}
+              />
+            </Field>
+            <Field name={testOptions[method][1]}>
+              <input
+                required
+                ref={(input) => input?.setCustomValidity(countError)}
+                name={'expected-' + criterion}
+                value={choice.expected}
+                placeholder={testOptions[method][2]}
+                inputMode={numeric ? 'numeric' : 'text'}
+                pattern={numeric ? '[1-9][0-9]{0,19}' : '.*\\S.*'}
+                title={numeric ? 'Enter at least 1, without leading zeros.' : 'Enter text.'}
+                onChange={(e) => change({ ...choice, expected: e.target.value })}
+              />
+            </Field>
+          </div>
+          <p className="testPreview" aria-live="polite">
+            {countError ||
+              (choice.target && choice.expected.trim()
+                ? testDescription({ ...choice, criterion })
+                : 'Complete both fields to preview the test.')}
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
+
 export function Create({ pack }: { pack?: Pack }) {
   const { data, commit, skillName } = useCenter()
   const packs = catalog(data)
@@ -73,11 +188,22 @@ export function Create({ pack }: { pack?: Pack }) {
   const p = packs.find((p) => p.name === selected)!
   const [goal, setGoal] = useState(''),
     [id, setId] = useState<string | null>(null)
+  const [text, setText] = useState('')
+  const [choices, setChoices] = useState<Record<string, TestChoice>>({})
+  const acceptance = lines(text)
+  const rows = [...requirements(acceptance), ...requirements(p.tests, p)]
+  const tests = rows.flatMap(({ id, criterion }) => {
+    const choice = choices[id]
+    return choice ? [{ ...choice, criterion }] : []
+  })
+  const unused = Object.keys(choices).length - tests.length
   return (
     <Overlay name="New task" wide>
       <Form
         button="Create task"
+        disabled={unused > 0}
         submit={async (d) => {
+          if (!acceptance.length) throw Error('Add at least one task requirement.')
           const allowed = Object.fromEntries(
             p.tools.map((tool, i) => [tool, d.getAll('tool' + i)]).filter(([, g]) => g.length),
           )
@@ -87,7 +213,8 @@ export function Create({ pack }: { pack?: Pack }) {
             constraints: lines(value(d, 'constraints')),
             allowed_tools: allowed,
             approval_gates: d.getAll('gate'),
-            acceptance: lines(value(d, 'acceptance')),
+            acceptance,
+            ...(tests.length > 0 && { required_tests: { version: 1, tests } }),
             routes: readRoutes(d),
             budget_cents: cents(value(d, 'budget')),
           }
@@ -139,8 +266,49 @@ export function Create({ pack }: { pack?: Pack }) {
           <textarea name="constraints" placeholder="One per line" rows={2} />
         </Field>
         <Field name="What counts as done?">
-          <textarea required name="acceptance" placeholder="One required check per line" rows={2} />
+          <textarea
+            required
+            name="acceptance"
+            placeholder="One required check per line"
+            rows={2}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
         </Field>
+        <fieldset className="testPlan">
+          <legend>Required tests</legend>
+          <small>
+            Choose a test now to lock it in when you create the task. You can run it in Evidence
+            after adding the matching draft or source. Test details appear in local task summaries.
+          </small>
+          {unused > 0 && (
+            <div className="testReset" role="alert">
+              A requirement or skill changed. Restore it or remove the tests that no longer match.
+              <button
+                type="button"
+                onClick={() => {
+                  const keep = rows.filter(({ id }) => choices[id])
+                  setChoices(Object.fromEntries(keep.map(({ id }) => [id, choices[id]])))
+                }}
+              >
+                Remove unmatched tests ({unused})
+              </button>
+            </div>
+          )}
+          {rows.map((row) => (
+            <TestSetup
+              key={row.id}
+              row={row}
+              choice={choices[row.id]}
+              change={(next) => {
+                const updated = { ...choices }
+                if (next) updated[row.id] = next
+                else delete updated[row.id]
+                setChoices(updated)
+              }}
+            />
+          ))}
+        </fieldset>
         <fieldset key={p.name}>
           <legend>Allowed tools and permissions</legend>
           <small>Choose only the permissions this task needs. Everything else stays off.</small>
@@ -477,13 +645,19 @@ export function TaskDetail({ t }: { t: Task }) {
             }
           />
         </div>
-        {t.verify.criteria.map((c) => (
-          <div className="line" key={c.criterion}>
-            <Ready checked={c.status === 'checked'} />
-            <span>{c.label}</span>
-            <small>{statusLabel(c.status)}</small>
-          </div>
-        ))}
+        {t.verify.criteria.map((c) => {
+          const rule = t.spec.required_tests?.tests.find((r) => r.criterion === c.criterion)
+          return (
+            <div className="line" key={c.criterion}>
+              <Ready checked={c.status === 'checked'} />
+              <span>
+                {c.label}
+                {rule && <small className="taskTest">{testDescription(rule)}</small>}
+              </span>
+              <small>{statusLabel(c.status)}</small>
+            </div>
+          )
+        })}
         <div className="actions">
           <button onClick={() => go('Evidence', t.spec.id)}>
             Explore evidence <ArrowRight />

@@ -7,7 +7,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ("index.html", "app.css", "app.js", "dm-sans.woff2", "app.js.LEGAL.txt",
           "FONT-LICENSE.txt", "THIRD-PARTY.txt")
-DOCS = ("dashboard", "architecture", "security", "operations", "qualification")
+DOCS = ("dashboard", "architecture", "security", "operations", "qualification", "proof")
 
 
 def kit(arch):

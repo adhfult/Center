@@ -35,6 +35,18 @@ Try **Audit checkout accessibility** in the demo. Its write request has a $2.50 
 
 Ctrl+K or ⌘K opens search. Enter chooses the first matching page, task or saved skill. Escape closes a dialog. The moon and sun switch modes. Only this appearance preference is saved in browser local storage. The menu collapses on narrow screens. State refreshes on focus and every 30 seconds while visible, outside dialogs. Use **Refresh** after another operator command. If a save times out, check the task log before trying again.
 
+## Require a specific test
+
+Try **Evidence → Audit checkout accessibility** in practice mode. Under **Keep the summary under 80 words**, choose **Run test**. The current summary is already selected. Review the rule and confirm **Run test** to save the result. This leaves the pending approval untouched.
+
+1. In **New task**, enter one requirement per line under **What counts as done?**. The selected skill adds its own requirements.
+2. Under **Required tests**, choose **Word limit** for a requirement like “Keep the brief under 50 words.” Name the draft `brief` and enter `49`. Check the sentence in the preview. Other choices check exact text, a heading, a JSON field or a unique quote. **No fixed test** leaves the choice of check open.
+3. Select **Create task**. The rules are now fixed for that task. Editing a skill template cannot change them.
+4. Open the task in **Evidence** and choose **Add draft**. Enter a revision like `r1` and paste the draft as a single line. The file reference is just a label. For **Unique quote**, use **Add source**, then **Add quote**. Center fills in the required words.
+5. Choose **Run test**. If the draft changes, save the next revision under the same name and run the test again. A changed source needs a new quote. See [Evidence and handoffs](proof.md) for method details.
+
+The task summary includes the words you enter in a test. Keep them free of sensitive material. Someone still needs to decide whether the test measures the intended requirement.
+
 ## Interpret the numbers
 
 - Assigned skills counts distinct skills on open tasks. Model names are routing labels. Center has no runtime agent processes. The board derives its columns from history, review checks and outcome. Start, approval and outcome controls record the events that move cards.

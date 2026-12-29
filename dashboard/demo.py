@@ -192,6 +192,16 @@ def seed(store: Path, binary: Path) -> None:
                                                          "Keep drafts local until reviewed"],
                         budget_cents=cap, routes=ROUTES, allowed_tools=grants,
                         approval_gates=["write"], acceptance=["Quote matches source notes"])
+            if name == "export-flow":
+                spec["required_tests"] = dict(version=1, tests=[
+                    dict(criterion="task.1", method="quote", expected="two confirmation steps",
+                         target="notes"),
+                    dict(criterion="skill.1.1", method="max_words", expected="79", target="summary"),
+                ])
+            elif name in ("checkout-a11y", "release-notes"):
+                spec["required_tests"] = dict(version=1, tests=[
+                    dict(criterion="skill.1.1", method="max_words", expected="79", target="summary"),
+                ])
             spec_path.write_text(json.dumps(spec))
             pack_path.write_text(json.dumps(PACKS[skill]))
             run("new", spec_path, pack_path)

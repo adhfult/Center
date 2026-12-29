@@ -1,3 +1,51 @@
+.testPlan small {
+  margin: 0;
+}
+.testSetup,
+.testReset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.testChoice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+.testChoice strong {
+  display: block;
+  margin-top: 4px;
+  unicode-bidi: plaintext;
+}
+.testPreview,
+.testReset {
+  padding: 8px 12px;
+  background: var(--bluebg);
+  color: var(--text);
+  border-radius: 8px;
+}
+.testReset {
+  background: var(--orangebg);
+  color: var(--amber);
+  border: none;
+}
+.testReset button {
+  justify-self: start;
+  white-space: normal;
+}
+.taskTest {
+  display: block;
+  margin-top: 4px;
+}
+.taskTest,
+.testPreview {
+  white-space: pre-wrap;
+}
 .toolbar.boardFilters,
 .toolbar.approvalFilters {
   justify-content: flex-start;
@@ -80,6 +128,11 @@ button.reviewlist .end b {
   overflow-wrap: anywhere;
 }
 @media (max-width: 580px) {
+  .testChoice,
+  .dialogbody .testSetup .two {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
   .toolbar.boardFilters,
   .toolbar.approvalFilters {
     display: grid;

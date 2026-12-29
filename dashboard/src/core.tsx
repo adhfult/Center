@@ -65,7 +65,26 @@ export type Pack = {
     output_checks: { test: string; output: string }[]
   }
 }
+export type RequiredTest = { criterion: string; method: string; expected: string; target: string }
+export function testDescription({ method, expected, target }: RequiredTest) {
+  const draft = target === 'draft' ? 'The draft' : `Draft “${target}”`
+  switch (method) {
+    case 'quote':
+      return `“${expected}” must appear exactly once in source “${target}”.`
+    case 'max_words':
+      return `${draft} must have at most ${expected} ${expected === '1' ? 'word' : 'words'}.`
+    case 'contains':
+      return `${draft} must include “${expected}”.`
+    case 'heading':
+      return `${draft} must start with “# ${expected}” followed by a space or the end of the text.`
+    case 'json_field':
+      return `${draft} must be a flat JSON object with string values and a “${expected}” field.`
+    default:
+      return 'Unknown test. Check your version of Center.'
+  }
+}
 export type Spec = {
+  required_tests?: { version: number; tests: RequiredTest[] }
   id: string
   goal: string
   constraints: string[]

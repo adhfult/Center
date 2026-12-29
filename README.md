@@ -22,6 +22,8 @@ For a persistent workspace, stop the demo with Ctrl+C and run `python3 -B dashbo
 
 From source, build the selected CLI first with `bash blood/build.sh` or `cargo build --release --locked`. Build web assets once with `npm ci --prefix dashboard && npm run build --prefix dashboard`. See the [dashboard guide](docs/dashboard.md) for workflows, tests, offline use and data limits.
 
+To try a fixed acceptance test, open **Evidence**, select **Audit checkout accessibility** and choose **Run test** under the word limit. For your own task, use **New task → Required tests**. Pick one test per requirement you want to lock in and check the preview. See the [guided example](docs/dashboard.md#require-a-specific-test) or [CLI walkthrough](docs/proof.md#require-a-specific-test).
+
 ## Try the CLI sample
 
 The synthetic demo uses Bash, grep, wc and mktemp. It creates a fresh temporary directory and prints its path. Each run is isolated. All dollars and outcomes in the sample are simulated.
@@ -94,6 +96,7 @@ Copy [task.json](examples/task.json) and [skill.json](examples/skill.json). Pass
 | `budget_cents` | Hard task cap in whole US cents, including zero |
 | `allowed_tools` | Exact tool name mapped to granted permissions |
 | `approval_gates` | Permissions that require review in addition to mandatory gates |
+| `required_tests` | Optional [versioned test rules](examples/required-tests.json) for task or skill requirements. Expectations appear in local task summaries. |
 | `acceptance` | Named checks to show in the handoff |
 | `routes` | All four model labels below |
 
