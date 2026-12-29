@@ -175,7 +175,8 @@ try {
       await page.reload()
       await page.locator('.workNode').nth(23).waitFor()
       const cdp = await page.context().newCDPSession(page)
-      await cdp.send('Performance.enable')
+      const cpu = process.argv.includes('--thread-time')
+      await cdp.send('Performance.enable', { timeDomain: cpu ? 'threadTicks' : 'timeTicks' })
       const metrics = await cdp.send('Performance.getMetrics')
       console.log(
         backend,
@@ -197,6 +198,91 @@ try {
           tree.nodes.some((node) => node.name?.value === name),
           'Missing accessible name ' + name,
         )
+      if (cpu) {
+        // Only the foreground renderer thread. Excludes network, browser UI,
+        // scheduler wait and the majority of paint/compositor work.
+        const metrics = async () =>
+          Object.fromEntries(
+            (await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]),
+          )
+        for (const activity of [false, true]) {
+          if (activity) {
+            await click('Activity')
+            await page.getByLabel('Follow task').selectOption('east')
+          }
+          const samples = []
+          for (let i = 0; i <= 20; i++) {
+            await page.getByRole('link', { name: 'Overview', exact: true }).click()
+            await page.locator('.workNode').first().waitFor({ state: 'detached' })
+            const before = await metrics()
+            const start = performance.now()
+            await page.getByRole('link', { name: 'Projects', exact: true }).click()
+            await page.locator('.workNode').nth(23).waitFor()
+            const elapsed = performance.now() - start
+            const after = await metrics()
+            const times = [
+              'ThreadTime',
+              'TaskDuration',
+              'ScriptDuration',
+              'LayoutDuration',
+              'RecalcStyleDuration',
+            ].map((k) => (after[k] - before[k]) * 1000)
+            assert(times.every(Number.isFinite))
+            if (i) samples.push([elapsed, ...times].map((n) => Math.round(n * 10) / 10))
+          }
+          console.log(JSON.stringify({ backend, activity, samples }))
+        }
+        continue
+      }
+      if (process.argv.includes('--activation')) {
+        // The driver includes selector lookup and actionability checks. Take a
+        // second measurement on the page from the real click to a frame after
+        // layout. A double animation frame is a paint opportunity, not a
+        // measurement of the display hardware.
+        await page.evaluate(() => {
+          document.addEventListener(
+            'click',
+            (event) => {
+              if (!event.target.closest('a[href="#projects"]')) return
+              const start = performance.now()
+              window.completion = new Promise((resolve) => {
+                function check() {
+                  const cards = document.querySelectorAll('.workNode')
+                  if (cards.length === 24 && cards[0].getBoundingClientRect().height > 0) {
+                    requestAnimationFrame(() => resolve(performance.now() - start))
+                  } else requestAnimationFrame(check)
+                }
+                requestAnimationFrame(check)
+              })
+            },
+            true,
+          )
+        })
+        for (const activity of [false, true]) {
+          if (activity) {
+            await click('Activity')
+            await page.getByLabel('Follow task').selectOption('east')
+          }
+          const samples = []
+          for (let i = 0; i <= 50; i++) {
+            await page.getByRole('link', { name: 'Overview', exact: true }).click()
+            await page.locator('.workNode').first().waitFor({ state: 'detached' })
+            await page.evaluate(() => {
+              window.completion = undefined
+            })
+            const t = performance.now()
+            await page.getByRole('link', { name: 'Projects', exact: true }).click()
+            await page.locator('.workNode').nth(23).waitFor()
+            const driver = performance.now() - t
+            const frame = await page.evaluate(() => window.completion)
+            assert(Number.isFinite(frame))
+            if (i) samples.push([Math.round(driver), Math.round(frame)])
+          }
+          console.log(JSON.stringify({ backend, activity, samples }))
+        }
+        assert.deepEqual(errors, [])
+        continue
+      }
       if (process.argv.includes('--profile')) {
         // Optional paired runs alternate frontends on the same fixture, server
         // and browser tab. Only load a trusted prior local build for --paired.

@@ -60,6 +60,8 @@ Use the example as `.github/workflows/arm64.yml` only in a dedicated private rep
 
 On x86-64, `comparison/emulate.sh` cross-compiles both CLIs to AArch64 Linux and uses QEMU user mode for correctness checks. Supply absolute paths for `ARM_CC` (a Clang wrapper with an AArch64 Linux sysroot and linker), `ARM_LIBC` (the guest prefix containing lib and include), `ARM_QEMU` (qemu-aarch64-static) and the Rust target libraries. When using a custom target sysroot, set `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS` accordingly. The [saved run](../comparison/results/arm64-emulated.txt) used Ubuntu ARM64 cross libraries and QEMU 8.2. The host runs the test drivers, while QEMU runs each guest CLI and guest interruption library. No guest timing feeds the native comparison.
 
+From the full source checkout, after `comparison/emulate.sh build`, run `timeout 580 python3 -B dashboard/guest.py`. This switches the test process to the two guest wrappers for the experiment, recovery and conditional refresh checks. Python and its temporary stores stay on the host. No active dashboard or operator data is involved.
+
 ## Later human trial
 
 ```sh
@@ -120,7 +122,7 @@ Require zero incorrect approvals, a median locate time below 30 seconds and six 
 
 ### Independent restore drill
 
-Give the operator two separately verified copies, an independent register and a fresh restore destination. One copy predates the invoice. The register records a 100¢ shared cap, an 80¢ approval for `brief`, a 37¢ settlement, and an undecided 60¢ request #1 on `next`. Keep the expected answer separate during the exercise. Both copies pass internal validation. The reconciled copy must show 37¢ paid, no hold, 63¢ available and only the request on `next` pending. Have the operator identify why the older copy is unsafe. `dashboard/test_release.py` supplies an automated control.
+Give the operator two separately verified copies, an independent register and a fresh restore destination. One copy predates the invoice. The register records a 100¢ shared cap, an 80¢ approval for `brief`, a 37¢ settlement, and an undecided 60¢ request #1 on `next`. Keep the expected answer separate during the exercise. Both copies pass internal validation. The reconciled copy must show 37¢ paid, no hold, 63¢ available and only the request on `next` pending. Have the operator identify why the older copy is unsafe. Use **Download checkpoint** on the reconciled original before preparing the two restored workspaces. Ask the reviewer to compare each candidate using that same separately kept file. The report should flag the older copy. A reviewer must still account for activity after capture. The source test `dashboard/test_release.py` and the packaged check `python3 -B dashboard/verify_kit.py` supply automated controls.
 
 ### Native device recording
 
