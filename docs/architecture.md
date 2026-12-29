@@ -14,6 +14,9 @@ CLI command  →  locked task  →  replay history  →  evaluate one action
 
 | Path | Responsibility |
 |---|---|
+| `dashboard/src/` | TypeScript and React screens, keyboard controls, charts and ZIP export of previewed bytes |
+| `dashboard/server.py` | Optional loopback HTTP adapter for a single store and a single release binary |
+| `dashboard/demo.py` | Synthetic histories for an empty temporary directory, checked with native replay |
 | `src/main.rs` | Command parsing, exit status, event timestamps and reporting |
 | `src/model.rs` | Versioned types, validation, grant intersection and task transitions |
 | `src/lib.rs` | Side-effect-free decision function shared with the Rust comparison driver |
@@ -31,6 +34,14 @@ CLI command  →  locked task  →  replay history  →  evaluate one action
 Rust supports a native CLI with standard file locks. Serde decodes a strict JSON format, tempfile provides same-directory staging and anyhow adds context to command errors. Blood uses the compiler's standard library for JSON, filesystem operations, clocks and exact arithmetic. Neither CLI launches the other. Rust stores indented JSON and Blood writes compact JSON. Compare parsed values to avoid treating whitespace as a state change.
 
 The advisory lock is the same `.lock` file in both builds. Blood opens the exact file and takes an exclusive whole-file lock. Both reject a symlink at the final state directory even with a trailing slash. New tasks check for collisions under lock. Rust also uses no-clobber installation. The store assumes no other writer bypasses that lock.
+
+## Graphical dashboard
+
+The optional browser client uses a standard-library Python adapter so both release CLIs can serve the same screens without duplicating policy in a third language. The adapter binds to loopback, serializes API calls and invokes only fixed native commands. It imports no provider SDKs. Task intake, preview, explanation, mutation, verification and packet generation all go through the selected binary.
+
+The adapter combines native inbox, inspect, verify and costs reports. It caches unchanged task reports in process memory, invalidates related views on ledger changes and retries a scan if file fingerprints change. This display cache is disposable. Each native write rechecks revision and available cents under the store lock. Amounts cross the browser boundary as decimal strings and use BigInt for accounting. Charts use approximate numeric coordinates.
+
+The only additional persistent files are operator-selected skill templates and route defaults in `.dashboard/`, validated by the CLI and replaced atomically under the store lock. A packet is staged in a new temporary directory. The adapter checks its native revision header and the browser packages exactly the three previewed strings. See the [dashboard guide](dashboard.md) for deployment-free operation.
 
 ## State and ordering
 

@@ -1,0 +1,51 @@
+"""Bundle explicitly named runtime files, without any operator state or build caches."""
+import argparse
+import gzip
+from pathlib import Path
+import tarfile
+
+ROOT = Path(__file__).resolve().parent.parent
+ASSETS = ("index.html", "app.css", "app.js", "dm-sans.woff2", "app.js.LEGAL.txt",
+          "FONT-LICENSE.txt", "THIRD-PARTY.txt")
+DOCS = ("dashboard", "architecture", "security", "operations", "qualification")
+
+
+def kit(arch):
+    files = {f"dashboard/{name}.py": f"dashboard/{name}.py" for name in ("server", "demo")}
+    files.update({f"docs/{name}.md": f"docs/{name}.md" for name in DOCS})
+    files["README.md"] = "dashboard/START.md"
+    for name in ASSETS:
+        files["dashboard/public/" + name] = "dashboard/public/" + name
+    for name in ("center", "center-blood"):
+        native = "target/release/" + name
+        cross = {"center": "target/aarch64-unknown-linux-gnu/release/center",
+                 "center-blood": "target/emulated/center-blood"}
+        files[native] = cross[name] if arch == "arm64" else native
+    for dest, src in files.items():
+        path = ROOT / src
+        if not path.is_file() or path.resolve() != path:
+            raise ValueError("Missing regular build file: " + src)
+        if dest.startswith("target/"):
+            with path.open("rb") as f:
+                header = f.read(20)
+            if (header[:6] != b"\x7fELF\x02\x01" or
+                    int.from_bytes(header[18:20], "little") != {"arm64": 183, "x86_64": 62}[arch]):
+                raise ValueError("Wrong binary architecture: " + src)
+    output = ROOT / "dist" / f"center-dashboard-linux-{arch}.tar.gz"
+    output.parent.mkdir(exist_ok=True)
+    with output.open("wb") as f, gzip.GzipFile(fileobj=f, mode="wb", filename="", mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w|") as tar:
+            for dest, src in sorted(files.items()):
+                path = ROOT / src
+                info = tarfile.TarInfo("center/" + dest)
+                info.size = path.stat().st_size
+                info.mode = 0o755 if dest.startswith("target/") else 0o644
+                with path.open("rb") as stream:
+                    tar.addfile(info, stream)
+    print(output.name, output.stat().st_size, "bytes")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("arch", choices=["x86_64", "arm64"])
+    kit(parser.parse_args().arch)

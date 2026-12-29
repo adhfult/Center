@@ -6,7 +6,21 @@ Start with the [operator guide](docs/operations.md), [implementation record](doc
 
 **An approval is a recorded decision.** You operate any external tools yourself. Center has no shell executor, model client, posting integration, payment connection or background service.
 
-## Try the sample
+## Open the graphical dashboard
+
+From this workspace or the extracted Linux x86-64 dashboard kit, run
+
+```bash
+python3 -B dashboard/server.py --demo
+```
+
+Open [Center on this device](http://127.0.0.1:4317/). The demo runs Blood with 15 synthetic tasks and discards changes on stop. Select the moon for dark mode, or press Ctrl+K to find a task. Open **Approvals** and review the checkout audit to see policy and cost checks.
+
+For a persistent workspace, stop the demo with Ctrl+C and run `python3 -B dashboard/server.py --store .center`. Reload the page after any restart. Add `--backend rust` to use the independent Rust binary. Keep the listener private on a trusted single-user machine. Local processes can access it.
+
+From source, build the selected CLI first with `bash blood/build.sh` or `cargo build --release --locked`. Build web assets once with `npm ci --prefix dashboard && npm run build --prefix dashboard`. See the [dashboard guide](docs/dashboard.md) for workflows, tests, offline use and data limits.
+
+## Try the CLI sample
 
 The synthetic demo uses Bash, grep, wc and mktemp. It creates a fresh temporary directory and prints its path. Each run is isolated. All dollars and outcomes in the sample are simulated.
 

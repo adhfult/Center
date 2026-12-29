@@ -4,7 +4,17 @@
 
 Center supports one trusted local operator. The CLI checks proposed agent actions and records operator decisions. It cannot restrict processes running outside it. Anyone who can invoke it as the operator can also approve requests. Keep write access to state and the approval interface away from untrusted agents.
 
-The runtime has no tool execution, networking, shell, automated posting or payment code. Tools, tests, models, targets, quotes and file references are data. A target named like a command or path is only displayed. The operator controls input file paths at intake, local state storage and the export destination. These housekeeping operations are separate from proposed agent permissions.
+The native CLIs have no tool execution, networking, shell, automated posting or payment code. Tools, tests, models, targets, quotes and file references are data. A target named like a command or path is only displayed. The operator controls input file paths at intake, local state storage and the export destination. These housekeeping operations are separate from proposed agent permissions.
+
+### Optional local browser
+
+The [dashboard](dashboard.md) binds only to IPv4 loopback. It has no login. **Any local process able to connect can act as the operator**, including reading private evidence, recording approvals or creating tasks. Use a trusted single-user machine, profile and browser extensions. Do not expose the port through a proxy, tunnel or remote browser. Stop the server when finished.
+
+The server checks the numeric Host, browser Origin, JSON content type, custom request header and a per-launch marker. The marker prevents a stale demo tab writing to another store after a restart. It is public and supplies no authentication. Cross-origin reads, framing, external assets, form submissions and inline scripts are blocked. The adapter serves assets from a dedicated directory with no symlink traversal. It disables response caching and request logging. The interface renders evidence and Markdown as text.
+
+Only the operator chooses the store and native backend at launch. The browser has no generic command, file, URL, restore or export-path API. The server passes structured arguments to a fixed local binary with no shell. Event writes require a unique operation key, expected revision and expected available cents. No browser lock can protect a store replaced by an outside process. Stop the server before recovery, migration or changing store contents outside Center.
+
+The browser sees full plaintext histories, including private evidence. Private ZIPs and screenshots remain sensitive after the session ends. Treat the entire interface as private even when previewing a shareable file. A shareable archive still exposes amounts, checks and operational details. Review all three files before disclosure.
 
 ## Policy
 

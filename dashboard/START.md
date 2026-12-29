@@ -1,0 +1,11 @@
+# Center for Linux
+
+Open a terminal in this extracted directory. With Python 3.10+ installed, run
+
+```bash
+python3 -B dashboard/server.py --demo
+```
+
+Open [Center](http://127.0.0.1:4317/) on the same machine. The demo uses Blood with disposable data. Ctrl+C stops the demo. For persistent tasks use `python3 -B dashboard/server.py --store .center`. Add `--backend rust` to choose Rust. Reload the page whenever you restart the server.
+
+Keep the port private. Local processes can read and change the workspace. Review the [dashboard guide](docs/dashboard.md) and [security model](docs/security.md) before recording your own work. Development instructions apply to the separate source checkout.

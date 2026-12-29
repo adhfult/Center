@@ -1,0 +1,68 @@
+# Center dashboard
+
+## Launch
+
+Use Python 3.10+ on Linux. In the prepared workspace or unpacked dashboard kit for your Linux architecture, run the following from its root.
+
+```bash
+python3 -B dashboard/server.py --demo
+```
+
+Open [http://127.0.0.1:4317/](http://127.0.0.1:4317/). Use that numeric address because the adapter checks the exact host. Ctrl+C stops it and removes the temporary demo. Each launch creates a new workspace with synthetic costs, evidence and outcomes. All browser assets are served locally. No Node process, external provider, credit card or API key is needed at runtime.
+
+For your own work, choose one command below. Both commands use the same store format. With no store flag Center uses `CENTER_DIR` or the current directory’s `.center`. After a restart, reload the browser so it connects to the new workspace.
+
+```bash
+python3 -B dashboard/server.py --store .center
+python3 -B dashboard/server.py --store .center --backend rust
+```
+
+Use `--port 4318` for a separate instance or `--port 0` to choose a free port. Never forward this port or share the machine with untrusted processes. The browser is a trusted operator interface. Read the [security model](security.md) before using real data.
+
+## Operate a task
+
+| Screen | What to try |
+|---|---|
+| Overview | Select an agent to inspect assignments. Open the bell for approvals, failed checks and reservations. Change the chart period or focus the chart and use the left and right arrows. |
+| Task board | Choose **New task**, define a goal and checks, enter a dollar cap and grant specific actions per tool. No tool is granted automatically. Open the card, record a first step, then preview an exact request before recording it. |
+| Approvals | Review the exact target, skill, grants, available funds, maximum and shortfall. Choose a decision, supply a reason and confirm. **Reserved** lets you settle actual costs, report overruns and resolve an incident. |
+| Skill library | Configure the four model labels. Edit a template or give it a new ID to copy it. Granting a permission to a skill still requires an explicit grant on each task. |
+| Evidence | Select a task. Record a private source, quote it, then check the quote against a criterion. Record a versioned artifact for text and JSON checks. Inspect failed, stale and missing evidence. |
+| Analytics | Use **Record outcome** on a task to ship, park or kill it. Resume parked work from its card. Update a shipment at later checkpoints. Revenue, costs, returns per hour, stars and feedback use the latest observation. |
+| Handoffs | Choose a task and inspect all three Markdown tabs. Shareable is the default. Review the profile and optional starting event, then download the same bytes in a ZIP. Private files include source text. No packet is sent anywhere. |
+
+Try **Audit checkout accessibility** in the demo. Its write request has a $2.50 ceiling. Approving once reserves that amount. Settling at $1.17 brings the task’s recorded spend from $11.50 to $12.67. The remaining $1.33 of that hold becomes available again. No payment or file edit occurs.
+
+Ctrl+K or ⌘K opens search. Enter chooses the first matching page or task. Escape closes a dialog. The moon and sun switch modes. Only this appearance preference is saved in browser local storage. The menu collapses on narrow screens. State refreshes on focus and every 30 seconds while visible, outside dialogs. Use **Refresh** after another operator command. If a save times out, check the task log before trying again.
+
+## Interpret the numbers
+
+- Active agents count distinct skill assignments on open tasks. Model names are routing labels. Center has no runtime agent processes. The board derives its columns from history, review checks and outcome. Start, approval and outcome controls record the events that move cards.
+- All money inputs use dollars with at most two decimals. Native decisions use integer cents. Spend includes settlements and incident resolutions less refunds. The chart groups events by local calendar day. The cap total sums individual task caps. A shared envelope may further limit an action.
+- Net per hour uses only shipments with measured time. The initial shipment treats zero minutes as unknown. A later observation may record measured zero. Zero total minutes yields a dash.
+- Counts and totals are partial if a scan is incomplete. Check `doctor` and the [recovery procedure](operations.md) before relying on them.
+
+## Storage and builds
+
+Task intake in the UI chooses one skill. Tasks created in the CLI can have several. The request dialog lets you select any frozen skill. The library uses saved templates or, absent those, the first matching pack from tasks sorted by latest activity. Template changes apply only to future tasks. Stop the server and preserve `.dashboard/` separately when using CLI backup or migration, which cover native records and envelopes. V1 tasks are read-only here. Migrate to a new directory using the CLI.
+
+For a source checkout, build the chosen native engine and the web assets once. Node 22+ and npm are recommended for development. Installing dependencies may require registry access. In a prepared kit the generated assets are already under `dashboard/public/`.
+
+```bash
+bash blood/build.sh
+cargo build --release --locked
+npm ci --prefix dashboard
+npm run build --prefix dashboard
+
+# Checks use temporary stores and require both native builds.
+python3 -B dashboard/test_api.py -v
+npm test --prefix dashboard
+```
+
+The browser checks use local Chrome. Override `CHROME_BIN` for another Chromium executable. They exercise both CLIs, empty and populated stores, cross-writer conflicts, mobile navigation, light and dark modes, policy and evidence workflows, and byte comparison of exported files. Screenshots go to `target/dashboard-*.png`. Run `bash comparison/check.sh` for complete native compatibility testing.
+
+The adapter caps requests at 256 KiB, event fields at 8,192 bytes, and native store scans at 32 MiB or 2,001 files including the envelope ledger. The dashboard loads complete histories into the browser. Use the native tools for larger stores, advanced accounting, batch evaluations and recovery.
+
+## Offline kit
+
+After building the assets and both binaries, run `python3 -B dashboard/kit.py x86_64`. For ARM64, first prepare the cross-builds with `bash comparison/emulate.sh` using the compiler, sysroot and QEMU paths described in that script, then use `python3 -B dashboard/kit.py arm64`. The archives in `dist/` contain only named assets, licenses, guides, the adapter and the two architecture-checked executables. Extract into an empty directory, enter `center/` and use the launch command above. ARM64 correctness was tested in emulation. Native hardware performance remains unmeasured.
