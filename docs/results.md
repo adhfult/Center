@@ -1,21 +1,21 @@
 # Blood and Rust results
 
-**Blood remains the default.** On this machine Blood used less memory on short workflows and had the smaller executable. Rust was faster and used less peak memory on the 2,000-event export. The short workflow medians were close. Both implementations passed the same functional checks.
+**Blood remains the default.** Both implementations passed the same functional checks. The tables compare local builds on this host. They include process startup and filesystem waits. The dashboard is shared between the engines.
 
 ## Native Linux x86-64
 
-29 December 2026. Intel Core i5-1135G7, WSL2 Linux, Blood 0.0.26 with Clang 20.1.2, Rust 1.98.1 and locked dependencies. The release binaries were **1,349,128 bytes for Blood** and **2,144,272 bytes for Rust**, excluding shared libraries. Use the source and executable fingerprints in the [raw paired measurements](../comparison/results/upgraded.json) to match builds.
+29 December 2026. Linux x86-64, Blood 0.0.26, Clang 20.1.2 and Rust 1.98.1 (48a229cea 2026-09-01). The release executables occupy **1,376,072 bytes for Blood** and **2,172,416 bytes for Rust**, excluding shared libraries. See the [raw paired measurements](../comparison/results/upgraded.json) for build fingerprints. The one-minute Linux load average was 4.22 before and 3.68 after the run. The main timings ran after browser and QEMU checks finished. The [busier run at the end of the rehearsal log](../comparison/results/release.txt) used the same binaries while browser tests were active. Its 20-command medians were 234.756 ms for Blood and 384.925 ms for Rust. Its 500-task grouped scan medians were 23.07 ms and 71.45 ms. These observations are sensitive to system load. They cannot establish a speed change relative to an older build.
 
 | Workflow | Implementation | Median ms | p95 ms | Median peak KiB | Highest KiB | Saved task bytes |
 |---|---|---:|---:|---:|---:|---:|
-| 20 commands | Blood | 107.686 | 256.085 | 3,088 | 3,132 | 3,652 |
-|  | Rust | 113.596 | 250.465 | 3,316 | 3,376 | 5,807 |
-| 24 commands | Blood | 262.902 | 482.914 | 3,088 | 3,112 | 3,482 |
-|  | Rust | 275.301 | 440.826 | 3,316 | 3,380 | 5,980 |
-| 2,000-event history | Blood | 21.189 | 37.137 | 4,486 | 4,496 | 353,760 |
-|  | Rust | 20.794 | 37.227 | 4,376 | 4,428 | 516,238 |
+| 20 commands | Blood | 80.592 | 103.828 | 3,116 | 3,156 | 3,652 |
+|  | Rust | 88.212 | 116.1 | 3,324 | 3,400 | 5,807 |
+| 24 commands | Blood | 214.055 | 331.312 | 3,116 | 3,156 | 3,482 |
+|  | Rust | 213.646 | 490.262 | 3,328 | 3,392 | 5,980 |
+| 2,000-event history | Blood | 22.213 | 28.4 | 4,490 | 4,524 | 353,760 |
+|  | Rust | 22.951 | 27.328 | 4,400 | 4,448 | 516,238 |
 
-Each scenario ran twice to warm up and then 32 times per engine, alternating order. Time sums separate CLI invocations. Peak RSS is the largest process in the workflow. Saved task bytes exclude the shared ledger and staging copies. These are local observations on an active development machine. Scheduling and filesystem sync latency vary substantially. Avoid extrapolating small timing differences to other devices.
+Each scenario ran twice to warm up and then 32 times per engine, alternating order. Time sums separate CLI invocations. The harness captures the reviewed fingerprint once outside timing and reuses it on retry. Peak RSS is the largest process in the workflow. Saved task bytes exclude the shared ledger and staging copies. These are local observations on an active development machine. Scheduling and filesystem sync latency vary substantially. Avoid extrapolating small timing differences to other devices.
 
 1. **Lifecycle** opens a v2 task, records action decisions and legacy evidence, tests over-budget and forbidden proposals, settles a charge, reports shipment and exports three files.
 2. **Review** creates a shared envelope and previews a proposal, retries an approval with the same ID, denies an overrun, records fractional usage, settles and attaches a receipt. It checks source, quote and artifact revisions, verifies strict readiness, observes a shipment, exports a shareable packet, backs up, restores and runs diagnostics.
@@ -27,48 +27,59 @@ The [grouped summary run](../comparison/results/groups.txt) includes independent
 
 | Tasks | Engine | Median ms | Peak KiB | Task files opened | Sample lock wait ms |
 |---:|---|---:|---:|---:|---:|
-| 40 | Blood | 2.07 | 3,408 | 40 | 1.02 |
-| 120 | Blood | 3.33 | 4,048 | 120 | 2.39 |
-| 500 | Blood | 15.96 | 7,184 | 500 | 12.11 |
-| 40 | Rust | 3.45 | 4,144 | 40 | 2.04 |
-| 120 | Rust | 8.53 | 5,944 | 120 | 6.96 |
-| 500 | Rust | 27.15 | 14,780 | 500 | 24.36 |
+| 40 | Blood | 1.82 | 3,436 | 40 | 0.83 |
+| 120 | Blood | 4.17 | 4,048 | 120 | 3.39 |
+| 500 | Blood | 14.87 | 7,340 | 500 | 12.11 |
+| 40 | Rust | 2.74 | 4,172 | 40 | 1.64 |
+| 120 | Rust | 5.93 | 6,040 | 120 | 5.11 |
+| 500 | Rust | 42.42 | 14,768 | 500 | 46.12 |
 
 Run `timeout 180 python3 -B comparison/groups.py` after building both release binaries. On Linux the harness validates all effective balances, counts task opens with inotify in a separate run, then measures five fresh processes. It probes a waiting exclusive lock once during a separate summary and checks one real competing writer. Lock wait excludes process startup and the beginning of the read. It varies with scheduling. The timings exclude browser rendering and the dashboard cache.
 
 ## Paid writes during reviews
 
-The [write benchmark](../comparison/results/writes.txt) starts each pair with 40 tasks and 2,000 events on the target. It records a request for 1¢ and an approval with a balance precondition. One warmup and 20 measured pairs per scenario. External cost was $0. The nearest-rank p95 comes from the 19th ordered sample.
+The [write benchmark](../comparison/results/writes.txt) starts each pair with 40 tasks and 2,000 events on the target. It records a request for 1¢ and an approval with a balance and funding precondition. One warmup and 20 measured pairs per scenario. External cost was $0. The nearest-rank p95 comes from the 19th ordered sample.
 
 | Scenario | Blood request p95 | Rust request p95 | Blood approval p95 | Rust approval p95 |
 |---|---:|---:|---:|---:|
-| Independent | 20.69 ms | 48.07 ms | 15.90 ms | 64.32 ms |
-| Shared | 74.78 ms | 113.65 ms | 71.92 ms | 108.47 ms |
-| Shared with review and backup | 599.67 ms | 779.59 ms | 571.76 ms | 661.85 ms |
+| Independent | 16.71 ms | 16.49 ms | 17.51 ms | 17.75 ms |
+| Shared | 38.72 ms | 38.01 ms | 35.39 ms | 41.99 ms |
+| Shared with review and backup | 230.57 ms | 242.51 ms | 231.8 ms | 238.68 ms |
 
-The last case releases a lock with a summary and backup competing with each write. The writer sometimes acquired the lock before backup. Every backup matched the exact task and ledger bytes from the same side of the decision and passed native replay. No write reached the dashboard's eight-second native timeout. The largest observed latency was 1.33 seconds. The single lock makes recovery understandable but costs time under contention. Repeat with `timeout 560 python3 -B comparison/writes.py` before increasing workload limits.
+The last case releases a lock with a summary and backup competing with each write. The backup preceded the writer in every measured pair in the main run. Every backup matched the exact task and ledger bytes from the same side of the decision and passed native replay. No write reached the dashboard's eight-second native timeout. The largest observed latency was 0.73 seconds. The single lock makes recovery understandable but costs time under contention. Repeat with `timeout 560 python3 -B comparison/writes.py` before increasing workload limits.
 
-## Earlier independent-task scale baseline
-
-These older measurements predate the shared-budget changes. Use them as historical context.
-
-
+## Independent-task scale
 
 | Native task | Blood | Rust |
 |---|---:|---:|
-| 100 tasks with writer, three inbox p95 values in ms | 8.15 / 11.72 / 8.88 | 7.48 / 6.16 / 6.45 |
-| 1,000 tasks with writer, inbox p95 ms | 27.51 | 51.94 |
-| Mixed 2k / 10k / 50k replay, p95 ms | 8.65 / 33.48 / 112.21 | 10.79 / 24.45 / 114.06 |
-| Mixed 50k peak RSS KiB | 22,900 | 25,240 |
-| Slowest of ten warmed 10k searches, ms | 25.39 | 25.49 |
+| 100 tasks with writer, three inbox p95 values in ms | 7.37 / 8.28 / 6.36 | 11.43 / 10.58 / 17.97 |
+| 1,000 tasks with writer, inbox p95 ms | 29.54 | 36.55 |
+| Mixed 2k / 10k / 50k replay, p95 ms | 5.00 / 17.68 / 127.88 | 8.82 / 55.24 / 165.65 |
+| Mixed 50k peak RSS KiB | 23,148 | 25,380 |
+| Slowest of ten warmed 10k searches, ms | 24.83 | 28.53 |
 
-The [raw qualification report](../comparison/results/qualification-main.json) shows no threshold crossing for either binary. Keep JSON for now. The [qualification guide](qualification.md) defines the workloads and trigger rules. Repeat on the intended system before making a hardware recommendation.
+The [qualification report](../comparison/results/qualification-main.json) did not flag any storage or indexing threshold on this host. See the [workloads and thresholds](qualification.md). Repeat on the intended system before making a hardware recommendation.
+
+## Browser reliability
+
+The [release rehearsal](../comparison/results/release.txt) passed ten consecutive times against the same binaries and assets. Each rehearsal ran parity, mixed races, malformed-history checks, 19 focused adapter tests and the browser exercise on both engines. Separately, all 57 adapter tests, both crossover fixture orders, the 13-page browser suite at five widths and both advisor flows passed. The full build and wide browser suite ran separately from the ten repetitions.
+
+| Engine | Escape presses with focus restored | During loading | Warm median ms | Warm p95 ms |
+|---|---:|---:|---:|---:|
+| Blood | 100 | 31 | 137.0 | 547 |
+| Rust | 100 | 30 | 129.0 | 580 |
+
+Both warm p95 values exceeded the proposed 500 ms field target under mixed load. Profile navigation with and without the activity panel on the intended client before judging responsiveness.
+
+The cancellation check sends Escape during loading, at the transition or after the wide details panel opens. Each case requires the dialog to close and return keyboard focus to its trigger. The browser check also exercises stale confirmation, a missing sibling, a disputed charge, confirmed excess, a credit, the recorded balance and accessible navigation names. It does not certify accessibility.
+
+The project view mounts 24 of 500 cards on the first page and 20 on the last. The main panel contained 591 elements in the synthetic runs, down from 11,034 in the previous audit. Warm figures measure 50 link activations per engine through the first visible page using Playwright on an active x86-64 host, with the activity inspector open. Earlier runs waited for the 500th card. The two timings are not directly comparable. These figures include scheduling and exclude final paint. Native ARM64 and human measurements remain open.
 
 ## Correctness
 
 - Each release passed the same 16 CLI tests. Shared Python tests cover intake, evidence, outcomes, retries, permissions, accounting, private exports and recovery. They exercise malformed grant forms, invalid Unicode, maximum unsigned amounts, zero budgets, stale approvals and snapshot truncation.
 - Four writer orders produced equivalent outputs, parsed histories and packets on the comparison flows. Twelve mixed-language races passed. Each binary rejected all 14 malformed comparison histories. Separate tests exercise two tasks competing for one envelope.
-- Thirty-one deliberate interruptions per implementation cover the creation of a shared budget, both child enrollments and a reservation immediately before and after file and directory sync. A retry after reopening produced exactly one reservation. Recovery itself was interrupted twice. These are process crash tests.
+- Thirty-two deliberate interruptions per implementation cover the creation of a shared budget, both child enrollments, confirmation of an excess charge and reservation writes around file and directory sync. Reopening and retrying preserved the original decision without doubling reservations or confirmed losses. Recovery itself was interrupted twice. These are process crash tests.
 - The [standalone policy matrix](comparison.md) matched on 6,144 inputs. Each production assessment passed 45,024 independent expectations. The evaluator also runs against [fixed expectations](../examples/preview.json). Agreement alone cannot detect a mistake common to both implementations.
 - Cross-compiled ARM64 Linux executables passed the [emulated checks](../comparison/results/arm64-emulated.txt). Native ARM64 latency and memory remain unmeasured. The [synthetic route comparison](insights.md) and operator pilot exercise the measurement tools. No human review time or actual model quality is inferred.
 

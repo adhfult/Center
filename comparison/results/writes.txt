@@ -1,15 +1,17 @@
+Host load before run 3.68 9.36 10.44
 Synthetic local writes, external cost $0, 540 s cap, 40 tasks, 2000 initial events, one warmup, 20 pairs per case, nearest-rank p95
-center-blood sha256 fc8f2bb8d73dd66c8931c7dfa1d15a771f62a98740558c4186708a14a9ef568e
-center-blood independent idle request median_ms 15.7 p95_ms 20.69 max_ms 23.11 above_8s 0 writer_first -
-center-blood independent idle approve median_ms 13.83 p95_ms 15.9 max_ms 16.46 above_8s 0 writer_first -
-center-blood grouped idle request median_ms 47.82 p95_ms 74.78 max_ms 95.39 above_8s 0 writer_first -
-center-blood grouped idle approve median_ms 47.29 p95_ms 71.92 max_ms 72.42 above_8s 0 writer_first -
-center-blood grouped review+backup request median_ms 345.98 p95_ms 599.67 max_ms 634.09 above_8s 0 writer_first 0
-center-blood grouped review+backup approve median_ms 337.8 p95_ms 571.76 max_ms 1080.42 above_8s 0 writer_first 3
-center sha256 8e185e7bf77bb5109251a5eb67e0bad63ab1ebd128033f1ab4e58aaad9725983
-center independent idle request median_ms 32.82 p95_ms 48.07 max_ms 51.03 above_8s 0 writer_first -
-center independent idle approve median_ms 36.21 p95_ms 64.32 max_ms 76.24 above_8s 0 writer_first -
-center grouped idle request median_ms 73.13 p95_ms 113.65 max_ms 120.41 above_8s 0 writer_first -
-center grouped idle approve median_ms 75.58 p95_ms 108.47 max_ms 115.76 above_8s 0 writer_first -
-center grouped review+backup request median_ms 528.18 p95_ms 779.59 max_ms 951.51 above_8s 0 writer_first 1
-center grouped review+backup approve median_ms 500.55 p95_ms 661.85 max_ms 1325.44 above_8s 0 writer_first 1
+center-blood sha256 a939cbc3b59f14c56246d28b08ed77a8ef7d4901cd3dcd0de0e07377c1039e4b
+center-blood independent idle request median_ms 13.74 p95_ms 16.71 max_ms 18.18 above_8s 0 writer_first -
+center-blood independent idle approve median_ms 13.88 p95_ms 17.51 max_ms 18.17 above_8s 0 writer_first -
+center-blood grouped idle request median_ms 32.65 p95_ms 38.72 max_ms 44.4 above_8s 0 writer_first -
+center-blood grouped idle approve median_ms 31.34 p95_ms 35.39 max_ms 37.9 above_8s 0 writer_first -
+center-blood grouped review+backup request median_ms 178.64 p95_ms 230.57 max_ms 255.03 above_8s 0 writer_first 0
+center-blood grouped review+backup approve median_ms 176.74 p95_ms 231.8 max_ms 725.33 above_8s 0 writer_first 0
+center sha256 c6174aa6abeafdda5fc2f3b18924709c14cdb641d0c19e2eb57cd6ac2099d116
+center independent idle request median_ms 14.84 p95_ms 16.49 max_ms 18.59 above_8s 0 writer_first -
+center independent idle approve median_ms 15.02 p95_ms 17.75 max_ms 18.44 above_8s 0 writer_first -
+center grouped idle request median_ms 31.79 p95_ms 38.01 max_ms 45.08 above_8s 0 writer_first -
+center grouped idle approve median_ms 32.07 p95_ms 41.99 max_ms 43.0 above_8s 0 writer_first -
+center grouped review+backup request median_ms 190.09 p95_ms 242.51 max_ms 247.84 above_8s 0 writer_first 0
+center grouped review+backup approve median_ms 190.74 p95_ms 238.68 max_ms 254.24 above_8s 0 writer_first 0
+Host load after run 3.49 8.86 10.25

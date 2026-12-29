@@ -38,11 +38,13 @@ comparison/production.py
 comparison/production.rs
 comparison/qualify.py
 comparison/repair_text.py
+comparison/results/active95.txt
 comparison/results/arm64-emulated.txt
 comparison/results/baseline.json
 comparison/results/full.json
 comparison/results/groups.txt
 comparison/results/qualification-main.json
+comparison/results/release.txt
 comparison/results/upgraded.json
 comparison/results/v2.json
 comparison/results/writes.txt

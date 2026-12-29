@@ -1,12 +1,19 @@
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.22s
+Emulated ARM64 build stage passed. No native qualification or timing.
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.22s
 blood 20 decision scenarios and 5 handoffs checked. No human scores.
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.69s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.32s
 rust 20 decision scenarios and 5 handoffs checked. No human scores.
+Emulated ARM64 cli stage passed. No native qualification or timing.
 Intake checks passed in both directions
+Emulated ARM64 intake stage passed. No native qualification or timing.
 Disputed checks, unresolved reports, stale shipments and handoff differences passed.
 Required tests, mixed writers, matching targets, replay and redaction passed.
 Evidence replay, readiness and three-file handoff checks passed.
+Emulated ARM64 proof stage passed. No native qualification or timing.
 Offline pilot and outcome checks passed.
-blood decisions, recovery, privacy, sibling race, desk, rollback, 31 interruptions passed
-rust decisions, recovery, privacy, sibling race, desk, rollback, 31 interruptions passed
-Emulated ARM64 correctness checks passed. No native qualification or timing.
+Emulated ARM64 insights stage passed. No native qualification or timing.
+blood decisions, recovery, privacy, sibling race, desk, cohort integrity, funding, loss recovery, rollback, 32 interruptions passed
+rust decisions, recovery, privacy, sibling race, desk, cohort integrity, funding, loss recovery, rollback, 32 interruptions passed
+Emulated ARM64 workflows stage passed. No native qualification or timing.
+SHA256 emulated/center-blood 749043f2c835386942c5339659f15bc368da2b490fad7304ec3d8bfd9f351be9
+SHA256 aarch64-unknown-linux-gnu/release/center b6eb385a9a9d38075b201d8442c1e8eb68f4c6ce27c082690063201a38907d91

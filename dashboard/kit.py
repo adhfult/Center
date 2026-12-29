@@ -21,7 +21,7 @@ def kit(arch):
     for name in ("examples/task.json", "examples/required-tests.json", "examples/skill.json", "examples/preview.json",
                  "comparison/results/qualification-main.json",
                  "comparison/results/groups.txt", "comparison/results/writes.txt", "comparison/results/upgraded.json",
-                 "comparison/results/arm64-emulated.txt"):
+                 "comparison/results/release.txt", "comparison/results/arm64-emulated.txt"):
         files[name] = name
     for example in ["quality", "policy"]:
         for part in ["cases", "results"]:
