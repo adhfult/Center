@@ -292,6 +292,15 @@ async function exercise(backend, demo) {
       await page.locator('.workGroup summary').first().click()
       await page.locator('.workGroup[open] .workStats').waitFor()
       await nav('Knowledge')
+      await page.getByRole('button', { name: 'Add fact', disabled: false }).waitFor()
+      const notebookReload = page.waitForResponse(
+        (r) =>
+          r.url().endsWith('/api') &&
+          r.request().postDataJSON()?.op === 'knowledge' &&
+          r.request().postDataJSON().action === 'list',
+      )
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      assert((await notebookReload).ok())
       await click('Add fact')
       await page.getByLabel('Project', { exact: true }).fill('International launch')
       await page.getByLabel('Fact', { exact: true }).fill('Confirmation is required')
@@ -458,13 +467,18 @@ async function exercise(backend, demo) {
         await click(profile)
         await click('EVIDENCE.md')
         await page.locator('pre').waitFor()
-        const preview = await page.locator('pre').textContent()
+        const previews = {}
+        for (const filename of ['EVIDENCE.md', 'SPEC.md', 'ACCEPTANCE.md']) {
+          await click(filename)
+          previews[filename] = await page.locator('pre').textContent()
+        }
         const dl = page.waitForEvent('download')
         await click('Download ZIP')
         const download = await dl
         const files = unzipSync(await readFile(await download.path()))
         assert.deepEqual(Object.keys(files).sort(), ['ACCEPTANCE.md', 'EVIDENCE.md', 'SPEC.md'])
-        assert.equal(strFromU8(files['EVIDENCE.md']), preview)
+        for (const [name, content] of Object.entries(previews))
+          assert.deepEqual(Buffer.from(files[name]), Buffer.from(content, 'utf8'))
         assert.equal(
           Object.values(files)
             .map((x) => strFromU8(x))
