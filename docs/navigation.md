@@ -2,6 +2,8 @@
 
 29 December 2026 · supervised local software · Linux x86-64 · 500 synthetic tasks
 
+This report covers the earlier four-worker test. See the [eight-worker Activity comparison](activity.md) for the subsequent build and its limits.
+
 **9.50/10 for supervised local software**, up from 9.45. Performance moves from 9.0 to 9.5 under the agreed warm-navigation target. The other nine equally weighted engineering judgments remain 9.5. The score excludes physical ARM64 performance and human usability. Both remain [separate field checks](qualification.md#field-trial-checklist).
 
 On the release build, all four engine and Activity combinations cleared 500 ms at p95 on both timers. The slowest of the 200 measured release interactions was 447.6 ms. Median renderer scripting dropped from 14.75–17.1 ms to 4.4–5.2 ms. Median renderer CPU fell in every condition.
