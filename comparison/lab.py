@@ -39,14 +39,23 @@ def compare(suite, samples):
         return reports[0]
 
 
-def freeze(cases, run, dataset_version, metric):
+def freeze(cases, run, dataset_version, metric, objective, families_reviewed, minimum_gain, **caps):
+    if objective == "assisted":
+        metric = list(lab.METRICS)
     suite = lab.freeze(load(cases), dataset_version, metric)
+    limits = {k: n for k, n in caps.items() if n is not None}
+    design = lab.bind(suite, objective, families_reviewed, limits or None, minimum_gain)
+    if design["study"]["clusters"]:
+        print("Similar cases detected. No suggestion until deduplicated in a new run.",
+              design["study"]["clusters"])
+    if not families_reviewed:
+        print("Source families unchecked. Descriptive results only.")
     compare(suite, lab.template(suite, probe=True))
     run.mkdir(mode=0o700)
     save(run / "cases.json", suite)
     save(run / "freeze.json", dict(run_id=suite["run_id"], suite_sha256=lab.digest(suite),
-                                   design_sha256=lab.design_id(suite)))
-    save(run / "template.json", lab.template(suite))
+                                   design=design, design_sha256=lab.design_id(suite, design)))
+    save(run / "template.json", lab.template(suite, design))
     print("Frozen run", suite["run_id"], "• Record measurements in a copy of template.json.")
 
 
@@ -54,17 +63,20 @@ def frozen(run):
     lab.require(run.is_dir() and not run.is_symlink(), "Use a real run directory.")
     suite = load(run / "cases.json")
     manifest = load(run / "freeze.json")
+    design = manifest.get("design")
+    lab.check_design(suite, design)
     lab.require((run / "cases.json").read_bytes() == lab.encoded(suite)
                 and lab.digest(suite) == manifest["suite_sha256"]
                 and suite["run_id"] == manifest["run_id"]
-                and lab.design_id(suite) == manifest["design_sha256"],
+                and lab.design_id(suite, design) == manifest["design_sha256"],
                 "Frozen inputs changed. Start a new run.")
-    return suite
+    return suite, design
 
 
 def score(run, results):
-    suite, samples = frozen(run), load(results)
-    record = lab.scored(suite, samples, compare(suite, samples))
+    suite, design = frozen(run)
+    samples = load(results)
+    record = lab.scored(suite, samples, compare, design)
     save(run / "results.json", samples)
     for name, value in record.items():
         save(run / f"{name}.json", value)
@@ -73,7 +85,8 @@ def score(run, results):
 
 def checked(run):
     record = {name: load(run / f"{name}.json") for name in ("results", "report", "ballot", "key")}
-    lab.checked(frozen(run), **record)
+    suite, design = frozen(run)
+    lab.checked(suite, design=design, **record)
     return record
 
 
@@ -116,6 +129,14 @@ def main():
             sub.add_argument(arg, type=str if arg == "reviewer" else Path)
         if name == "freeze":
             sub.add_argument("--dataset-version", default="v1")
+            sub.add_argument("--objective", choices=("raw", "assisted"), default="raw")
+            sub.add_argument("--families-reviewed", action="store_true",
+                             help="Attest that independent source families were checked.")
+            sub.add_argument("--minimum-gain", type=int, default=5,
+                             help="Required quality gain in percentage points, at least 5.")
+            for name in lab.LIMITS:
+                sub.add_argument("--max-" + name.replace("_", "-"), dest=name, type=int,
+                                 help="Per configuration across all cases. Required for assisted runs.")
             sub.add_argument("--metric", action="append", choices=lab.METRICS, default=[])
     commands.add_parser("history").add_argument("runs", type=Path, nargs="+")
     args = vars(parser.parse_args())

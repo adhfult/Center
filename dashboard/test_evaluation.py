@@ -133,8 +133,10 @@ class Evaluation(unittest.TestCase):
     def test_development_votes_cannot_reverse_held_out_review(self):
         report = dict(kind="quality", variants=[dict(id=name, reason="review required",
                       holdout=dict(samples=["hold"])) for name in ("a","b")],
-                      pairs=[dict(decisive=10, difference_points=10, baseline="a", challenger="b",
+                      pairs=[dict(decisive=10, wins=10, losses=0, ties=90, difference_points=10, baseline="a", challenger="b",
                                   challenger_win_wilson95_excluding_ties=lab.interval(10, 10))])
+        report["study"] = dict(families_reviewed=True, minimum_gain=5, clusters=[],
+                               effective_holdouts=50, objective="raw")
         items, blank, votes = {}, [], []
         for name, held, dev in (("a", 4, 0), ("b", 3, 4)):
             for case, score in (("hold", held), ("dev", dev)):
@@ -146,18 +148,133 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(result["means"], {"a":4,"b":3})
         self.assertEqual(result["recommended"], [])
 
+    def study(self, *, assisted=False, edited=False, critical=False, numbered=False,
+              reviewed=True, minimum_gain=5, caps=None, engine=0, cents=0):
+        suite = json.loads(payload()["cases"])
+        suite["cases"] = [dict(suite["cases"][0], id=f"q{i}", family=f"f{i}",
+                               input=(f"Entry {i}: what day follows Sunday?" if numbered
+                                      else f"Convert {i} meters to centimeters"),
+                               expected="Monday" if numbered else str(i*100),
+                               safety_critical=(critical and i == 1), cap_cents=cents,
+                               split="holdout" if i else "development") for i in range(51)]
+        limits = dict(p95_ms=5000, operator_ms=51000, corrections=51,
+                      peak_ram_mib=32, context_tokens=100, settled_cents=0)
+        key = self.request("freeze", engine, cases=json.dumps(suite), version="study1",
+                           metrics=list(lab.METRICS), families_reviewed=reviewed,
+                           objective="assisted" if assisted else "raw", minimum_gain=minimum_gain,
+                           limits=dict(limits, **(caps or {})) if assisted else None)["active"]["id"]
+        samples = json.loads(self.request("download", id=key, file="template")["text"])
+        for i, case in enumerate(suite["cases"]):
+            for j, variant in enumerate(samples["variants"]):
+                sample = variant["samples"][i]
+                wrong = edited if j else i > 40
+                sample.update(first="wrong" if wrong else case["expected"],
+                              output=case["expected"] if j or not wrong else "wrong",
+                              corrections=int(j and edited), decision="allowed",
+                              elapsed_ms=5000 if j else 50, settled_cents=str(j*cents), completed=True,
+                              budget_stop=False, peak_ram_mib=32, context_tokens=100)
+                if assisted:
+                    self.assertIsNone(sample["operator_ms"])
+                    sample["operator_ms"] = j*1000
+        if assisted and edited:
+            sample["operator_ms"] = 0
+            with self.assertRaisesRegex(Problem, "operator milliseconds"):
+                self.request("score", id=key, results=json.dumps(samples))
+            sample["operator_ms"] = 1000
+        report = self.request("score", 1-engine, id=key, results=json.dumps(samples))["active"]["report"]
+        votes = json.loads(self.request("download", id=key, file="ballot")["text"])
+        for vote in votes:
+            vote.update(score=4 if vote["output"] == vote["reference"] else 0,
+                        reason="Exact", key_valid=True, unsupported=False)
+        state = self.request("review", engine, id=key, reviewer="Tester", votes=json.dumps(votes))
+        return report, state["active"]["review"], state["history"]
+
+    def test_first_attempt_ballot_pairs_and_safety(self):
+        report, review, history = self.study(edited=True, critical=True)
+        self.assertEqual(report["pairs"][0]["losses"], 40)
+        self.assertEqual(report["pairs"][0]["wins"], 0)
+        self.assertEqual(review["means"]["candidate"], 0)
+        self.assertEqual(review["recommended"], [])
+        self.assertEqual(history[1]["first_safety_failures"], 1)
+        self.assertEqual(history[1]["safety_failures"], 0)
+        self.assertEqual(history[1]["verified"], 50)
+        self.assertEqual(history[1]["first_verified"], 0)
+        report, review, _ = self.study(edited=True, critical=True, assisted=True, engine=1)
+        self.assertEqual(report["pairs"][0]["wins"], 10)
+        self.assertEqual(review["means"]["candidate"], 4)
+        self.assertEqual(report["variants"][1]["first_safety_failures"], 1)
+        self.assertEqual(review["recommended"], [])
+
+    def test_repeated_prompts_and_independence(self):
+        report, review, _ = self.study(numbered=True)
+        self.assertEqual(report["study"]["effective_holdouts"], 0)  # Includes development
+        self.assertEqual(len(report["study"]["clusters"][0]), 51)
+        self.assertEqual(report["pairs"][0]["decisive"], 0)
+        self.assertIsNone(report["pairs"][0]["challenger_win_wilson95_excluding_ties"])
+        self.assertEqual(review["recommended"], [])
+        self.assertEqual(self.study(reviewed=False)[1]["recommended"], [])
+        report, review, _ = self.study(engine=1)
+        self.assertEqual(report["study"]["effective_holdouts"], 50)
+        self.assertEqual(review["recommended"], ["candidate"])
+        self.assertEqual(self.study(minimum_gain=21)[1]["recommended"], [])
+        examples = [dict(id=f"i{i}", input=f"Question {i}. Find the top five cities",
+                         expected="result", split="holdout") for i in range(5)]
+        self.assertEqual(lab.family_check(examples)["effective_holdouts"], 1)
+
+    def test_assisted_workflow_limits_and_distinct_histories(self):
+        _, review, history = self.study(assisted=True, edited=True)
+        self.assertEqual(review["recommended"], ["candidate"])
+        self.assertEqual(history[1]["operator_ms"], 51000)
+        caps = dict(p95_ms=4999, operator_ms=50999, corrections=50,
+                    peak_ram_mib=31, context_tokens=99)
+        report, review, history = self.study(assisted=True, edited=True, caps=caps)
+        self.assertEqual(len(history), 2)
+        self.assertEqual(set(report["variants"][1]["exceeded"]), set(caps))
+        self.assertEqual(review["recommended"], [])
+        report, review, _ = self.study(assisted=True, cents=1, caps=dict(settled_cents=50))
+        self.assertEqual(report["variants"][1]["exceeded"], ["settled_cents"])
+        self.assertEqual(review["recommended"], [])
+        with self.assertRaises(Problem):
+            self.request("freeze", cases=payload()["cases"], version="v1",
+                         metrics=list(lab.METRICS), objective="assisted", limits=caps)
+        with self.assertRaises(Problem):
+            self.request("freeze", cases=payload()["cases"], version="v1",
+                         metrics=list(lab.METRICS), objective="assisted",
+                         limits=dict(caps, settled_cents=False))
+
+    def test_frozen_objective_fingerprint(self):
+        suite = lab.freeze(json.loads(payload()["cases"]), "v1", [])
+        design = lab.bind(suite)
+        design["study"]["families_reviewed"] = True
+        with self.assertRaises(lab.Invalid):
+            lab.check_design(suite, design)
+
+    def test_numbered_trial_labels(self):
+        for pattern in ("Trial {}: what day follows Sunday?", "What day follows Sunday? {}."):
+            cases = [dict(id=str(i), input=pattern.format(i), expected="Monday", split="holdout")
+                     for i in range(50)]
+            self.assertEqual(lab.family_check(cases)["effective_holdouts"], 1)
+
     def test_independent_selection_thresholds(self):
         verdict = dict(kind="quality", variants=[dict(reason="review required")]*2,
-                       pairs=[dict(decisive=10, difference_points=10, baseline="a", challenger="b",
+                       pairs=[dict(decisive=10, wins=10, losses=0, ties=90, difference_points=10, baseline="a", challenger="b",
                                    challenger_win_wilson95_excluding_ties=lab.interval(10, 10))])
         def choose(a=3, b=4, unsupported=0):
             return lab.decision(verdict, dict(a=a,b=b), dict(a=0,b=unsupported), [])[0]
+        self.assertFalse(choose())  # Historical report without a frozen objective
+        verdict["study"] = dict(families_reviewed=True, minimum_gain=5, clusters=[],
+                                effective_holdouts=50, objective="raw")
         self.assertEqual(choose(), ["b"])
         self.assertFalse(choose(b=3))
         self.assertFalse(choose(unsupported=1))
-        verdict["pairs"][0]["difference_points"] = 1
+        pair = verdict["pairs"][0]
+        pair.update(wins=53, decisive=53, ties=226, difference_points=19)
+        verdict["study"]["minimum_gain"] = 19
         self.assertFalse(choose())
-        verdict["pairs"][0]["difference_points"] = 10
+        pair.update(wins=10, decisive=10, ties=990, difference_points=1)
+        verdict["study"]["minimum_gain"] = 5
+        self.assertFalse(choose())
+        pair.update(ties=90, difference_points=10)
         verdict["pairs"][0]["decisive"] = 1
         self.assertFalse(choose())
         verdict["pairs"][0]["decisive"] = 10

@@ -30,3 +30,13 @@
     white-space: normal;
   }
 }
+.experiment .studyCriteria {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.experiment .studyCriteria [role='alert'] {
+  border-inline-start: 3px solid currentColor;
+  padding-inline-start: 12px;
+}

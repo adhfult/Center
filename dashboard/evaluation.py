@@ -74,13 +74,15 @@ def load(folder):
             suite = record["suite"]
             lab.require(key == suite["run_id"] and "created" in record
                         and isinstance(record["practice"], bool), "Invalid run.")
+            design = record.get("design")
+            lab.check_design(suite, design)
             if "report" in record:
-                lab.checked(suite, record["results"], record["report"], record["ballot"], record["key"])
+                lab.checked(suite, record["results"], record["report"], record["ballot"], record["key"], design)
                 if "review" in record:
                     lab.require(record["review"]["report_sha256"] == lab.digest(record["report"]),
                                 "Invalid review.")
             else:
-                lab.require(set(record) == {"created", "suite", "practice"}, "Incomplete run.")
+                lab.require(set(record) - {"design"} == {"created", "suite", "practice"}, "Incomplete run.")
         return runs
     except (KeyError, ValueError, TypeError, AttributeError, RecursionError) as exc:
         raise lab.Invalid("Experiment history changed. Restore a verified backup.") from exc
@@ -107,10 +109,10 @@ def persist(folder, runs):
 def summary(runs, active):
     index, history, prior = [], [], {}
     selection = runs.get(active)
-    selected_design = lab.design_id(selection["suite"]) if selection else None
+    selected_design = lab.design_id(selection["suite"], selection.get("design")) if selection else None
     for key, record in sorted(runs.items(), key=lambda item: item[1]["created"]):
         suite = record["suite"]
-        same = bool(selection and record["practice"] == selection["practice"] and lab.design_id(suite) == selected_design)
+        same = bool(selection and record["practice"] == selection["practice"] and lab.design_id(suite, record.get("design")) == selected_design)
         index.append(dict(id=key, name=suite["id"], version=suite["dataset_version"],
                           created=record["created"], practice=record["practice"], same=same,
                           status="Reviewed" if "review" in record else
@@ -124,24 +126,31 @@ def summary(runs, active):
     response = dict(runs=index[::-1], history=history)
     if selection:
         suite = selection["suite"]
+        review = selection.get("review")
+        if review and "design" not in selection:
+            review = dict(review, recommended=[], reason="Historical comparison only. Freeze a new objective.")
         response["active"] = dict(id=active, sha256=lab.digest(suite), cases=len(suite["cases"]),
                                   configurations=suite["configurations"], metrics=suite["metrics"],
-                                  report=selection.get("report"), review=selection.get("review"))
+                                  study=selection.get("design", {}).get("study"),
+                                  report=selection.get("report"), review=review)
     return response
 
 
-def practice_samples(suite):
+def practice_samples(suite, design):
     # Never attach a new identity to imported results. This exercise is restricted
     # to bundled synthetic fixtures, with no experimental recommendation.
     base = lab.parse((EXAMPLES / "quality-cases.json").read_bytes())
     lab.require(lab.digest(base) == lab.digest({k: v for k, v in suite.items()
                                                if k not in ("run_id", "dataset_version", "metrics")}),
                 "Practice example changed. Start a fresh practice run.")
-    samples = lab.template(suite)
+    samples = lab.template(suite, design)
     fixture = lab.parse((EXAMPLES / "quality-results.json").read_bytes())
     for row, original in zip(samples["variants"], fixture["variants"], strict=True):
         for sample, value in zip(row["samples"], original["samples"], strict=True):
             sample.update(value, completed=True)
+            if lab.assisted(design):
+                sample["operator_ms"] = 100
+                sample["elapsed_ms"] += 100
             for metric in suite["metrics"]:
                 sample[metric] = 512 if metric == "context_tokens" else 128
     return samples
@@ -152,6 +161,9 @@ def handle(center, data, lock, problem):
     fields = {"list": ["id"], "freeze": ["cases", "version", "metrics"],
               "repeat": ["id"], "download": ["id", "file"], "practice": ["id"],
               "score": ["id", "results"], "review": ["id", "votes", "reviewer"]}
+    if action == "freeze":
+        fields[action] += [k for k in ("objective", "families_reviewed", "limits", "minimum_gain")
+                           if k in data]
     mutate = action in ("freeze", "repeat", "practice", "score", "review")
     lab.require(action in fields and set(data) == {"op", "action", *fields[action],
                 *(["confirm"] if mutate else [])} and (not mutate or data["confirm"] is True),
@@ -164,7 +176,7 @@ def handle(center, data, lock, problem):
     previous = runs.get(key)
     lab.require(action == "freeze" or previous, "Choose a saved run.")
     if action == "download":
-        files = {"cases": previous["suite"], "template": lab.template(previous["suite"])}
+        files = {"cases": previous["suite"], "template": lab.template(previous["suite"], previous.get("design"))}
         if "report" in previous:
             files.update({name: previous[name] for name in ("report", "ballot", "results")})
         lab.require(data["file"] in files, "Choose an available file.")
@@ -179,25 +191,30 @@ def handle(center, data, lock, problem):
             practice = data["cases"] == "practice"
             source = ((EXAMPLES / "quality-cases.json").read_bytes() if practice else data["cases"])
             suite = lab.freeze(lab.parse(source), data["version"], data["metrics"])
+            design = lab.bind(suite, data.get("objective", "raw"), data.get("families_reviewed", False),
+                              data.get("limits"), data.get("minimum_gain", 5))
         else:
             source = previous["suite"]
             practice = previous["practice"]
             suite = lab.freeze({k: v for k, v in source.items()
                                 if k not in ("run_id", "dataset_version", "metrics")},
                                source["dataset_version"], source["metrics"])
+            old = previous.get("design", {}).get("study", {})
+            design = lab.bind(suite, **{k: old[k] for k in
+                              ("objective", "families_reviewed", "limits", "minimum_gain") if k in old})
         evaluate(suite, lab.template(suite, probe=True))
         key = suite["run_id"]
         previous = None
-        record = dict(suite=suite, created=datetime.now(timezone.utc).isoformat(), practice=practice)
+        record = dict(suite=suite, design=design, created=datetime.now(timezone.utc).isoformat(), practice=practice)
     else:
         suite = previous["suite"]
         record = previous.copy()
         if action in ("score", "practice"):
             lab.require("report" not in previous and (action == "practice") == previous["practice"],
                         "Choose a run that is still collecting results.")
-            samples = practice_samples(suite) if action == "practice" else lab.parse(data["results"])
-            lab.check_binding(suite, samples)
-            record.update(lab.scored(suite, samples, evaluate(suite, samples)), results=samples)
+            design = previous.get("design")
+            samples = practice_samples(suite, design) if action == "practice" else lab.parse(data["results"])
+            record.update(lab.scored(suite, samples, evaluate, design), results=samples)
             lab.require(len(lab.encoded(record["ballot"])) <= 150 * 1024,
                         "Use the CLI for this large review ballot.")
         else:

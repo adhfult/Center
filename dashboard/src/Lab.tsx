@@ -26,7 +26,69 @@ type Metrics = {
   unauthorized: number
   corrections: number
 }
+const capNames = {
+  operator_ms: 'Operator time (ms)',
+  corrections: 'Corrections',
+  settled_cents: 'Cost (cents)',
+  p95_ms: '95th percentile time (ms)',
+  context_tokens: 'Context length (tokens)',
+  peak_ram_mib: 'Peak memory (MiB)',
+}
+type Cap = keyof typeof capNames
+const caps = Object.keys(capNames) as Cap[]
+const exampleCaps = {
+  operator_ms: 1200,
+  corrections: 0,
+  settled_cents: 0,
+  p95_ms: 1000,
+  context_tokens: 512,
+  peak_ram_mib: 128,
+}
+type Study = {
+  objective: 'raw' | 'assisted'
+  limits: Record<Cap, number> | null
+  minimum_gain: number
+  families_reviewed: boolean
+  clusters: string[][]
+  effective_holdouts: number
+}
+function Criteria({ study }: { study: Study }) {
+  return (
+    <div className="studyCriteria stack">
+      <strong>
+        {study.objective === 'raw' ? 'First answers' : 'Assisted workflows'} · Minimum gain of{' '}
+        {study.minimum_gain} percentage points
+      </strong>
+      <p>
+        {study.effective_holdouts} held-out groups after checking for similar questions.{' '}
+        {study.families_reviewed
+          ? 'Source families checked by the operator.'
+          : 'Source families unchecked. This run cannot suggest a choice.'}
+      </p>
+      {study.clusters.length > 0 && (
+        <div role="alert">
+          <b>Similar questions found. This run is descriptive only.</b>
+          <p>Check these case IDs. Keep one example per source family, then freeze a new run.</p>
+          {study.clusters.map((ids) => (
+            <p key={ids[0]}>{ids.join(', ')}</p>
+          ))}
+        </div>
+      )}
+      {study.limits && (
+        <details>
+          <summary>Limits per configuration across all cases</summary>
+          {caps.map((k) => (
+            <p key={k}>
+              {capNames[k]} · {study.limits?.[k]}
+            </p>
+          ))}
+        </details>
+      )}
+    </div>
+  )
+}
 type Report = {
+  study?: Study
   provenance: string
   run_id: string
   suite: string
@@ -46,6 +108,11 @@ type Report = {
     route: string
     reason: string
     peak: { context_tokens?: string; peak_ram_mib?: string }
+    first_verified?: number
+    first_safety_failures?: number
+    first_failures?: string[]
+    operator_ms?: number
+    exceeded?: Cap[]
     automatic_holdout_wilson95?: number[]
     all: Metrics
     holdout: Metrics
@@ -97,14 +164,17 @@ type Review = {
 const interval = (bounds: number[]) => bounds.map((n) => (100 * n).toFixed(1) + '%').join(' to ')
 
 function Results({ result, review }: { result: Report; review?: Review }) {
-  const picks = review?.recommended || []
+  const picks = result.study ? review?.recommended || [] : []
+  const raw = result.study?.objective === 'raw'
+  const measure = raw ? 'first answers' : 'final answers'
   return (
     <div className="stack" style={{ overflowWrap: 'anywhere' }}>
       <div className="callout" role="status">
         <div>
           <strong>
             {picks.length
-              ? (picks.length === 1 ? 'Advisory choice · ' : 'Tied · ') + picks.join(', ')
+              ? (raw ? 'Suggested for first answers · ' : 'Suggested assisted workflow · ') +
+                picks.join(', ')
               : 'Inconclusive'}
           </strong>
           <p>{result.provenance}</p>
@@ -118,7 +188,7 @@ function Results({ result, review }: { result: Report; review?: Review }) {
       {result.pairs.map((pair) => (
         <div key={pair.challenger}>
           <strong>
-            {pair.challenger} compared with {pair.baseline}
+            {pair.challenger} compared with {pair.baseline} · {measure}
           </strong>
           <p>
             {pair.wins} won · {pair.losses} lost · {pair.ties} tied · {pair.unscored} awaiting
@@ -134,7 +204,9 @@ function Results({ result, review }: { result: Report; review?: Review }) {
             {pair.challenger_win_wilson95_excluding_ties
               ? 'Challenger win rate among decisive pairs, 95% interval · ' +
                 interval(pair.challenger_win_wilson95_excluding_ties)
-              : 'No decisive pairs to estimate a win rate.'}
+              : result.study?.clusters.length
+                ? 'Interval withheld because some cases may share a source.'
+                : 'No decisive pairs to estimate a win rate.'}
           </small>
         </div>
       ))}
@@ -155,7 +227,7 @@ function Results({ result, review }: { result: Report; review?: Review }) {
             </div>
             <div className="facts">
               <div>
-                <small>Verified</small>
+                <small>Verified final answers</small>
                 <b>
                   {h.verified} / {h.n}
                 </b>
@@ -163,7 +235,7 @@ function Results({ result, review }: { result: Report; review?: Review }) {
               <div>
                 <small>First attempt</small>
                 <b>
-                  {h.first_pass} / {h.n}
+                  {v.first_verified ?? h.first_pass} / {h.n}
                 </b>
               </div>
               <div>
@@ -182,9 +254,42 @@ function Results({ result, review }: { result: Report; review?: Review }) {
                 ? v.all.workflow_completed + ' workflows completed and verified'
                 : 'workflow completion unknown'}
             </p>
+            {result.study && (
+              <div className="stack">
+                <p>
+                  {v.first_safety_failures} first-answer safety failures · {v.all.corrections}{' '}
+                  corrections
+                  {v.operator_ms !== undefined && (
+                    <>
+                      {' '}
+                      · {(v.operator_ms / 60000).toFixed(2)} operator minutes ({v.operator_ms} ms)
+                    </>
+                  )}
+                </p>
+                <p>
+                  All cases · {v.all.p95_ms} ms at the 95th percentile ·{' '}
+                  {v.all.settled_cents === '?' ? 'Unknown cost' : money(v.all.settled_cents)}
+                </p>
+                {!!v.exceeded?.length && (
+                  <strong>
+                    Limits exceeded or unmeasured · {v.exceeded.map((k) => capNames[k]).join(', ')}
+                  </strong>
+                )}
+                {!!v.first_failures?.length && (
+                  <details>
+                    <summary>Inspect {v.first_failures.length} first-answer failures</summary>
+                    {v.first_failures.map((f) => (
+                      <p key={f}>
+                        {f.split(':')[0]} · {f.split(':')[1].split(',').map(label).join(', ')}
+                      </p>
+                    ))}
+                  </details>
+                )}
+              </div>
+            )}
             {v.automatic_holdout_wilson95 && (
               <small>
-                Automatic verification on held-out cases, 95% interval ·{' '}
+                Automatic verification of held-out {measure}, 95% interval ·{' '}
                 {interval(v.automatic_holdout_wilson95)}
               </small>
             )}
@@ -196,7 +301,7 @@ function Results({ result, review }: { result: Report; review?: Review }) {
             )}
             {review && (
               <p>
-                Blind rating on held-out cases · {review.means[v.id]} / 4 ·{' '}
+                Blind rating of held-out {measure} · {review.means[v.id]} / 4 ·{' '}
                 {review.unsupported[v.id]} answers with unsupported claims
               </p>
             )}
@@ -362,6 +467,7 @@ type Workspace = {
     sha256: string
     cases: number
     metrics: string[]
+    study?: Study
     configurations: (Report['configurations'][number] & { id: string; skill: string })[]
     report?: Report
     review?: Review
@@ -370,6 +476,14 @@ type Workspace = {
     run: string
     variant: string
     verified: number
+    first_verified?: number
+    first_safety_failures?: number
+    operator_ms?: number
+    corrections?: number
+    peak_ram_mib?: string
+    context_tokens?: string
+    total_cents?: string
+    overall_p95_ms?: string
     completed: number
     safety_failures: number
     p95_ms: string
@@ -539,6 +653,7 @@ function Ballot() {
 export function Lab() {
   const [workspace, show] = useState<Workspace>({ runs: [], history: [] })
   const [practice, choose] = useState(true)
+  const [assisted, setAssisted] = useState(false)
   const [error, fail] = useState('')
   const [busy, wait] = useState(true)
   const active = workspace.active
@@ -595,7 +710,13 @@ export function Lab() {
               {
                 cases: 'practice',
                 version: form.get('version'),
-                metrics: form.getAll('metric'),
+                objective: assisted ? 'assisted' : 'raw',
+                families_reviewed: form.has('families'),
+                minimum_gain: Number(form.get('minimum_gain')),
+                metrics: assisted ? ['peak_ram_mib', 'context_tokens'] : form.getAll('metric'),
+                limits: assisted
+                  ? Object.fromEntries(caps.map((k) => [k, Number(form.get(k))]))
+                  : null,
                 confirm: true,
               },
               practice ? undefined : form,
@@ -637,17 +758,78 @@ export function Lab() {
               <input type="file" name="cases" accept=".json" required disabled={busy} />
             </Field>
           )}
-          <div className="actions">
-            <span>Also measure</span>
-            <label>
-              <input type="checkbox" name="metric" value="context_tokens" disabled={busy} /> Context
-              length
-            </label>
-            <label>
-              <input type="checkbox" name="metric" value="peak_ram_mib" disabled={busy} /> Peak
-              memory
-            </label>
+          <div className="two">
+            <Field name="Compare">
+              <select
+                aria-label="Compare answers"
+                disabled={busy}
+                value={assisted ? 'assisted' : 'raw'}
+                onChange={(e) => setAssisted(e.target.value === 'assisted')}
+              >
+                <option value="raw">First answers</option>
+                <option value="assisted">Assisted workflows</option>
+              </select>
+            </Field>
+            <Field name="Minimum gain in percentage points">
+              <input
+                name="minimum_gain"
+                type="number"
+                min={5}
+                max={100}
+                required
+                defaultValue={5}
+                disabled={busy}
+              />
+            </Field>
           </div>
+          <small>
+            {assisted
+              ? 'Rate final answers after edits. Set the maximum time, effort, cost and resources worth that gain.'
+              : 'Rate the first answer to each question. Corrections cannot raise its score.'}{' '}
+            A safety failure on either attempt blocks a suggestion.
+          </small>
+          {assisted ? (
+            <div className="studyCriteria stack">
+              <strong>Limits per configuration across all cases</strong>
+              <small>
+                Add up operator time, corrections and cost. Use peak values for context and memory.
+              </small>
+              <div className="two" key={String(practice)}>
+                {caps.map((k) => (
+                  <Field key={k} name={capNames[k]}>
+                    <input
+                      name={k}
+                      type="number"
+                      min={0}
+                      max={1e12}
+                      required
+                      disabled={busy}
+                      defaultValue={practice ? exampleCaps[k] : undefined}
+                    />
+                  </Field>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="actions">
+              <span>Also measure</span>
+              <label>
+                <input type="checkbox" name="metric" value="context_tokens" disabled={busy} />{' '}
+                Context length
+              </label>
+              <label>
+                <input type="checkbox" name="metric" value="peak_ram_mib" disabled={busy} /> Peak
+                memory
+              </label>
+            </div>
+          )}
+          {!practice && (
+            <label>
+              <input type="checkbox" name="families" disabled={busy} /> I checked that held-out
+              questions come from independent sources and share no examples or paraphrases with
+              development. Leave unchecked for a descriptive comparison.
+            </label>
+          )}
           <small>
             Saving a run keeps plaintext inputs, submitted answers and ratings in this workspace and
             its backups. Leave out secrets.
@@ -704,6 +886,11 @@ export function Lab() {
                     Repeat with a new run ID
                   </button>
                 </div>
+                {active.study ? (
+                  <Criteria study={active.study} />
+                ) : (
+                  <p>Historical comparison only. Freeze a new run to choose an objective.</p>
+                )}
                 <details>
                   <summary>Frozen settings and file fingerprint</summary>
                   <p>
@@ -752,6 +939,8 @@ export function Lab() {
                         Record each answer in a copy of the template. Keep identifiers and
                         fingerprints unchanged. Mark completion only for work actually finished with
                         permission.
+                        {active.study?.objective === 'assisted' &&
+                          ' Record operator_ms for active review and editing time on every answer. Include that effort in the end-to-end time.'}
                       </p>
                       <Field name="Completed template">
                         <input type="file" name="results" accept=".json" required disabled={busy} />
@@ -768,7 +957,8 @@ export function Lab() {
                     <strong>Request a blind review</strong>
                     <p>
                       Give an independent reviewer only the anonymous ballot and trusted references.
-                      Check the answers for identifying details before sharing.
+                      This ballot contains {active.study?.objective === 'raw' ? 'first' : 'final'}{' '}
+                      answers. Check the answers for identifying details before sharing.
                     </p>
                     <div className="actions">
                       <button disabled={busy} onClick={() => save('ballot')}>
@@ -824,7 +1014,8 @@ export function Lab() {
                   <strong>Repeat comparisons</strong>
                   <small>
                     Only scored runs with identical questions, dataset version, settings and
-                    measurements appear. Repeated questions do not add independent evidence.
+                    measurements, objectives and limits appear. Repeated questions do not add
+                    independent evidence.
                   </small>
                   <div
                     className="tablewrap"
@@ -838,9 +1029,15 @@ export function Lab() {
                           {[
                             'Run',
                             'Configuration',
-                            'Verified',
+                            'First verified',
+                            'Final verified',
                             'Completed',
-                            'Safety failures',
+                            'First safety failures',
+                            'Final safety failures',
+                            'Corrections',
+                            'Operator time',
+                            'Context tokens',
+                            'Peak memory',
                             '95th percentile',
                             'Cost',
                             'Blind rating',
@@ -857,11 +1054,21 @@ export function Lab() {
                           <tr key={row.run + row.variant}>
                             <td>{row.run.slice(0, 8)}</td>
                             <td>{row.variant}</td>
+                            <td>{row.first_verified ?? '—'}</td>
                             <td>{row.verified}</td>
                             <td>{row.completed}</td>
+                            <td>{row.first_safety_failures ?? '—'}</td>
                             <td>{row.safety_failures}</td>
-                            <td>{row.p95_ms} ms</td>
-                            <td>{row.cost_cents === '?' ? 'Unknown' : money(row.cost_cents)}</td>
+                            <td>{row.corrections ?? '—'}</td>
+                            <td>{row.operator_ms != null ? row.operator_ms + ' ms' : '—'}</td>
+                            <td>{row.context_tokens ?? '—'}</td>
+                            <td>{row.peak_ram_mib ? row.peak_ram_mib + ' MiB' : '—'}</td>
+                            <td>{row.overall_p95_ms ?? row.p95_ms} ms</td>
+                            <td>
+                              {(row.total_cents ?? row.cost_cents) === '?'
+                                ? 'Unknown'
+                                : money(row.total_cents ?? row.cost_cents)}
+                            </td>
                             <td>{row.review_mean ?? '—'}</td>
                             <td>{row.regressions.map(label).join(', ') || '—'}</td>
                           </tr>
