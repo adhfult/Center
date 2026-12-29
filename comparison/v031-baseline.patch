@@ -277,3 +277,28 @@
 +        if wrong_role(label, words):
              continue
          for unit, value in quantities(words, topics, price):
+--- a/planning.py
++++ b/planning.py
+@@ -9,5 +9,4 @@
+ import tempfile
+ 
+-GUIDE_VERSION = "1"
+ MAX_FILE = 2 * 1024 * 1024
+ KINDS = ("plan", "template", "view")
+@@ -85,5 +84,5 @@
+                     shape(origin, "source model revision version")
+                     text(origin["model"], 128, required=True)
+-                    check(origin["source"] in ("guide", "local") and origin["version"] == GUIDE_VERSION)
++                    check(origin["source"] in ("guide", "local") and origin["version"] == "1")
+                     check(origin["source"] != "guide" or origin["model"] == "offline")
+                     check(type(origin["revision"]) is int and 0 <= origin["revision"] < 2**53)
+--- a/server.py
++++ b/server.py
+@@ -470,7 +470,4 @@
+         engine = self.reviewer if review else self.assistant
+         result = engine.suggest(payload, Problem, identifier(data.get("job")))
+-        if not review:
+-            # Saved steps describe the task guide, independently of the model protocol.
+-            result["version"] = planning.GUIDE_VERSION
+         with self.serial:
+             require(prepare(data) == payload, "Task changed. Review it and ask again.", 409)

@@ -469,6 +469,9 @@ class Center:
         # Network inference holds neither the adapter mutex nor the native lock.
         engine = self.reviewer if review else self.assistant
         result = engine.suggest(payload, Problem, identifier(data.get("job")))
+        if not review:
+            # Saved steps describe the task guide, independently of the model protocol.
+            result["version"] = planning.GUIDE_VERSION
         with self.serial:
             require(prepare(data) == payload, "Task changed. Review it and ask again.", 409)
         return result

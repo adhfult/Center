@@ -109,7 +109,9 @@ class API(unittest.TestCase):
                 self.send(dict(suggestion,confirm=False),409)
                 self.send(dict(suggestion,context={}),409)
                 self.assertEqual(calls,[])
-                self.assertEqual(self.send(suggestion)["ranked"],reply["ranked"])
+                answer = self.send(suggestion)
+                self.assertEqual(answer["ranked"], reply["ranked"])
+                self.assertEqual(answer["version"], "1")  # Persisted guide step format
                 self.assertEqual(calls[0][0],"/v1/chat/completions")
                 self.assertEqual(json.loads(calls[0][1]["messages"][1]["content"]),context)
                 reply["tool_calls"]=["write"]

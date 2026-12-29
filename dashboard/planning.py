@@ -8,6 +8,7 @@ import re
 import stat
 import tempfile
 
+GUIDE_VERSION = "1"
 MAX_FILE = 2 * 1024 * 1024
 KINDS = ("plan", "template", "view")
 FOCUS = {"", "open", "ready", "blocked", "pressure", "holds", "waiting", "due", "steps"}
@@ -83,7 +84,7 @@ def validate(state):
                     origin = step["origin"]
                     shape(origin, "source model revision version")
                     text(origin["model"], 128, required=True)
-                    check(origin["source"] in ("guide", "local") and origin["version"] == "1")
+                    check(origin["source"] in ("guide", "local") and origin["version"] == GUIDE_VERSION)
                     check(origin["source"] != "guide" or origin["model"] == "offline")
                     check(type(origin["revision"]) is int and 0 <= origin["revision"] < 2**53)
                 else:
