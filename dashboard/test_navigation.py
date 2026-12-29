@@ -39,6 +39,9 @@ class NavigationReport(unittest.TestCase):
                                                    for _ in range(10)]))
             self.logs[root / engine] = rows
         self.open_rust = self.logs[root / 'rust'][2]
+        (root / 'comparison/results/navigation.json').write_text(json.dumps({
+            'hashes': {'current/' + name: hashes['baseline/' + name]
+                       for name in ('app.js', 'app.css')}}))
 
     def report(self):
         for path, rows in self.logs.items():
@@ -60,6 +63,30 @@ class NavigationReport(unittest.TestCase):
         self.open_rust['observations'].pop()
         with self.assertRaisesRegex(ValueError, 'Invalid sample'):
             self.report()
+
+    def test_stress_round_checks_order_and_refuses_mixed_logs(self):
+        blood, rust = self.logs.values()
+        blood[0]['round'] = 1
+        rust[0]['round'] = 1
+        self.assertEqual(self.report()['baseline'], '5b29865')
+        blood[0]['round'] = 2
+        with self.assertRaisesRegex(ValueError, 'Build or browser changed'):
+            self.report()
+        rust[0]['round'] = 2
+        with self.assertRaisesRegex(ValueError, 'Unexpected frontend order'):
+            self.report()
+        for rows in self.logs.values():
+            for row in rows[1:]:
+                row['version'] = 'current' if row['version'] == 'baseline' else 'baseline'
+        self.assertFalse(self.report()['passed'])
+
+    def test_original_load_can_compare_activity_builds(self):
+        for rows in self.logs.values():
+            rows[0].update(round=0, compareActivity=True)
+        report = self.report()
+        self.assertEqual(report['baseline'], '5b29865')
+        self.assertEqual(report['round'], 0)
+        self.assertTrue(report['passed'])
 
     def test_duplicate_block_cannot_replace_a_slow_one(self):
         rows = next(iter(self.logs.values()))

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Linux only. Four logical CPUs, one low-priority competitor on each.
+# Linux only. Existing comparison uses one low-priority worker per CPU.
+# Stress rounds double the workers and run them at ordinary priority.
 # All affinity and scheduling changes are confined to this process tree.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -10,6 +11,11 @@ if [[ $(printf '%s\n' "${cores[@]}" | sort -nu | wc -l) != 4 ]]; then
   echo "Choose four distinct logical CPUs" >&2
   exit 2
 fi
+case ${CENTER_STRESS_ROUND:-0} in
+  0) copies=1; priority=5 ;;
+  1|2) copies=2; priority=0 ;;
+  *) echo 'Expected round 0, 1 or 2' >&2; exit 2 ;;
+esac
 workers=()
 cleanup() {
   for pid in "${workers[@]}"; do kill "$pid" 2>/dev/null || true; done
@@ -17,9 +23,11 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-for core in "${cores[@]}"; do
-  taskset -c "$core" nice -n 5 timeout 575 python3 -B -c 'while True: pass' &
-  workers+=("$!")
+for ((i=0; i<copies; i++)); do
+  for core in "${cores[@]}"; do
+    taskset -c "$core" nice -n "$priority" timeout --kill-after=5s 575 python3 -B -c 'while True: pass' &
+    workers+=("$!")
+  done
 done
-timeout 565 taskset -c "$cpus" node dashboard/navigation.browser.mjs "$@"
+timeout --kill-after=5s 565 taskset -c "$cpus" node dashboard/navigation.browser.mjs "$@"
 for pid in "${workers[@]}"; do kill -0 "$pid"; done

@@ -34,9 +34,16 @@ def summarize(logs):
             blocks[key] = row
     if len(blocks) != 40 or len({row["cpus"] for row in blocks.values()}) != 1:
         raise ValueError("Need 40 complete blocks with the same CPU affinity")
-    previous = json.loads((ROOT / "comparison/results/software.json").read_text())
+    round_id = header.get("round", 0)
+    if round_id not in (0, 1, 2):
+        raise ValueError("Unknown stress round")
+    activity_build = bool(round_id or header.get("compareActivity"))
+    prior = "navigation" if activity_build else "software"
+    previous = json.loads((ROOT / f"comparison/results/{prior}.json").read_text())
     for asset in ("app.js", "app.css"):
-        if header["hashes"]["baseline/" + asset] != previous["sha256"]["dashboard/public/" + asset]:
+        expected = (previous["hashes"]["current/" + asset] if activity_build
+                    else previous["sha256"]["dashboard/public/" + asset])
+        if header["hashes"]["baseline/" + asset] != expected:
             raise ValueError(f"Baseline mismatch for {asset}")
         current = (ROOT / "dashboard/public" / asset).read_bytes()
         if header["hashes"]["current/" + asset] != hashlib.sha256(current).hexdigest():
@@ -49,7 +56,7 @@ def summarize(logs):
             pairs = {"baseline": [], "current": []}
             for block in range(10):
                 row = blocks[engine, block, activity]
-                baseline = block % 2 == (0 if engine == "blood" else 1)
+                baseline = (block + int(round_id == 2)) % 2 == (0 if engine == "blood" else 1)
                 if row["version"] != ("baseline" if baseline else "current"):
                     raise ValueError("Unexpected frontend order")
                 pairs[row["version"]].extend(row["observations"])
@@ -61,7 +68,7 @@ def summarize(logs):
                     if version == "current" and key in ("driver", "frame") and p95 >= 500:
                         passed = False
                 results.append(dict(backend=engine, activity=activity, version=version, **metrics))
-    return dict(**header, baseline="cda3173", passed=passed, columns_ms=UNITS,
+    return dict(**header, baseline="5b29865" if activity_build else "cda3173", passed=passed, columns_ms=UNITS,
                 summary_ms="median, nearest-rank p95", results=results,
                 blocks=[blocks[key] for key in sorted(blocks)])
 

@@ -9,6 +9,10 @@ import { resolve } from 'node:path'
 const base = resolve(import.meta.dirname, '..')
 process.chdir(import.meta.dirname)
 const backend = process.argv[2]
+const round = Number(process.env.CENTER_STRESS_ROUND || 0)
+assert([0, 1, 2].includes(round))
+const baseline = round || process.env.CENTER_COMPARE_ACTIVITY === '1' ? '5b29865' : 'cda3173'
+const compareActivity = baseline === '5b29865'
 const first = Number(process.argv[3] ?? 0)
 const end = Number(process.argv[4] ?? 10)
 assert(['blood', 'rust'].includes(backend))
@@ -18,8 +22,9 @@ const browser = await chromium.launch({
   headless: true,
 })
 const json = async (path) => JSON.parse(await readFile(path, 'utf8'))
+let dir
 try {
-  const dir = await mkdtemp(base + '/target/audit-browser-')
+  dir = await mkdtemp(base + '/target/audit-browser-')
   const cli = (...args) =>
     execFileSync(
       base + '/target/release/' + (backend === 'blood' ? 'center-blood' : 'center'),
@@ -36,6 +41,14 @@ try {
   } catch (err) {
     if (err.status !== 2) throw err
   }
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    reducedMotion: 'reduce',
+  })
+  page.setDefaultTimeout(12000)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const click = (name) => page.getByRole('button', { name, exact: true }).click()
   const server = spawn('python3', [
     '-B',
     'server.py',
@@ -46,14 +59,6 @@ try {
     '--store',
     dir,
   ])
-  const page = await browser.newPage({
-    viewport: { width: 1440, height: 900 },
-    reducedMotion: 'reduce',
-  })
-  page.setDefaultTimeout(12000)
-  const errors = []
-  page.on('pageerror', (e) => errors.push(e.message))
-  const click = (name) => page.getByRole('button', { name, exact: true }).click()
   try {
     const origin = (await once(server.stdout, 'data'))[0]
       .toString()
@@ -79,16 +84,24 @@ try {
 
     // Alternate trusted local builds on one tab and unchanged store. Both timers
     // refer to the same real activation. There is no API stub or mocked clock.
-    const previous = await json('../comparison/results/software.json')
+    const previous = await json(
+      '../comparison/results/' + (compareActivity ? 'navigation' : 'software') + '.json',
+    )
     let version
     const hashes = {}
     for (const file of ['app.js', 'app.css']) {
       const files = {}
-      for (const dir of ['public', '../target/baseline-cda3173']) {
+      for (const dir of ['public', '../target/baseline-' + baseline]) {
         const name = dir === 'public' ? 'current' : 'baseline'
         files[name] = await readFile(resolve(dir, file))
         const hash = createHash('sha256').update(files[name]).digest('hex')
-        if (name === 'baseline') assert.equal(hash, previous.sha256['dashboard/public/' + file])
+        if (name === 'baseline')
+          assert.equal(
+            hash,
+            compareActivity
+              ? previous.hashes['current/' + file]
+              : previous.sha256['dashboard/public/' + file],
+          )
         hashes[name + '/' + file] = hash
       }
       await page.route(origin + '/' + file, (route) =>
@@ -98,7 +111,9 @@ try {
         }),
       )
     }
-    console.log(JSON.stringify({ backend, hashes, chrome: browser.version() }))
+    console.log(
+      JSON.stringify({ backend, hashes, chrome: browser.version(), round, compareActivity }),
+    )
     const cdp = await page.context().newCDPSession(page)
     await cdp.send('Performance.enable', { timeDomain: 'threadTicks' })
     const metrics = async () =>
@@ -153,17 +168,23 @@ try {
       }
     }
     for (let block = first; block < end; block++) {
-      version = block % 2 === (backend === 'blood' ? 0 : 1) ? 'baseline' : 'current'
+      version =
+        (block + Number(round === 2)) % 2 === (backend === 'blood' ? 0 : 1) ? 'baseline' : 'current'
       if (block === first) await page.goto(origin + '/#projects')
       else await page.reload()
       await page.locator('.workNode').nth(23).waitFor()
       await page.evaluate(() => document.fonts.ready)
       await page.getByText('1–24 of 500', { exact: true }).waitFor()
-      assert.equal(await page.locator('.landingView').count(), version === 'current' ? 1 : 0)
+      assert.equal(
+        await page.locator('.landingView').count(),
+        compareActivity || version === 'current' ? 1 : 0,
+      )
       for (const activity of [false, true]) {
         if (activity) {
           await click('Activity')
           await page.getByLabel('Follow task').selectOption('east')
+          assert.equal(await page.locator('.inspector option').count(), 500)
+          await page.getByRole('button', { name: 'Full task history' }).waitFor()
         }
         const before = await stats()
         const observations = []
@@ -214,10 +235,16 @@ try {
       }
     }
   } finally {
-    server.kill('SIGTERM')
-    await page.close()
-    await rm(dir, { recursive: true, force: true })
+    if (server.pid && server.exitCode === null && server.signalCode === null) {
+      const exited = once(server, 'exit')
+      server.kill('SIGTERM')
+      await exited
+    }
   }
 } finally {
-  await browser.close()
+  try {
+    await browser.close()
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true })
+  }
 }
