@@ -1,8 +1,16 @@
+mod budget;
+mod desk;
+mod insights;
+mod intake;
 mod model;
+mod object;
+mod proof;
+mod recovery;
 mod report;
+mod review;
 mod store;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use center::Verdict;
 use model::*;
 use serde::de::DeserializeOwned;
@@ -80,89 +88,254 @@ fn action(task: &Task, cmd: &str, args: &[String]) -> Result<Op> {
             stars: stars.parse()?,
             feedback: feedback.clone(),
         }),
-        ("resume", []) => Op::Resume,
+        ("resume", []) => Op::Resume {},
         _ => bail!("invalid command or arguments\n{HELP}"),
     })
 }
 
-fn run() -> Result<u8> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    if args.is_empty() || matches!(args[0].as_str(), "help" | "--help" | "-h") {
-        println!("{HELP}");
-        return Ok(0);
+const MORE: &str = r#"
+Review     inbox [--needs N,N] [--sort oldest|newest] [--task ID] [--permission P]
+           [--min-age SECONDS] [--min-cents N] [--max-cents N]
+           search TEXT [--kind KIND] [--label LABEL] [--task ID]    desk
+           explain ID EVENT    preview ID SKILL ROLE TOOL PERMISSION TARGET [MAX]
+           Append --json to inbox, search, explain or preview for structured results.
+Intake     init [--template TEMPLATE ID | --json INPUT] NEW_DIR
+           validate TASK.json SKILL.json ...    pack diff OLD NEW
+           pack import FILE NEW_DIR    repeat ID NEW_ID NEW_DIR
+Receipts   [--op KEY] [--at REVISION] [--balance CENTS] EVENT ...    inspect ID
+           expire|supersede ID REQUEST REASON
+Evidence   proof ID source|quote|artifact|claim|check|decision|waive|correct ...
+           verify ID [--strict] [--json]
+           handoff ID DIR|--preview [--shareable|--private] [--since EVENT] [--deterministic]
+Accounts   costs ID [UNITS UNIT_CENTS]    envelope [NAME CAP_CENTS TASK ...]
+           incident|resolve|receipt|refund ID REQUEST CENTS DETAIL
+           usage ID REQUEST INPUT_TOKENS OUTPUT_TOKENS COMPUTE_MS PRICE_VERSION MICROCENTS
+Insights   evaluate CASES RESULTS [--json]    outcomes ship|7d|30d|latest ID ... [--json]
+           observe ID POINT REVENUE_CENTS DIRECT_CENTS MINUTES|? DAYS STARS FEEDBACK
+           stop ID parked|killed REASON REVISIT
+Recovery   doctor    migrate --preview|NEW_DIR    backup NEW_DIR    restore BACKUP NEW_DIR
+"#;
+fn code(v: Option<Verdict>) -> u8 {
+    match v {
+        Some(Verdict::Pending) => 2,
+        Some(Verdict::Forbidden | Verdict::OverBudget) => 3,
+        _ => 0,
     }
-    if let [cmd, file, pack, rest @ ..] = &args[..]
-        && cmd == "new"
-    {
-        let task = Task {
-            version: 1,
-            spec: store::json(Path::new(file))?,
-            skills: std::iter::once(pack)
-                .chain(rest)
-                .map(|s| store::json(Path::new(s)))
-                .collect::<Result<_>>()?,
-            history: vec![],
-        };
-        let state = task.replay()?;
-        Store::open()?.save(&task, true)?;
-        println!("{}", report::summary(&task, &state));
-        return Ok(0);
+}
+
+fn dispatch(raw: &[String]) -> Result<(u8, String)> {
+    if raw.is_empty() || matches!(raw[0].as_str(), "help" | "--help" | "-h") {
+        return Ok((0, format!("{HELP}\n{MORE}")));
     }
-    let store = Store::open()?;
-    if args == ["list"] {
-        let names = store.list()?;
-        if names.is_empty() {
-            println!("No tasks. Use center new TASK.json SKILL.json");
+    if raw[0] == "init" {
+        return intake::init(raw);
+    }
+    let mut a = raw;
+    let mut key = None;
+    let mut rev = None;
+    let mut balance = None;
+    while let [flag, v, rest @ ..] = a {
+        match flag.as_str() {
+            "--op" if key.is_none() => {
+                identifier(v)?;
+                key = Some(v.as_str());
+            }
+            "--at" if rev.is_none() => rev = Some(v.parse::<usize>()?),
+            "--balance" if balance.is_none() => balance = Some(v.parse::<u64>()?),
+            _ => break,
         }
-        for name in names {
-            let t = store.load(&name)?;
-            println!("{}", report::summary(&t, &t.replay()?));
-        }
-        return Ok(0);
+        a = rest;
     }
-    let [cmd, id, tail @ ..] = &args[..] else {
-        bail!("{HELP}")
+    let verb = a.first().context("missing command")?.as_str();
+    ensure!(
+        raw.len() == a.len()
+            || matches!(
+                verb,
+                "request"
+                    | "approve"
+                    | "reject"
+                    | "settle"
+                    | "evidence"
+                    | "outcome"
+                    | "resume"
+                    | "proof"
+                    | "expire"
+                    | "supersede"
+                    | "usage"
+                    | "incident"
+                    | "resolve"
+                    | "refund"
+                    | "receipt"
+                    | "observe"
+                    | "stop"
+            ),
+        "prefix flags require a task event"
+    );
+    let store = if verb == "restore" {
+        ensure!(
+            a.len() == 3 && Path::new(&a[1]).is_dir(),
+            "expected backup and fresh destination"
+        );
+        Store::at((&a[1]).into())?
+    } else {
+        Store::open()?
+    };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let json = matches!(verb, "inbox" | "search" | "explain" | "preview")
+        && a.last().is_some_and(|v| v == "--json");
+    if json {
+        a = &a[..a.len() - 1];
+    }
+    match verb {
+        "new" => {
+            ensure!(a.len() >= 3, "provide a task and at least one pack");
+            let task = Task {
+                version: 2,
+                spec: store::json(Path::new(&a[1]))?,
+                skills: a[2..]
+                    .iter()
+                    .map(|p| store::json(Path::new(p)))
+                    .collect::<Result<_>>()?,
+                history: vec![],
+            };
+            let state = task.replay()?;
+            store.save(&task, true)?;
+            return Ok((0, format!("{}\n", report::summary(&task, &state))));
+        }
+        "list" if a.len() == 1 => {
+            let mut rows = vec![];
+            for name in store.list()? {
+                let t = store.load(&name)?;
+                let mut state = t.replay()?;
+                state.limit = budget::group_limit(&store, &t)?;
+                rows.push(report::summary(&t, &state));
+            }
+            if rows.is_empty() {
+                rows.push("No tasks. Use center new TASK.json SKILL.json".into());
+            }
+            return Ok((0, format!("{}\n", rows.join("\n"))));
+        }
+        "inbox" | "search" => return review::inbox(&store, a, json, now),
+        "envelope" => return Ok((0, budget::envelope(&store, a)?)),
+        "doctor" | "backup" | "restore" | "migrate" => return recovery::run(&store, a, now),
+        "pack" | "validate" | "repeat" => return intake::run(a, &store),
+        "evaluate" | "outcomes" => return insights::run(a, &store),
+        _ => (),
+    }
+    let [_, id, tail @ ..] = a else {
+        bail!("missing task ID")
     };
     let mut task = store.load(id)?;
     let mut state = task.replay().context("validate history")?;
-    match (cmd.as_str(), tail) {
-        ("show", []) => println!("{}", report::details(&task, &state)),
-        ("log", []) => print!("{}", report::log(&task)),
-        ("inspect", []) => println!("{}", serde_json::to_string_pretty(&task)?),
-        ("route", [role]) => println!("{}", task.spec.routes.model(role)?),
-        ("handoff", [path]) => {
+    state.limit = budget::group_limit(&store, &task)?;
+
+    let output = match (verb, tail) {
+        ("show", []) => format!("{}\n", report::details(&task, &state)),
+        ("skills", []) => report::spec(&task),
+        ("log", []) => report::log(&task),
+        ("inspect", []) => format!("{}\n", serde_json::to_string_pretty(&task)?),
+        ("route", [role]) => format!("{}\n", task.spec.routes.model(role)?),
+        ("handoff", [path]) if task.version == 1 && !path.starts_with('-') => {
             report::export(&task, &state, Path::new(path))?;
-            println!("Wrote SPEC.md, EVIDENCE.md and ACCEPTANCE.md in {path}");
+            format!("Wrote SPEC.md, EVIDENCE.md and ACCEPTANCE.md in {path}\n")
         }
+        ("review-row", [number]) => {
+            ensure!(
+                state.pending.contains_key(&number.parse::<usize>()?),
+                "request is not pending"
+            );
+            format!(
+                "Revision {} available {} cents\n{}\n{}",
+                task.history.len(),
+                state.available(&task),
+                task.spec.goal,
+                review::explain(&task, &state, a, false)?
+            )
+        }
+        ("preview" | "explain", _) => review::explain(&task, &state, a, json)?,
+        ("costs", _) => budget::costs(&task, &state, a, now)?,
+        ("handoff" | "packet" | "verify", _) => return proof::report(&task, &state, a),
         _ => {
-            let action = action(&task, cmd, tail)?;
+            let op = match verb {
+                "proof" => proof::command(&task, a)?,
+                "expire" | "supersede" | "usage" | "incident" | "resolve" | "refund"
+                | "receipt" | "observe" | "stop" => Op::Record {
+                    kind: verb.into(),
+                    args: tail.to_vec(),
+                },
+                _ => action(&task, verb, tail)?,
+            };
+            if let Some(k) = key {
+                ensure!(
+                    task.version == 2 && !k.starts_with("event-"),
+                    "v2 and a non-reserved operation ID required"
+                );
+                for (i, e) in task.history.iter().enumerate() {
+                    if let Some(r) = &e.receipt
+                        && r.operation_id == k
+                    {
+                        ensure!(
+                            serde_json::to_value(&op)? == serde_json::to_value(&e.action)?,
+                            "operation ID payload conflict"
+                        );
+                        return Ok((
+                            code(e.verdict),
+                            format!("receipt {k} event #{} {}\n", i + 1, r.rule),
+                        ));
+                    }
+                }
+            }
+            if let Some(b) = balance {
+                ensure!(state.available(&task) == b, "balance changed, review again");
+            }
+            if let Some(n) = rev {
+                ensure!(n == task.history.len(), "stale revision, review again");
+            }
             let seq = task.history.len() + 1;
-            let verdict = state.apply(&task, seq, &action)?;
-            let unix_seconds = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+            let verdict = state.apply(&task, seq, &op)?;
+            let receipt = (task.version == 2).then(|| Receipt {
+                operation_id: key.map_or_else(|| format!("event-{seq}"), String::from),
+                limit_cents: state.limit,
+                rule: state.rule.clone(),
+            });
             task.history.push(Entry {
-                unix_seconds,
-                action,
+                unix_seconds: now,
+                action: op,
                 verdict,
+                receipt,
             });
             store.save(&task, false)?;
-            print!("event #{seq}  ");
-            if let Some(v) = verdict {
-                println!("{v:?}");
+            if let Some(k) = key {
+                return Ok((
+                    code(verdict),
+                    format!("receipt {k} event #{seq} {}\n", state.rule),
+                ));
             }
-            println!("{}", report::details(&task, &state));
-            return Ok(match verdict {
-                Some(Verdict::Pending) => 2,
-                Some(Verdict::Forbidden | Verdict::OverBudget) => 3,
-                _ => 0,
-            });
+            if state.limit.is_some() {
+                state.limit = budget::group_limit(&store, &task)?;
+            }
+            let tag = verdict.map_or(String::new(), |v| format!("{v:?}\n"));
+            return Ok((
+                code(verdict),
+                format!("event #{seq}  {tag}{}\n", report::details(&task, &state)),
+            ));
         }
-    }
-    Ok(0)
+    };
+    Ok((0, output))
 }
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(code) => ExitCode::from(code),
+    let args: Vec<_> = env::args().skip(1).collect();
+    let result = if args == ["desk"] {
+        desk::run()
+    } else {
+        dispatch(&args)
+    };
+    match result {
+        Ok((code, text)) => {
+            print!("{text}");
+            ExitCode::from(code)
+        }
         Err(e) => {
             eprintln!("center: {e:#}");
             ExitCode::FAILURE

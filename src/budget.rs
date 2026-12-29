@@ -1,0 +1,273 @@
+use crate::{model::*, report, store::Store};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, fmt::Write, fs::File};
+use tempfile::NamedTempFile;
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Envelope {
+    pub name: String,
+    pub cap: u64,
+    pub members: Vec<String>,
+}
+
+fn validate(all: &[Envelope]) -> Result<()> {
+    let mut names = BTreeSet::new();
+    let mut members = BTreeSet::new();
+    for g in all {
+        identifier(&g.name)?;
+        ensure!(
+            names.insert(&g.name) && !g.members.is_empty(),
+            "invalid or duplicate envelope"
+        );
+        for id in &g.members {
+            identifier(id)?;
+            ensure!(members.insert(id), "task already allocated");
+        }
+    }
+    Ok(())
+}
+
+pub fn groups(store: &Store) -> Result<Vec<Envelope>> {
+    let path = store.dir.join(".envelopes");
+    ensure!(!path.is_symlink(), "invalid envelope ledger");
+    if !path.try_exists()? {
+        return Ok(vec![]);
+    }
+    ensure!(path.is_file(), "invalid envelope ledger");
+    let all: Vec<Envelope> =
+        serde_json::from_slice::<Vec<crate::object::Object<Envelope>>>(&std::fs::read(&path)?)?
+            .into_iter()
+            .map(|x| x.0)
+            .collect();
+    validate(&all)?;
+    Ok(all)
+}
+
+pub fn group_free(store: &Store, g: &Envelope) -> Result<u64> {
+    let mut free = g.cap;
+    for id in &g.members {
+        let t = store.load(id)?;
+        ensure!(t.version == 2, "envelopes require v2 tasks");
+        let s = t.replay()?;
+        free = free
+            .checked_sub(s.spent + s.held)
+            .context("envelope exceeded")?;
+    }
+    Ok(free)
+}
+pub fn group_limit(store: &Store, t: &Task) -> Result<Option<u64>> {
+    let limit = groups(store)?
+        .iter()
+        .find(|g| g.members.contains(&t.spec.id))
+        .map(|g| group_free(store, g))
+        .transpose()?;
+    ensure!(
+        limit.is_some()
+            || !t
+                .history
+                .iter()
+                .any(|e| e.receipt.as_ref().is_some_and(|r| r.limit_cents.is_some())),
+        "missing envelope membership"
+    );
+    Ok(limit)
+}
+
+pub fn save_json(store: &Store, name: &str, value: &impl Serialize) -> Result<()> {
+    let mut file = NamedTempFile::new_in(&store.dir)?;
+    serde_json::to_writer(&mut file, value)?;
+    file.as_file().sync_all()?;
+    file.persist(store.dir.join(name))?;
+    File::open(&store.dir)?.sync_all()?;
+    Ok(())
+}
+
+pub fn envelope(store: &Store, a: &[String]) -> Result<String> {
+    let mut all = groups(store)?;
+    if a.len() > 1 {
+        ensure!(a.len() >= 4, "envelope NAME CAP_CENTS TASK [TASK...]");
+        // Consult existing membership before the new group can mask ledger loss.
+        for id in &a[3..] {
+            ensure!(
+                group_limit(store, &store.load(id)?)?.is_none(),
+                "task already allocated"
+            );
+        }
+        all.push(Envelope {
+            name: a[1].clone(),
+            cap: a[2].parse()?,
+            members: a[3..].to_vec(),
+        });
+        validate(&all)?;
+    }
+    let mut out = String::new();
+    for g in &all {
+        let free = group_free(store, g)?;
+        writeln!(
+            out,
+            "{} cap {}c available {free}c tasks {}",
+            g.name,
+            g.cap,
+            g.members.join(",")
+        )?;
+    }
+    if a.len() > 1 {
+        save_json(store, ".envelopes", &all)?;
+    }
+    Ok(out)
+}
+
+pub fn record(t: &Task, s: &mut State, seq: usize, kind: &str, args: &[String]) -> Result<()> {
+    for v in args {
+        field(v)?;
+    }
+    let id: usize = args.first().context("missing request ID")?.parse()?;
+    ensure!(id > 0 && id < seq, "unknown request");
+    if matches!(kind, "expire" | "supersede") {
+        ensure!(
+            args.len() == 2 && s.pending.remove(&id).is_some(),
+            "pending request and reason required"
+        );
+        return Ok(());
+    }
+    if kind == "usage" {
+        ensure!(
+            args.len() == 6,
+            "usage ID REQUEST INPUT_TOKENS OUTPUT_TOKENS COMPUTE_MS PRICE_VERSION MICROCENTS"
+        );
+        for x in &args[1..=3] {
+            x.parse::<u64>()?;
+        }
+        let micro = args[5].parse::<u64>()?;
+        let Op::Request(req) = &t.history[id - 1].action else {
+            bail!("not a request")
+        };
+        ensure!(
+            micro.div_ceil(1000000) <= req.ceiling_cents,
+            "fractional usage exceeds ceiling, record an incident"
+        );
+        ensure!(
+            s.holds.contains_key(&id)
+                || s.refundable.contains_key(&id)
+                || t.history[id - 1].verdict == Some(center::Verdict::Allowed)
+                || t.history[id..seq - 1]
+                    .iter()
+                    .any(|e| matches!(e.action,Op::Approve{id:n,..} if n==id)
+                        && e.verdict == Some(center::Verdict::Allowed)),
+            "request not authorized"
+        );
+        for entry in &t.history[..seq - 1] {
+            if let Op::Record { kind, args } = &entry.action
+                && kind == "usage"
+            {
+                ensure!(args[0].parse::<usize>()? != id, "usage already recorded");
+            }
+        }
+        return Ok(());
+    }
+    ensure!(
+        args.len() == 3,
+        "expected request, amount and reason or receipt"
+    );
+    let n: u64 = args[1].parse()?;
+    match kind {
+        "incident" => {
+            let cap = *s.holds.get(&id).context("no open hold")?;
+            ensure!(
+                n > cap && !s.incidents.contains_key(&id),
+                "expected a new overrun"
+            );
+            s.incidents.insert(id, n);
+        }
+        "resolve" => {
+            ensure!(s.incidents.remove(&id).is_some(), "no open incident");
+            let cap = s.holds.remove(&id).context("no open hold")?;
+            ensure!(n <= cap, "corrected cost must fit approval");
+            s.held -= cap;
+            s.spent += n;
+            s.refundable.insert(id, n);
+        }
+        "refund" => {
+            let amount = s.refundable.get_mut(&id).context("invalid refund")?;
+            ensure!(n > 0 && n <= *amount, "invalid refund");
+            *amount -= n;
+            s.spent -= n;
+        }
+        "receipt" => ensure!(
+            s.refundable.get(&id) == Some(&n),
+            "receipt must match net settlement"
+        ),
+        _ => bail!("unknown accounting event"),
+    }
+    Ok(())
+}
+
+pub fn costs(t: &Task, s: &State, a: &[String], now: u64) -> Result<String> {
+    ensure!(matches!(a.len(), 2 | 4), "costs ID [UNITS UNIT_CENTS]");
+    let demand: u128 = s
+        .pending
+        .values()
+        .map(|r| u128::from(r.ceiling_cents))
+        .sum();
+    let cap = t.spec.budget_cents;
+    let used = s.spent + s.held;
+    let level = [100, 80, 50, 0]
+        .into_iter()
+        .find(|p| u128::from(used) * 100 >= u128::from(cap) * p)
+        .unwrap();
+    let free = s.available(t);
+    let mut out = format!(
+        "cap {cap}c settled {}c held {}c pending {demand}c available {free}c threshold {level}%\n",
+        s.spent, s.held
+    );
+    if a.len() == 4 {
+        let units = a[2].parse::<u64>()?;
+        let unit = a[3].parse::<u64>()?;
+        let extra = u128::from(unit) * u128::from(units);
+        let warning = if extra > u128::from(free) {
+            "over"
+        } else {
+            "within"
+        };
+        writeln!(
+            out,
+            "advisory {used} + {units} x {unit} = {}c {warning}",
+            extra + u128::from(used)
+        )?;
+    }
+    for (i, e) in t.history.iter().enumerate() {
+        let id = i + 1;
+        match &e.action {
+            Op::Request(r) => {
+                write!(
+                    out,
+                    "#{id} estimate {}c ceiling {}c",
+                    t.skill(&r.skill)?.cost_estimate_cents,
+                    r.ceiling_cents
+                )?;
+                if let Some(net) = s.refundable.get(&id) {
+                    write!(out, " net {net}c unused {}c", r.ceiling_cents - net)?;
+                }
+                if let Some(actual) = s.incidents.get(&id) {
+                    write!(out, " INCIDENT {actual}c")?;
+                }
+                out.push('\n');
+            }
+            Op::Approve { id, .. } if s.holds.contains_key(id) => {
+                let age = now.saturating_sub(e.unix_seconds);
+                writeln!(
+                    out,
+                    "#{id} reserved {age}s{}",
+                    if age >= 86400 { " REVIEW" } else { "" }
+                )?;
+            }
+            Op::Record { kind, .. } if kind.starts_with("proof_") => (),
+            Op::Record { .. } | Op::Settle { .. } => {
+                writeln!(out, "{}", report::describe(t, &e.action))?
+            }
+            _ => (),
+        }
+    }
+    Ok(out)
+}

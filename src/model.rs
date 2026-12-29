@@ -1,5 +1,5 @@
 use anyhow::{Result, ensure};
-use center::{Gate, Permission, Verdict};
+use center::{Permission, Verdict};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -35,9 +35,9 @@ pub fn identifier(s: &str) -> Result<()> {
     Ok(())
 }
 
-fn field(s: &str) -> Result<()> {
+pub fn field(s: &str) -> Result<()> {
     ensure!(
-        !s.trim().is_empty() && s.len() <= 8192 && !s.contains(char::is_control),
+        !s.trim().is_empty() && s.len() <= 8192 && !s.contains(|c:char| c.is_control() || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{200e}'|'\u{200f}'|'\u{061c}')),
         "expected nonblank single-line text up to 8192 bytes"
     );
     Ok(())
@@ -54,6 +54,7 @@ pub struct Spec {
     pub allowed_tools: Grants,
     pub approval_gates: Vec<Permission>,
     pub acceptance: Vec<String>,
+    #[serde(deserialize_with = "crate::object::one")]
     pub routes: Routes,
 }
 
@@ -89,6 +90,28 @@ pub struct Skill {
     pub permissions: Vec<Permission>,
     pub tests: Vec<String>,
     pub cost_estimate_cents: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::object::optional")]
+    pub metadata: Option<PackMetadata>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackMetadata {
+    pub version: String,
+    pub audience: String,
+    pub input_types: Vec<String>,
+    #[serde(deserialize_with = "crate::object::many")]
+    pub output_checks: Vec<OutputCheck>,
+    pub max_cost_cents: u64,
+    pub source_note: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputCheck {
+    pub output: String,
+    pub test: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +127,7 @@ pub struct Request {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+#[serde(try_from = "String")]
 pub enum Kind {
     Source,
     Quote,
@@ -113,12 +137,42 @@ pub enum Kind {
     Decision,
 }
 
+// Accept only the documented JSON strings, including inside grant lists.
+impl TryFrom<String> for Kind {
+    type Error = &'static str;
+    fn try_from(s: String) -> std::result::Result<Self, Self::Error> {
+        match s.as_str() {
+            "source" => Ok(Self::Source),
+            "quote" => Ok(Self::Quote),
+            "file" => Ok(Self::File),
+            "test_pass" => Ok(Self::TestPass),
+            "test_fail" => Ok(Self::TestFail),
+            "decision" => Ok(Self::Decision),
+            _ => Err("invalid Kind name"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
+#[serde(try_from = "String")]
 pub enum Status {
     Shipped,
     Killed,
     Parked,
+}
+
+// Accept only the documented JSON strings, including inside grant lists.
+impl TryFrom<String> for Status {
+    type Error = &'static str;
+    fn try_from(s: String) -> std::result::Result<Self, Self::Error> {
+        match s.as_str() {
+            "shipped" => Ok(Self::Shipped),
+            "killed" => Ok(Self::Killed),
+            "parked" => Ok(Self::Parked),
+            _ => Err("invalid Status name"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,13 +207,29 @@ pub enum Op {
         detail: String,
     },
     Outcome(Outcome),
-    Resume,
+    Record {
+        kind: String,
+        args: Vec<String>,
+    },
+    Resume {},
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receipt {
+    pub operation_id: String,
+    pub limit_cents: Option<u64>,
+    pub rule: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::object::optional")]
+    pub receipt: Option<Receipt>,
     pub unix_seconds: u64,
+    #[serde(deserialize_with = "crate::object::one")]
     pub action: Op,
     pub verdict: Option<Verdict>,
 }
@@ -168,14 +238,21 @@ pub struct Entry {
 #[serde(deny_unknown_fields)]
 pub struct Task {
     pub version: u32,
+    #[serde(deserialize_with = "crate::object::one")]
     pub spec: Spec,
+    #[serde(deserialize_with = "crate::object::many")]
     pub skills: Vec<Skill>,
+    #[serde(deserialize_with = "crate::object::many")]
     pub history: Vec<Entry>,
 }
 
 // Derived only from the history. No second balance or independent approval file.
 #[derive(Default)]
 pub struct State {
+    pub incidents: BTreeMap<usize, u64>,
+    pub refundable: BTreeMap<usize, u64>,
+    pub limit: Option<u64>,
+    pub rule: String,
     pub spent: u64,
     pub held: u64,
     pub pending: BTreeMap<usize, Request>,
@@ -193,7 +270,7 @@ impl Task {
 
     pub fn replay(&self) -> Result<State> {
         let t = &self.spec;
-        ensure!(self.version == 1, "unsupported history version");
+        ensure!(matches!(self.version, 1 | 2), "unsupported history version");
         identifier(&t.id)?;
         field(&t.goal)?;
         ensure!(!t.acceptance.is_empty(), "missing acceptance criteria");
@@ -214,6 +291,7 @@ impl Task {
                 "duplicate skill"
             );
             field(&s.purpose)?;
+            crate::intake::validate_metadata(s)?;
             ensure!(
                 !s.tools.is_empty() && !s.permissions.is_empty() && !s.tests.is_empty(),
                 "skill needs tools, permissions and tests"
@@ -226,8 +304,26 @@ impl Task {
             }
         }
         let mut state = State::default();
+        let mut keys = std::collections::BTreeSet::new();
         for (i, entry) in self.history.iter().enumerate() {
+            if let Some(r) = &entry.receipt {
+                identifier(&r.operation_id)?;
+                ensure!(
+                    self.version == 2
+                        && keys.insert(&r.operation_id)
+                        && (!r.operation_id.starts_with("event-")
+                            || r.operation_id == format!("event-{}", i + 1)),
+                    "unexpected or duplicate operation ID"
+                );
+                state.limit = r.limit_cents;
+            } else {
+                ensure!(self.version == 1, "missing receipt");
+            }
             let result = state.apply(self, i + 1, &entry.action)?;
+            if let Some(r) = &entry.receipt {
+                ensure!(r.rule == state.rule, "inconsistent decision rule");
+            }
+            state.limit = None;
             ensure!(
                 result == entry.verdict,
                 "inconsistent decision at event {}",
@@ -239,38 +335,17 @@ impl Task {
 }
 
 impl State {
+    pub fn available(&self, task: &Task) -> u64 {
+        self.remaining(task).min(self.limit.unwrap_or(u64::MAX))
+    }
     pub fn remaining(&self, task: &Task) -> u64 {
         task.spec.budget_cents - self.spent - self.held
     }
 
     fn decide(&mut self, task: &Task, id: usize, r: &Request, approved: bool) -> Result<Verdict> {
-        field(&r.target)?;
-        identifier(&r.tool)?;
-        task.spec.routes.model(&r.role)?;
-        let skill = task.skill(&r.skill)?;
-        ensure!(
-            r.ceiling_cents >= skill.cost_estimate_cents,
-            "ceiling below skill estimate"
-        );
-        let permits = |p| {
-            skill.tools.contains(&r.tool)
-                && skill.permissions.contains(&p)
-                && task
-                    .spec
-                    .allowed_tools
-                    .get(&r.tool)
-                    .is_some_and(|v| v.contains(&p))
-        };
-        let verdict = Gate {
-            permission: r.permission,
-            permitted: permits(r.permission),
-            spend_permitted: permits(Permission::Spend),
-            gated: task.spec.approval_gates.contains(&r.permission),
-            approved,
-            ceiling: r.ceiling_cents,
-            available: self.remaining(task),
-        }
-        .decide();
+        let decision = crate::review::assess(task, self, r, approved)?;
+        let verdict = decision.verdict;
+        self.rule = decision.rule.into();
         match verdict {
             Verdict::Pending => {
                 self.pending.insert(id, r.clone());
@@ -285,6 +360,7 @@ impl State {
     }
 
     pub fn apply(&mut self, task: &Task, seq: usize, action: &Op) -> Result<Option<Verdict>> {
+        self.rule = "recorded".into();
         match action {
             Op::Request(r) => {
                 ensure!(self.outcome.is_none(), "task closed");
@@ -303,6 +379,7 @@ impl State {
                 ensure!(self.pending.remove(id).is_some(), "no such pending request");
             }
             Op::Settle { id, actual_cents } => {
+                ensure!(!self.incidents.contains_key(id), "resolve incident first");
                 let cap = self
                     .holds
                     .get(id)
@@ -311,6 +388,7 @@ impl State {
                 self.held -= cap;
                 self.spent += actual_cents;
                 self.holds.remove(id);
+                self.refundable.insert(*id, *actual_cents);
             }
             Op::Evidence {
                 reference, detail, ..
@@ -332,7 +410,17 @@ impl State {
                 );
                 self.outcome = Some(o.clone());
             }
-            Op::Resume => {
+            Op::Record { kind, args } => {
+                ensure!(task.version == 2, "migrate task to v2 first");
+                if kind.starts_with("proof_") {
+                    crate::proof::valid(task, seq, kind, args)?;
+                } else if matches!(kind.as_str(), "observe" | "stop") {
+                    crate::insights::record(task, self, seq, kind, args)?;
+                } else {
+                    crate::budget::record(task, self, seq, kind, args)?;
+                }
+            }
+            Op::Resume {} => {
                 ensure!(
                     matches!(
                         self.outcome.as_ref().map(|o| &o.status),

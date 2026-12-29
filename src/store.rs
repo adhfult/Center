@@ -9,12 +9,15 @@ use std::{
 use tempfile::NamedTempFile;
 
 pub fn json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    serde_json::from_slice(&fs::read(path).with_context(|| format!("read {}", path.display()))?)
-        .with_context(|| format!("parse {}", path.display()))
+    serde_json::from_slice::<crate::object::Object<T>>(
+        &fs::read(path).with_context(|| format!("read {}", path.display()))?,
+    )
+    .map(|x| x.0)
+    .with_context(|| format!("parse {}", path.display()))
 }
 
 pub struct Store {
-    dir: PathBuf,
+    pub dir: PathBuf,
     _lock: File,
 }
 
@@ -25,6 +28,9 @@ impl Store {
             .unwrap_or_else(|| ".center".into());
         // Remove trailing separators and dot components before creation and
         // lstat. Otherwise a trailing slash can hide a final symlink.
+        Self::at(dir)
+    }
+    pub fn at(dir: PathBuf) -> Result<Self> {
         let dir: PathBuf = dir.components().collect();
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -37,6 +43,8 @@ impl Store {
             dir.symlink_metadata()?.is_dir(),
             "use a real, private state directory"
         );
+        let lock_path = dir.join(".lock");
+        ensure!(!lock_path.is_symlink(), "invalid lock file");
         let lock = OpenOptions::new()
             .create(true)
             .append(true)

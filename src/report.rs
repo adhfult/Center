@@ -27,7 +27,7 @@ pub fn summary(task: &Task, state: &State) -> String {
         money(task.spec.budget_cents),
         money(state.spent),
         money(state.held),
-        money(state.remaining(task)),
+        money(state.available(task)),
         state.pending.len()
     );
     if let Some(o) = &state.outcome {
@@ -51,7 +51,7 @@ pub fn summary(task: &Task, state: &State) -> String {
     s
 }
 
-fn request_text(task: &Task, r: &Request) -> String {
+pub fn request_text(task: &Task, r: &Request) -> String {
     format!(
         "{} via {} ({}) | {} {:?} | {} | max {}",
         r.skill,
@@ -75,30 +75,34 @@ pub fn details(task: &Task, state: &State) -> String {
     s
 }
 
-pub fn log(task: &Task) -> String {
+pub fn describe(task: &Task, action: &Op) -> String {
     use Op::*;
+    match action {
+        Request(r) => request_text(task, r),
+        Approve { id, reason } => format!("approve #{id} | {reason}"),
+        Reject { id, reason } => format!("reject #{id} | {reason}"),
+        Settle { id, actual_cents } => format!("settle #{id} | {}", money(*actual_cents)),
+        Evidence {
+            kind,
+            reference,
+            detail,
+        } => format!("{kind:?} | {reference} | {detail}"),
+        Outcome(o) => format!(
+            "{:?} | revenue {} | {} min | {} stars | {}",
+            o.status,
+            money(o.revenue_cents),
+            o.minutes,
+            o.stars,
+            o.feedback
+        ),
+        Record { kind, args } => format!("{kind} | {}", args.join(" | ")),
+        Resume {} => "resume".into(),
+    }
+}
+pub fn log(task: &Task) -> String {
     let mut s = String::new();
     for (i, e) in task.history.iter().enumerate() {
-        let line = match &e.action {
-            Request(r) => request_text(task, r),
-            Approve { id, reason } => format!("approve #{id} | {reason}"),
-            Reject { id, reason } => format!("reject #{id} | {reason}"),
-            Settle { id, actual_cents } => format!("settle #{id} | {}", money(*actual_cents)),
-            Evidence {
-                kind,
-                reference,
-                detail,
-            } => format!("{kind:?} | {reference} | {detail}"),
-            Outcome(o) => format!(
-                "{:?} | revenue {} | {} min | {} stars | {}",
-                o.status,
-                money(o.revenue_cents),
-                o.minutes,
-                o.stars,
-                o.feedback
-            ),
-            Resume => "resume".into(),
-        };
+        let line = describe(task, &e.action);
         let verdict = e.verdict.map_or(String::new(), |v| format!(" -> {v:?}"));
         writeln!(s, "    #{} @ {}  {line}{verdict}", i + 1, e.unix_seconds).unwrap();
     }
@@ -114,7 +118,7 @@ fn quoted(items: &[String]) -> String {
     format!("[{}]", fields.join(", "))
 }
 
-fn spec(t: &Task) -> String {
+pub fn spec(t: &Task) -> String {
     let a = &t.spec;
     let mut s = format!(
         "# Task {}\n\n## Goal\n\n    {}\n\n## Constraints\n\n",
@@ -138,7 +142,7 @@ fn spec(t: &Task) -> String {
     s
 }
 
-fn acceptance(t: &Task, state: &State) -> String {
+pub fn acceptance(t: &Task, state: &State) -> String {
     let mut s = String::from(
         "# Acceptance\n\nLatest reported test result by exact reference. Unverified items remain open.\n\n",
     );
@@ -177,25 +181,27 @@ fn acceptance(t: &Task, state: &State) -> String {
 }
 
 pub fn export(task: &Task, state: &State, dest: &Path) -> Result<()> {
+    let evidence = format!(
+        "# Evidence for {}\n\nEvent numbers and Unix seconds. Content is operator supplied.\n\n{}",
+        task.spec.id,
+        log(task)
+    );
+    write_packet(dest, &spec(task), &evidence, &acceptance(task, state))
+}
+pub fn write_packet(dest: &Path, spec: &str, evidence: &str, acceptance: &str) -> Result<()> {
     ensure!(!dest.try_exists()?, "handoff destination already exists");
     let parent = dest
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let tmp = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
         .prefix(".packet-")
         .tempdir_in(parent)?;
     let path = tmp.path();
-    fs::write(path.join("SPEC.md"), spec(task))?;
-    fs::write(
-        path.join("EVIDENCE.md"),
-        format!(
-            "# Evidence for {}\n\nEvent numbers and Unix seconds. Content is operator supplied.\n\n{}",
-            task.spec.id,
-            log(task)
-        ),
-    )?;
-    fs::write(path.join("ACCEPTANCE.md"), acceptance(task, state))?;
+    fs::write(path.join("SPEC.md"), spec)?;
+    fs::write(path.join("EVIDENCE.md"), evidence)?;
+    fs::write(path.join("ACCEPTANCE.md"), acceptance)?;
     fs::rename(path, dest)?;
     Ok(())
 }

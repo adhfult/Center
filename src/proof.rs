@@ -1,0 +1,733 @@
+//! Revision-linked evidence and inert three-file reports. All links point to
+//! earlier events in the same validated task. No supplied reference is opened.
+use crate::model::*;
+use crate::report as render;
+use anyhow::{Result, bail, ensure};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    path::Path,
+};
+
+fn number(text: &str) -> Result<u64> {
+    let n = text.parse::<u64>()?;
+    ensure!(n.to_string() == text, "expected canonical decimal number");
+    Ok(n)
+}
+fn index(text: &str) -> usize {
+    text.parse().unwrap_or_default()
+}
+
+fn items(t: &Task) -> Vec<(String, &str)> {
+    let mut out = Vec::new();
+    for (i, name) in t.spec.acceptance.iter().enumerate() {
+        out.push((format!("task.{}", i + 1), name.as_str()));
+    }
+    for (i, p) in t.skills.iter().enumerate() {
+        for (j, name) in p.tests.iter().enumerate() {
+            out.push((format!("skill.{}.{}", i + 1, j + 1), name.as_str()));
+        }
+    }
+    out
+}
+fn prior(t: &Task, seq: usize, text: &str, allowed: &[&str]) -> Result<()> {
+    let n = usize::try_from(number(text)?)?;
+    ensure!(n > 0 && n < seq, "expected earlier event");
+    ensure!(
+        matches!(&t.history[n-1].action,Op::Record{kind,..} if allowed.contains(&kind.as_str())),
+        "wrong evidence type"
+    );
+    Ok(())
+}
+pub fn valid(t: &Task, seq: usize, kind: &str, args: &[String]) -> Result<()> {
+    ensure!(
+        t.version == 2 && args.len() <= 36,
+        "proof requires v2 and at most 36 fields"
+    );
+    for arg in args {
+        field(arg)?;
+    }
+    let n = args.len();
+    match kind {
+        "proof_source" if n == 5 => {
+            identifier(&args[0])?;
+            ensure!(
+                matches!(args[3].as_str(), "private" | "public"),
+                "use private or public"
+            );
+        }
+        "proof_artifact" if n == 5 => {
+            identifier(&args[0])?;
+            identifier(&args[1])?;
+            for e in &t.history[..seq - 1] {
+                if let Op::Record { kind, args: old } = &e.action
+                    && kind == "proof_artifact"
+                {
+                    ensure!(old[..2] != args[..2], "duplicate artifact revision");
+                }
+            }
+        }
+        "proof_quote" if n == 3 || n == 5 => prior(t, seq, &args[0], &["proof_source"])?,
+        "proof_claim" | "proof_decision" => {
+            let start = if kind == "proof_claim" { 1 } else { 4 };
+            ensure!(
+                n > start && n <= start + 32,
+                "provide 1 to 32 supporting events"
+            );
+            let mut refs = vec![
+                "proof_source",
+                "proof_quote",
+                "proof_artifact",
+                "proof_check",
+            ];
+            if kind == "proof_decision" {
+                refs.push("proof_claim");
+            }
+            for arg in &args[start..] {
+                prior(t, seq, arg, &refs)?;
+            }
+        }
+        "proof_correct" if n == 2 => prior(
+            t,
+            seq,
+            &args[0],
+            &[
+                "proof_source",
+                "proof_quote",
+                "proof_artifact",
+                "proof_check",
+                "proof_claim",
+                "proof_decision",
+                "proof_waive",
+            ],
+        )?,
+        "proof_check" | "proof_waive" => {
+            let waive = kind == "proof_waive";
+            ensure!(
+                (waive && n == 3) || (!waive && (n == 4 || n == 5)),
+                "invalid check or waiver fields"
+            );
+            ensure!(
+                items(t).iter().any(|(id, _)| id == &args[0]),
+                "unknown criterion, see verify"
+            );
+            if waive || args[2] == "reported" {
+                prior(t, seq, &args[1], &["proof_quote", "proof_artifact"])?;
+                ensure!(
+                    waive || (n == 5 && matches!(args[3].as_str(), "pass" | "fail")),
+                    "report pass or fail with a summary"
+                );
+            } else if args[2] == "quote" {
+                ensure!(args[3] == "unique", "use quote unique");
+                prior(t, seq, &args[1], &["proof_quote"])?;
+            } else {
+                prior(t, seq, &args[1], &["proof_artifact"])?;
+                match args[2].as_str() {
+                    "max_words" => {
+                        number(&args[3])?;
+                    }
+                    "contains" | "heading" | "json_field" => {}
+                    _ => bail!("unknown built-in check"),
+                }
+            }
+        }
+        _ => bail!("invalid proof record"),
+    }
+    Ok(())
+}
+
+pub fn command(t: &Task, a: &[String]) -> Result<Op> {
+    ensure!(
+        t.version == 2 && a.len() >= 4,
+        "use proof ID KIND FIELDS on a v2 task"
+    );
+    Ok(Op::Record {
+        kind: format!("proof_{}", a[2]),
+        args: a[3..].to_vec(),
+    })
+}
+
+// Restrict JSON fixtures to a flat object of strings. Escaped aliases for
+// previously seen keys must fail exactly like literal duplicate keys.
+fn json_field(text: &str, name: &str) -> bool {
+    struct Unique(BTreeSet<String>);
+    impl<'de> serde::de::Visitor<'de> for Unique {
+        type Value = Self;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("flat object of strings")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(mut self, mut m: M) -> Result<Self, M::Error> {
+            while let Some((k, _)) = m.next_entry::<String, String>()? {
+                if !self.0.insert(k) {
+                    return Err(serde::de::Error::custom("duplicate field"));
+                }
+            }
+            Ok(self)
+        }
+    }
+    let mut d = serde_json::Deserializer::from_str(text);
+    serde::Deserializer::deserialize_map(&mut d, Unique(BTreeSet::new()))
+        .is_ok_and(|u| u.0.contains(name))
+        && d.end().is_ok()
+}
+
+fn quote(text: &str, a: &[String]) -> &'static str {
+    let needle = if a.len() == 3 {
+        a[1].clone()
+    } else {
+        format!("{}{}{}", a[3], a[1], a[4])
+    };
+    let Some(at) = text.find(&needle) else {
+        return "missing_quote";
+    };
+    // Search from the following character, including overlapping matches.
+    let step = needle.chars().next().unwrap().len_utf8();
+    if text[at + step..].contains(&needle) {
+        "ambiguous_quote"
+    } else {
+        "unique"
+    }
+}
+
+fn test(text: &str, a: &[String]) -> &'static str {
+    let expected = &a[3];
+    let ok = match a[2].as_str() {
+        "heading" => text == format!("# {expected}") || text.starts_with(&format!("# {expected} ")),
+        "contains" => text.contains(expected),
+        "json_field" => json_field(text, expected),
+        "max_words" => text.split_whitespace().count() as u64 <= expected.parse().unwrap(),
+        _ => false,
+    };
+    if ok { "checked" } else { "failed" }
+}
+
+fn result(t: &Task, states: &[&'static str], kind: &str, a: &[String]) -> &'static str {
+    let text = |n: usize| match &t.history[n - 1].action {
+        Op::Record { args, .. } => &args[4],
+        _ => unreachable!(),
+    };
+    match kind {
+        "proof_quote" => {
+            let source = index(&a[0]);
+            if states[source] != "current" {
+                return "stale_source";
+            }
+            quote(text(source), a)
+        }
+        "proof_claim" | "proof_decision" => {
+            let start = if kind == "proof_claim" { 1 } else { 4 };
+            if a[start..]
+                .iter()
+                .all(|link| matches!(states[index(link)], "current" | "unique" | "checked"))
+            {
+                "current"
+            } else {
+                "review_support"
+            }
+        }
+        "proof_check" | "proof_waive" => {
+            let target = index(&a[1]);
+            let status = states[target];
+            if matches!(status, "corrected" | "stale_source" | "stale_artifact") {
+                return status;
+            }
+            if kind == "proof_waive" {
+                return "waived";
+            }
+            match a[2].as_str() {
+                "reported" if a[3] == "fail" => "reported_fail",
+                "reported" => "reported",
+                "quote" if status == "unique" => "checked",
+                "quote" => status,
+                _ => test(text(target), a),
+            }
+        }
+        _ => "current",
+    }
+}
+
+fn states(t: &Task) -> Vec<&'static str> {
+    let mut latest = BTreeMap::new();
+    let mut corrected = BTreeSet::new();
+    for (i, e) in t.history.iter().enumerate() {
+        if let Op::Record { kind, args } = &e.action {
+            match kind.as_str() {
+                "proof_source" | "proof_artifact" => {
+                    latest.insert((kind, &args[0]), i + 1);
+                }
+                "proof_correct" => {
+                    corrected.insert(index(&args[0]));
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = vec!["unused"];
+    for (i, e) in t.history.iter().enumerate() {
+        let status = match &e.action {
+            Op::Record { .. } if corrected.contains(&(i + 1)) => "corrected",
+            Op::Record { kind, args }
+                if matches!(kind.as_str(), "proof_source" | "proof_artifact")
+                    && latest[&(kind, &args[0])] != i + 1 =>
+            {
+                if kind == "proof_source" {
+                    "stale_source"
+                } else {
+                    "stale_artifact"
+                }
+            }
+            Op::Record { kind, args } if kind.starts_with("proof_") => result(t, &out, kind, args),
+            _ => "",
+        };
+        out.push(status);
+    }
+    out
+}
+
+#[derive(Serialize)]
+struct Row {
+    criterion: String,
+    label: String,
+    status: &'static str,
+    event: String,
+    target: String,
+    conflict: String,
+}
+#[derive(Serialize)]
+struct Review {
+    readiness: &'static str,
+    shipment: &'static str,
+    missing: String,
+    failed: String,
+    waived: String,
+    approvals: String,
+    holds: String,
+    incidents: String,
+    criteria: Vec<Row>,
+    observations: Vec<String>,
+}
+
+fn row(t: &Task, states: &[&'static str], (criterion, label): (String, &str)) -> Row {
+    let (mut checked, mut reported, mut failure, mut waiver, mut stale, mut legacy) =
+        (0, 0, 0, 0, 0, 0);
+    let mut corrected = 0;
+    let mut legacy_failed = false;
+    for (i, e) in t.history.iter().enumerate() {
+        let n = i + 1;
+        match &e.action {
+            Op::Evidence {
+                kind, reference, ..
+            } if reference == label && matches!(kind, Kind::TestPass | Kind::TestFail) => {
+                legacy = n;
+                legacy_failed = *kind == Kind::TestFail;
+            }
+            Op::Record { kind, args }
+                if matches!(kind.as_str(), "proof_check" | "proof_waive")
+                    && args[0] == criterion =>
+            {
+                match states[n] {
+                    "checked" => checked = n,
+                    "reported" => reported = n,
+                    "waived" => waiver = n,
+                    "corrected" => corrected = n,
+                    "stale_artifact" | "stale_source" => stale = n,
+                    _ => failure = n,
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut conflict = String::new();
+    let (event, status) = if waiver > checked.max(reported).max(failure).max(stale) {
+        (waiver, "waived")
+    } else if failure > 0 {
+        if checked > 0 || reported > 0 {
+            conflict = checked.max(reported).to_string();
+            (failure, "conflict")
+        } else {
+            (failure, states[failure])
+        }
+    } else if stale > checked.max(reported) {
+        // A check on a different, older target must not hide the latest
+        // target becoming stale. A corrected report has been withdrawn.
+        (stale, states[stale])
+    } else if checked > 0 {
+        (checked, "checked")
+    } else if reported > 0 {
+        (reported, "reported")
+    } else if corrected > 0 {
+        (corrected, "corrected")
+    } else if legacy > 0 {
+        (
+            legacy,
+            if legacy_failed {
+                "legacy_fail"
+            } else {
+                "legacy_report"
+            },
+        )
+    } else {
+        (0, "missing")
+    };
+    let mut target = String::new();
+    if event > 0
+        && let Op::Record { args, .. } = &t.history[event - 1].action
+    {
+        target = args[1].clone();
+    }
+    Row {
+        criterion,
+        label: label.to_owned(),
+        status,
+        event: event.to_string(),
+        target,
+        conflict,
+    }
+}
+
+fn failure(state: &str) -> bool {
+    matches!(
+        state,
+        "failed"
+            | "conflict"
+            | "legacy_fail"
+            | "reported_fail"
+            | "ambiguous_quote"
+            | "missing_quote"
+    )
+}
+pub fn counts(t: &Task) -> (usize, usize) {
+    let states = states(t);
+    let mut missing = 0;
+    let mut failed = 0;
+    for item in items(t) {
+        let status = row(t, &states, item).status;
+        if failure(status) {
+            failed += 1;
+        } else if status != "checked" {
+            missing += 1;
+        }
+    }
+    (missing, failed)
+}
+fn review(t: &Task, s: &State, states: &[&'static str]) -> Review {
+    let criteria: Vec<_> = items(t)
+        .into_iter()
+        .map(|item| row(t, states, item))
+        .collect();
+    let mut failed = 0;
+    let mut waived = 0;
+    let mut missing = 0;
+    for r in &criteria {
+        match r.status {
+            "waived" => waived += 1,
+            "checked" => {}
+            v if failure(v) => failed += 1,
+            _ => missing += 1,
+        }
+    }
+    let readiness = if missing > 0
+        || failed > 0
+        || !s.pending.is_empty()
+        || !s.holds.is_empty()
+        || !s.incidents.is_empty()
+    {
+        "blocked"
+    } else if waived > 0 {
+        "waived"
+    } else {
+        "verified"
+    };
+    let shipment = match s.outcome.as_ref().map(|o| &o.status) {
+        Some(Status::Shipped) => "shipped",
+        Some(Status::Killed) => "killed",
+        Some(Status::Parked) => "parked",
+        None => "unreported",
+    };
+    let observations = states
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, s)| !s.is_empty())
+        .map(|(i, s)| format!("#{i} {s}"))
+        .collect();
+    Review {
+        readiness,
+        shipment,
+        missing: missing.to_string(),
+        failed: failed.to_string(),
+        waived: waived.to_string(),
+        approvals: s.pending.len().to_string(),
+        holds: s.holds.len().to_string(),
+        incidents: s.incidents.len().to_string(),
+        criteria,
+        observations,
+    }
+}
+
+fn summary(r: &Review, private: bool) -> String {
+    let mut out = format!(
+        "    Readiness {} | reported outcome {}\n    Missing {} | failed {} | waived {} | approvals {} | holds {} | incidents {}\n",
+        r.readiness, r.shipment, r.missing, r.failed, r.waived, r.approvals, r.holds, r.incidents
+    );
+    for row in &r.criteria {
+        write!(out, "    {} [{}]", row.criterion, row.status).unwrap();
+        if row.event != "0" {
+            write!(out, " #{}", row.event).unwrap();
+        }
+        if !row.target.is_empty() {
+            write!(out, " on #{}", row.target).unwrap();
+        }
+        if !row.conflict.is_empty() {
+            write!(out, " contradicts #{}", row.conflict).unwrap();
+        }
+        if private {
+            write!(out, " {}", row.label).unwrap();
+        }
+        out.push('\n');
+    }
+    out
+}
+
+pub fn report(t: &Task, s: &State, a: &[String]) -> Result<(u8, String)> {
+    let states = states(t);
+    let r = review(t, s, &states);
+    if a[0] == "verify" {
+        let mut strict = false;
+        let mut json = false;
+        for arg in &a[2..] {
+            match arg.as_str() {
+                "--strict" if !strict => strict = true,
+                "--json" if !json => json = true,
+                _ => bail!("use verify ID [--strict] [--json]"),
+            }
+        }
+        let code = if strict && r.readiness != "verified" {
+            3
+        } else {
+            0
+        };
+        if json {
+            return Ok((code, format!("{}\n", serde_json::to_string(&r)?)));
+        }
+        let mut out = summary(&r, true);
+        for line in r.observations {
+            writeln!(out, "    {line}").unwrap();
+        }
+        return Ok((code, out));
+    }
+    packet(t, s, a, &r, &states)
+}
+
+// Only validated enums, generated IDs, cents and prior event links are public.
+fn public(a: &Op) -> String {
+    match a {
+        Op::Record { kind, args } => match kind.as_str() {
+            "proof_source" => "source [removed key, title, origin, sensitivity, text]".into(),
+            "proof_artifact" => {
+                "artifact [removed key, revision label, description, reference, text]".into()
+            }
+            "proof_quote" => format!(
+                "quote from #{} [removed text, locator and context]",
+                args[0]
+            ),
+            "proof_check" => format!(
+                "check {} on #{} via {} [removed expectation and summary]",
+                args[0], args[1], args[2]
+            ),
+            "proof_waive" => format!("waiver {} on #{} [removed reason]", args[0], args[1]),
+            "proof_correct" => format!("correction of #{} [removed reason]", args[0]),
+            "proof_claim" | "proof_decision" => {
+                let (mut out, start): (String, usize) = if kind == "proof_claim" {
+                    ("claim [removed text]".into(), 1)
+                } else {
+                    (
+                        "decision [removed alternatives, reason, uncertainty and reversal]".into(),
+                        4,
+                    )
+                };
+                for arg in &args[start..] {
+                    write!(out, " #{arg}").unwrap();
+                }
+                out
+            }
+            _ => "record [removed kind and all fields]".into(),
+        },
+        Op::Request(r) => format!(
+            "request {} max {} cents [removed skill, role, tool and target]",
+            format!("{:?}", r.permission).to_lowercase(),
+            r.ceiling_cents
+        ),
+        Op::Approve { id, .. } => format!("approve #{id} [removed reason]"),
+        Op::Reject { id, .. } => format!("reject #{id} [removed reason]"),
+        Op::Settle { id, actual_cents } => format!("settle #{id} {actual_cents} cents"),
+        Op::Evidence { kind, .. } => format!(
+            "{} [removed reference and detail]",
+            serde_json::to_value(kind).unwrap().as_str().unwrap()
+        ),
+        Op::Outcome(o) => format!(
+            "{} [removed revenue, minutes, stars and feedback]",
+            format!("{:?}", o.status).to_lowercase()
+        ),
+        Op::Resume {} => "resume".into(),
+    }
+}
+
+fn next(r: &Review) -> &'static str {
+    if r.incidents != "0" {
+        "Reconcile the incident before further paid decisions."
+    } else if r.holds != "0" {
+        "Confirm the actual charge before settling each hold."
+    } else if r.approvals != "0" {
+        "Review each exact pending request in the private store."
+    } else if r.shipment == "parked" {
+        "Ask the operator to resume the parked task before new requests."
+    } else if r.shipment != "unreported" {
+        "Review the reported outcome and outstanding evidence. The task is closed."
+    } else if r.readiness != "verified" {
+        "Resolve open criteria against current revisions and verify again."
+    } else {
+        "Review the verified evidence before recording an outcome."
+    }
+}
+
+fn packet(t: &Task, s: &State, a: &[String], r: &Review, states: &[&str]) -> Result<(u8, String)> {
+    let mut profile = None;
+    let mut preview = false;
+    let mut deterministic = false;
+    let mut dest = None;
+    let mut since = None;
+    let mut args = a[2..].iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--preview" if !preview => preview = true,
+            "--deterministic" if !deterministic => deterministic = true,
+            "--since" if since.is_none() => {
+                since =
+                    Some(usize::try_from(number(args.next().ok_or_else(|| {
+                        anyhow::anyhow!("missing prior revision")
+                    })?)?)?)
+            }
+            "--private" | "--shareable" if profile.is_none() => profile = Some(&arg[2..]),
+            path if dest.is_none() && !path.is_empty() && !path.starts_with('-') => {
+                dest = Some(path)
+            }
+            _ => bail!("invalid packet options"),
+        }
+    }
+    ensure!(
+        preview == dest.is_none() && (a[0] == "handoff" || preview),
+        "provide a fresh directory or --preview"
+    );
+    let since = since.unwrap_or(0);
+    let n = t.history.len();
+    ensure!(since <= n, "future handoff revision");
+    let profile = profile.unwrap_or("private");
+    let private = profile == "private";
+    let header = format!("Purpose: operator handoff | revision #{n} | {profile}\n\n");
+    let next = next(r);
+    let mut spec = format!(
+        "# Handoff\n\n{header}    Cap {} cents | settled {} | held {} | free {}\n    Next step: {next}\n    Scope is frozen. Anything outside explicit grants is excluded.\n\n",
+        t.spec.budget_cents,
+        s.spent,
+        s.held,
+        s.available(t)
+    );
+    if private {
+        spec.push_str(&render::spec(t));
+        spec.push_str("\n## Frozen pack versions\n\n");
+        for pack in &t.skills {
+            writeln!(
+                spec,
+                "    {} {}",
+                pack.name,
+                pack.metadata.as_ref().map_or("legacy", |m| &m.version)
+            )
+            .unwrap();
+        }
+    } else {
+        spec.push_str("Removed task ID, goal, constraints, routes, tool grants, approval gates, skill packs and criterion labels. Request a reviewed objective from the owner.\n");
+    }
+    let mut evidence = format!("# Evidence\n\n{header}## Since event #{since}\n\n");
+    if since == n {
+        evidence.push_str("No new events.\n");
+    } else {
+        writeln!(
+            evidence,
+            "Events #{} through #{n} are marked + below.",
+            since + 1
+        )
+        .unwrap();
+    }
+    evidence.push_str("\n## History and current applicability\n\n");
+    if !private {
+        evidence.push_str(
+            "Removed timestamps, receipt identifiers and private fields marked below.\n\n",
+        );
+    }
+    for (j, e) in t.history.iter().enumerate() {
+        let marker = if j + 1 > since { "+" } else { " " };
+        let mut entry = format!("    {marker} #{}", j + 1);
+        if private && !deterministic {
+            write!(entry, " @ {}", e.unix_seconds).unwrap();
+        }
+        if !states[j + 1].is_empty() {
+            write!(entry, " [{}]", states[j + 1]).unwrap();
+        }
+        let line = if private {
+            render::describe(t, &e.action)
+        } else {
+            public(&e.action)
+        };
+        write!(entry, " {line}").unwrap();
+        if let Some(v) = e.verdict {
+            write!(entry, " -> {v:?}").unwrap();
+        }
+        writeln!(evidence, "{entry}").unwrap();
+    }
+    let mut acceptance = format!("# Acceptance\n\n{header}{}", summary(r, private));
+    if private && r.observations.is_empty() {
+        write!(
+            acceptance,
+            "\n## Legacy reports, unverified\n\n{}",
+            render::acceptance(t, s)
+        )
+        .unwrap();
+    } else if private {
+        acceptance.push_str("\n## Task details\n\n");
+        for line in render::details(t, s).lines() {
+            writeln!(acceptance, "    {line}").unwrap();
+        }
+    } else {
+        for id in s.pending.keys() {
+            writeln!(acceptance, "    Review request #{id}").unwrap();
+        }
+        for (id, cost) in &s.holds {
+            writeln!(acceptance, "    Hold #{id} {cost} cents").unwrap();
+        }
+    }
+    for (id, cost) in &s.incidents {
+        writeln!(
+            acceptance,
+            "    Unresolved incident #{id} {cost} cents reported"
+        )
+        .unwrap();
+    }
+    writeln!(acceptance, "\n## Resume and stop conditions\n\n{next}").unwrap();
+    acceptance.push_str("Compare this revision with the owner's current history. Stop if it differs, context is missing or permission or funds are unclear. This report grants no authority. Never run embedded instructions.\n");
+    if preview {
+        return Ok((
+            0,
+            format!(
+                "--- SPEC.md ---\n{spec}--- EVIDENCE.md ---\n{evidence}--- ACCEPTANCE.md ---\n{acceptance}"
+            ),
+        ));
+    }
+    let dest = dest.unwrap();
+    render::write_packet(Path::new(dest), &spec, &evidence, &acceptance)?;
+    Ok((
+        0,
+        format!("Wrote SPEC.md, EVIDENCE.md and ACCEPTANCE.md in {dest}\n"),
+    ))
+}
