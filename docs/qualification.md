@@ -70,3 +70,27 @@ python3 -B comparison/pilot.py --human target/operator-trial.json
 Use a fresh reviewer and a private terminal. The script creates disposable synthetic tasks. First locate each requested ceiling in the inbox and review the exact target. Approve only writes to `review.md` costing 50¢ or less and reject the rest. A wrong selection never redirects an approval. Then read five three-file packets and identify the objective, cap, free cents, next action, unresolved criterion and event supporting the last check. Give any suggestions at the end. No live action, real task data or account is involved.
 
 The new JSON report records time to locate, time to decide, incorrect approvals, incorrect task selections, correct decisions, missed answers and suggestions. Targets are a median below 30 seconds to locate, zero incorrect approvals across 20 decisions and all six answers correct within 120 seconds per packet. Review deferrals and wrong-task selections even if timing passes. The automated `--smoke` option checks the fixtures and expected answers without producing human scores.
+
+### Assisted and unassisted crossover
+
+Use the full source checkout, a private terminal and synthetic data. This complements the 20-decision pilot with **four matched pairs** of approval and post-shipment checks. Each of the eight exercises has two independent jobs. Review a draft write, then decide whether a shipped brief still has valid proof and which corrective action to take. Each pair appears once with help and once without. The filename, amount or event numbers vary between versions. The script checks real CLI projections in a temporary store. It never applies a participant decision.
+
+First verify the fixtures. These commands produce no human scores or network traffic.
+
+```sh
+python3 -B comparison/human_trial.py --smoke --order A
+python3 -B comparison/human_trial.py --smoke --order B --backend rust
+```
+
+**Facilitator preparation.** Review the fixed cases and answer key separately before testing. Use an independent participant unfamiliar with them. Assign A or B by a coin flip for the first participant and alternate thereafter. Keep the build, model, answer key, sequence and interim results out of view. Start the command privately and let the reviewer see only the exercise prompts. The presence of extra hints can be noticed, so the exercise masks the source and expected answers, with no claim of full participant blinding. For blind scoring, have a second reviewer assess de-identified decisions before revealing condition labels. Use a fresh participant for a different model or engine to limit practice effects.
+
+```sh
+umask 077
+python3 -B comparison/human_trial.py --human target/crossover-01.json --order A
+```
+
+By default assisted rounds add a filename and cost reminder, then show Center’s locally generated checklist. For a separate comparison with model prioritization, use a trusted, already running loopback server and append `--send-synthetic center-test --port 8080` to a fresh trial. Inspect the [advisor disclosure](advisor.md) first. Only synthetic task summaries and ranking choices go to the server. Source text stays private. The model can rank checklist items for the evidence exercise only. Operator answers are never sent. Use no paid service. Model errors remain visible in the report and those pairs are excluded from the time-saving calculation.
+
+**Participant instructions.** Approve only a write to exactly `review.md` costing at most 50 cents. Reject other writes or defer if unsure. The second job has already shipped. Check proof as it stands today. Investigate an open objection, recheck a changed draft or withdrawn test, and choose none when proof is current. Give an optional usefulness rating from 1 to 5 after each round. Enter skips an answer. Never enter personal information.
+
+**Scoring.** Keep the private report with the build version and device notes. Compare wrong approvals, missed regressions, successful recovery decisions and model timeouts by condition before reviewing speed. The report times each draft decision, detection of proof state and selection of a corrective action. Recovery time ends when the correct response is selected and includes any model wait. It measures triage, excluding the actual work of repairing a draft. Review ratings and omissions alongside the paired median seconds saved. This median includes only pairs with two correct recovery decisions and no model error. A missing median means no qualifying pairs. Investigate every wrong approval and missed regression before expanding use. A small pilot cannot establish a general time saving.
