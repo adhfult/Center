@@ -110,7 +110,7 @@ Intake     init [--template TEMPLATE ID | --json INPUT] NEW_DIR
            pack import FILE NEW_DIR    repeat ID NEW_ID NEW_DIR
 Receipts   [--op KEY] [--at REVISION] [--balance CENTS] EVENT ...    inspect ID
            expire|supersede ID REQUEST REASON
-Evidence   proof ID source|quote|artifact|claim|check|decision|waive|correct ...
+Evidence   proof ID source|quote|artifact|claim|check|decision|waive|correct|flag|resolve_flag ...
            verify ID [--strict] [--json]
            handoff ID DIR|--preview [--shareable|--private] [--since EVENT] [--deterministic]
 Accounts   costs ID [UNITS UNIT_CENTS]    envelope [NAME CAP_CENTS TASK ...]
@@ -184,7 +184,7 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
         );
         Store::at((&a[1]).into())?
     } else {
-        Store::open()?
+        Store::open(matches!(verb, "doctor" | "backup" | "migrate"))?
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let json = matches!(verb, "summary" | "inbox" | "search" | "explain" | "preview")
@@ -202,18 +202,24 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
                     .iter()
                     .map(|p| store::json(Path::new(p)))
                     .collect::<Result<_>>()?,
+                enrollment: None,
                 history: vec![],
             };
             let state = task.replay()?;
+            ensure!(
+                !budget::groups(&store)?
+                    .iter()
+                    .any(|g| g.members.contains(&task.spec.id)),
+                "task ID reserved by a shared budget, restore its history"
+            );
             store.save(&task, true)?;
             return Ok((0, format!("{}\n", report::summary(&task, &state))));
         }
         "list" if a.len() == 1 => {
             let mut rows = vec![];
-            for name in store.list()? {
-                let t = store.load(&name)?;
-                let mut state = t.replay()?;
-                state.limit = budget::group_limit(&store, &t)?;
+            let mut projection = budget::Projection::new(&store)?;
+            for name in projection.ids(&store)? {
+                let (t, state) = projection.take(&store, &name)?;
                 rows.push(report::summary(&t, &state));
             }
             if rows.is_empty() {
@@ -298,6 +304,11 @@ fn dispatch(raw: &[String]) -> Result<(u8, String)> {
             }
             if let Some(n) = rev {
                 ensure!(n == task.history.len(), "stale revision, review again");
+            }
+            if matches!(&op, Op::Request(r) if r.ceiling_cents > 0)
+                || matches!(&op, Op::Approve {id,..} if state.pending.get(id).is_some_and(|r| r.ceiling_cents>0))
+            {
+                budget::guard_funding(&store, &task, &state)?;
             }
             let seq = task.history.len() + 1;
             let verdict = state.apply(&task, seq, &op)?;

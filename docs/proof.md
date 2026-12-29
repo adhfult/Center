@@ -84,6 +84,8 @@ Keep sensitive material out of command history, terminal output and task files.
 | `decision ALTERNATIVES REASON UNCERTAINTY REVERSAL EVENT …` | Link 1–32 supporting records, including claims. |
 | `correct EVENT REASON` | Withdraw a prior proof record while retaining it and the correction for inspection. Append a new record to replace it. |
 | `waive CRITERION TARGET_EVENT REASON` | Record a separate, visible exception on a quote or artifact revision. |
+| `flag CRITERION TARGET_EVENT REPORTER REASON [FAILURE_EVENT]` | Raise a problem on a specific draft or quote. Optionally link a previously unlinked failed test. |
+| `resolve_flag PROBLEM_EVENT REVIEWER REASON` | Close one open flag or unlinked failure. Keep both the problem and the resolution in history. |
 
 Keys and revision labels use the normal identifier alphabet. Specify event
 numbers and counts in decimal without signs or leading zeros. Run `center log ID`
@@ -119,6 +121,43 @@ Waived criteria have a separate status. A waiver never changes grants or funds.
 supplied text and selected methods. The operator must judge whether the chosen
 method actually tests the criterion and whether the captured text is authentic.
 
+## Dispute a result
+
+A draft can satisfy a word limit while getting the facts wrong. On the Evidence
+page, open its requirement under **Acceptance checks**, choose **Flag a problem**,
+confirm the exact revision, and explain the problem. Use a role such as Editor
+for the reporter. Names here are operator-supplied labels without identity checks.
+
+For the [sample task](../examples/required-tests.json), if draft #4 passed check
+#5 and no more events have been written, try the following.
+
+```sh
+center proof brief flag skill.1.1 4 Editor "Launch date disagrees with the notes"
+center verify brief --strict --json
+center proof brief resolve_flag 6 Reviewer "Reviewed the source and corrected the date"
+```
+
+The mechanical check stays visible. The open problem separately blocks strict
+verification with exit code 3, including after shipment. The JSON
+`objections` list identifies the event, criterion, target, optional original
+failure in `source`, and resolution event. Empty `resolution` means open.
+To inspect the report and reasons, open the private log. The shareable packet
+and dashboard summary omit reporter names and explanations.
+
+An old `evidence ID test_fail` report has no reliable link to an exact revision.
+Every unresolved report, even one with an unfamiliar label, appears under
+**Open problems**. Use **Link failure** to attach it to a requirement and
+revision, or **Resolve problem** to explain why no action is needed. Once
+linked, close the new flag. Entering a manual pass, granting a waiver, or
+replacing an artifact cannot dismiss an open problem. A resolution cannot
+turn a failed or outdated test into a pass. Rerun checks after any revision.
+Old tasks may therefore need review again. Upgrade a v1 task into a fresh
+directory before recording a resolution.
+
+Existing task formats and receipts stay unchanged. Both current engines
+validate every new proof action on replay. Upgrade both before switching
+writers on a task with flags. Older engines reject the new record kinds.
+
 ## Portable reports
 
 ```text
@@ -130,7 +169,10 @@ center packet ID --preview [--private|--shareable] [--since EVENT] [--determinis
 Preview shows the three files in order. Export uses one locked snapshot and a
 fresh directory. Compare the revision on all three files to the current task
 before resuming. Use the previous packet's revision for `--since`. New events
-carry a plus sign. The full history stays visible so supporting links still make
+carry a plus sign. With a nonzero revision, **ACCEPTANCE.md** compares each
+changed check against its result at that revision. A missing result has event
+number zero. Review the separate list of problems and resolutions too.
+The full history stays visible so supporting links still make
 sense. Exports do not add events. `--deterministic` omits event timestamps.
 
 - **SPEC.md** gives the objective, frozen scope, routes, pack versions, cap, free balance and next step.

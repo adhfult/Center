@@ -128,6 +128,34 @@ fn prior(t: &Task, seq: usize, text: &str, allowed: &[&str]) -> Result<()> {
     );
     Ok(())
 }
+// Append and replay must consult only the history before this action.
+// Once linked, a legacy failure is resolved through its flag, never twice.
+fn open_problem(t: &Task, seq: usize, text: &str, legacy_only: bool) -> Result<()> {
+    let n = usize::try_from(number(text)?)?;
+    ensure!(n > 0 && n < seq, "expected earlier problem");
+    let action = &t.history[n - 1].action;
+    ensure!(
+        matches!(
+            action,
+            Op::Evidence {
+                kind: Kind::TestFail,
+                ..
+            }
+        ) || (!legacy_only && matches!(action, Op::Record {kind, ..} if kind == "proof_flag")),
+        "choose a reported failure or flagged problem"
+    );
+    for e in &t.history[n..seq - 1] {
+        if let Op::Record { kind, args } = &e.action {
+            ensure!(
+                !(kind == "proof_resolve_flag" && args[0] == text
+                    || kind == "proof_flag" && args.get(4).is_some_and(|id| id == text)),
+                "problem already resolved or linked"
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn valid(t: &Task, seq: usize, kind: &str, args: &[String]) -> Result<()> {
     ensure!(
         t.version == 2 && args.len() <= 36,
@@ -176,6 +204,18 @@ pub fn valid(t: &Task, seq: usize, kind: &str, args: &[String]) -> Result<()> {
                 prior(t, seq, arg, &refs)?;
             }
         }
+        "proof_flag" if n == 4 || n == 5 => {
+            ensure!(
+                items(t).iter().any(|(id, _)| id == &args[0]),
+                "unknown criterion, see verify"
+            );
+            prior(t, seq, &args[1], &["proof_quote", "proof_artifact"])?;
+            enforce_test(t, args, true)?;
+            if n == 5 {
+                open_problem(t, seq, &args[4], true)?;
+            }
+        }
+        "proof_resolve_flag" if n == 3 => open_problem(t, seq, &args[0], false)?,
         "proof_correct" if n == 2 => prior(
             t,
             seq,
@@ -331,13 +371,24 @@ fn result(t: &Task, states: &[&'static str], kind: &str, a: &[String]) -> &'stat
 }
 
 fn states(t: &Task) -> Vec<&'static str> {
+    states_at(t, t.history.len())
+}
+
+fn states_at(t: &Task, end: usize) -> Vec<&'static str> {
     let mut latest = BTreeMap::new();
     let mut corrected = BTreeSet::new();
-    for (i, e) in t.history.iter().enumerate() {
+    let mut dispositions = BTreeMap::new();
+    for (i, e) in t.history[..end].iter().enumerate() {
         if let Op::Record { kind, args } = &e.action {
             match kind.as_str() {
                 "proof_source" | "proof_artifact" => {
                     latest.insert((kind, &args[0]), i + 1);
+                }
+                "proof_flag" if args.len() == 5 => {
+                    dispositions.insert(index(&args[4]), "linked");
+                }
+                "proof_resolve_flag" => {
+                    dispositions.insert(index(&args[0]), "resolved");
                 }
                 "proof_correct" => {
                     corrected.insert(index(&args[0]));
@@ -347,8 +398,10 @@ fn states(t: &Task) -> Vec<&'static str> {
         }
     }
     let mut out = vec!["unused"];
-    for (i, e) in t.history.iter().enumerate() {
+    for (i, e) in t.history[..end].iter().enumerate() {
         let status = match &e.action {
+            _ if dispositions.contains_key(&(i + 1)) => dispositions[&(i + 1)],
+            Op::Record { kind, .. } if kind == "proof_flag" => "unresolved",
             Op::Record { .. } if corrected.contains(&(i + 1)) => "corrected",
             Op::Record { kind, args }
                 if matches!(kind.as_str(), "proof_source" | "proof_artifact")
@@ -379,6 +432,52 @@ struct Row {
     target: String,
     conflict: String,
 }
+// Keep reporter names and reasons in the private history. Summaries expose
+// numeric links only, including the legacy event superseded by a precise flag.
+#[derive(Serialize)]
+struct Objection {
+    event: String,
+    criterion: String,
+    target: String,
+    source: String,
+    resolution: String,
+}
+
+fn objections(t: &Task, states: &[&str]) -> Vec<Objection> {
+    let mut resolved = BTreeMap::new();
+    for (i, e) in t.history.iter().enumerate() {
+        if let Op::Record { kind, args } = &e.action
+            && kind == "proof_resolve_flag"
+        {
+            resolved.insert(index(&args[0]), (i + 1).to_string());
+        }
+    }
+    let mut out = Vec::new();
+    for (i, e) in t.history.iter().enumerate() {
+        let n = i + 1;
+        let (criterion, target, source) = match &e.action {
+            Op::Record { kind, args } if kind == "proof_flag" => (
+                args[0].clone(),
+                args[1].clone(),
+                args.get(4).cloned().unwrap_or_default(),
+            ),
+            Op::Evidence {
+                kind: Kind::TestFail,
+                ..
+            } if states[n] != "linked" => (String::new(), String::new(), String::new()),
+            _ => continue,
+        };
+        out.push(Objection {
+            event: n.to_string(),
+            criterion,
+            target,
+            source,
+            resolution: resolved.remove(&n).unwrap_or_default(),
+        });
+    }
+    out
+}
+
 #[derive(Serialize)]
 struct Review {
     readiness: &'static str,
@@ -391,6 +490,7 @@ struct Review {
     incidents: String,
     criteria: Vec<Row>,
     observations: Vec<String>,
+    objections: Vec<Objection>,
 }
 
 // Checks name immutable events. A replacement can discharge stale evidence
@@ -414,12 +514,15 @@ fn row(t: &Task, states: &[&'static str], (criterion, label): (String, &str)) ->
     let mut outdated = Vec::new();
     let mut corrected = 0;
     let mut legacy_failed = false;
-    for (i, e) in t.history.iter().enumerate() {
+    for (i, e) in t.history[..states.len() - 1].iter().enumerate() {
         let n = i + 1;
         match &e.action {
             Op::Evidence {
                 kind, reference, ..
-            } if reference == label && matches!(kind, Kind::TestPass | Kind::TestFail) => {
+            } if states[n].is_empty()
+                && reference == label
+                && matches!(kind, Kind::TestPass | Kind::TestFail) =>
+            {
                 legacy = n;
                 legacy_failed = *kind == Kind::TestFail;
             }
@@ -510,10 +613,22 @@ fn failure(state: &str) -> bool {
 pub fn counts(t: &Task) -> (usize, usize) {
     let states = states(t);
     let mut missing = 0;
-    let mut failed = 0;
+    let mut failed = objections(t, &states)
+        .iter()
+        .filter(|o| o.resolution.is_empty())
+        .count();
+    let shipped = t
+        .history
+        .iter()
+        .any(|e| matches!(&e.action, Op::Outcome(o) if o.status == Status::Shipped));
     for item in items(t) {
         let status = row(t, &states, item).status;
-        if failure(status) {
+        // Each unlinked failure was counted once above, even if multiple
+        // criteria happen to share its label.
+        if status == "legacy_fail" {
+            continue;
+        }
+        if failure(status) || (shipped && status.starts_with("stale_")) {
             failed += 1;
         } else if status != "checked" {
             missing += 1;
@@ -541,7 +656,9 @@ fn review(t: &Task, s: &State, states: &[&'static str]) -> Review {
             _ => missing += 1,
         }
     }
-    let readiness = if missing > 0
+    let objections = objections(t, states);
+    let readiness = if objections.iter().any(|o| o.resolution.is_empty())
+        || missing > 0
         || failed > 0
         || !s.pending.is_empty()
         || !s.holds.is_empty()
@@ -577,6 +694,7 @@ fn review(t: &Task, s: &State, states: &[&'static str]) -> Review {
         incidents: s.incidents.len().to_string(),
         criteria,
         observations,
+        objections,
     }
 }
 
@@ -585,6 +703,22 @@ fn summary(r: &Review, private: bool) -> String {
         "    Readiness {} | reported outcome {}\n    Missing {} | failed {} | waived {} | approvals {} | holds {} | incidents {}\n",
         r.readiness, r.shipment, r.missing, r.failed, r.waived, r.approvals, r.holds, r.incidents
     );
+    for problem in &r.objections {
+        write!(out, "    Problem #{}", problem.event).unwrap();
+        if problem.criterion.is_empty() {
+            out.push_str(" [unlinked failure]");
+        } else {
+            write!(out, " {} on #{}", problem.criterion, problem.target).unwrap();
+            if !problem.source.is_empty() {
+                write!(out, " from failure #{}", problem.source).unwrap();
+            }
+        }
+        if problem.resolution.is_empty() {
+            out.push_str(" [unresolved]\n");
+        } else {
+            writeln!(out, " [resolved by #{}]", problem.resolution).unwrap();
+        }
+    }
     for row in &r.criteria {
         write!(out, "    {} [{}]", row.criterion, row.status).unwrap();
         if row.event != "0" {
@@ -669,6 +803,13 @@ fn public(a: &Op) -> String {
                 args[0], args[1], args[2]
             ),
             "proof_waive" => format!("waiver {} on #{} [removed reason]", args[0], args[1]),
+            "proof_flag" => format!(
+                "problem {} on #{} [removed reporter and reason]",
+                args[0], args[1]
+            ),
+            "proof_resolve_flag" => {
+                format!("resolution of #{} [removed reviewer and reason]", args[0])
+            }
             "proof_correct" => format!("correction of #{} [removed reason]", args[0]),
             "proof_claim" | "proof_decision" => {
                 let (mut out, start): (String, usize) = if kind == "proof_claim" {
@@ -713,6 +854,8 @@ fn next(r: &Review) -> &'static str {
         "Confirm the actual charge before settling each hold."
     } else if r.approvals != "0" {
         "Review each exact pending request in the private store."
+    } else if r.objections.iter().any(|o| o.resolution.is_empty()) {
+        "Review unresolved problems and record a resolution for each one."
     } else if r.shipment == "parked" {
         "Ask the operator to resume the parked task before new requests."
     } else if r.shipment != "unreported" {
@@ -819,6 +962,28 @@ fn packet(t: &Task, s: &State, a: &[String], r: &Review, states: &[&str]) -> Res
         writeln!(evidence, "{entry}").unwrap();
     }
     let mut acceptance = format!("# Acceptance\n\n{header}{}", summary(r, private));
+    if since > 0 {
+        let old = states_at(t, since);
+        writeln!(acceptance, "\n## Check changes since #{since}\n").unwrap();
+        let mut changed = false;
+        for (item, now) in items(t).into_iter().zip(&r.criteria) {
+            let prior = row(t, &old, item);
+            if (prior.status, &prior.event, &prior.conflict)
+                != (now.status, &now.event, &now.conflict)
+            {
+                changed = true;
+                writeln!(
+                    acceptance,
+                    "    {} {} #{} -> {} #{}",
+                    now.criterion, prior.status, prior.event, now.status, now.event
+                )
+                .unwrap();
+            }
+        }
+        if !changed {
+            acceptance.push_str("No check changes.\n");
+        }
+    }
     if private && r.observations.is_empty() {
         write!(
             acceptance,

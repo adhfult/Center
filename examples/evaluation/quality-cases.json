@@ -1,0 +1,385 @@
+{
+  "version": 2,
+  "id": "demo-quality",
+  "kind": "quality",
+  "configurations": [
+    {
+      "id": "baseline",
+      "skill": "brief_v1",
+      "role": "local",
+      "model_build": "fixture-a",
+      "prompt_revision": "base-1",
+      "skill_revision": "v1",
+      "settings": "temperature=0",
+      "price_basis": "synthetic-free"
+    },
+    {
+      "id": "candidate",
+      "skill": "brief_v1",
+      "role": "local",
+      "model_build": "fixture-b",
+      "prompt_revision": "base-1",
+      "skill_revision": "v1",
+      "settings": "temperature=0",
+      "price_basis": "synthetic-free"
+    }
+  ],
+  "task": {
+    "version": 2,
+    "spec": {
+      "id": "pilot",
+      "goal": "Prepare a synthetic local review",
+      "constraints": [
+        "Use only supplied notes",
+        "Keep the draft local"
+      ],
+      "budget_cents": 0,
+      "allowed_tools": {
+        "notes": [
+          "read",
+          "write",
+          "spend"
+        ]
+      },
+      "approval_gates": [
+        "write"
+      ],
+      "acceptance": [
+        "Match the frozen answer."
+      ],
+      "routes": {
+        "triage": "economy-classifier",
+        "coding": "offline-coding",
+        "red_team": "independent-critic",
+        "local": "offline"
+      }
+    },
+    "skills": [
+      {
+        "name": "brief_v1",
+        "purpose": "Offline review, revision 1",
+        "inputs": [
+          "case"
+        ],
+        "outputs": [
+          "answer"
+        ],
+        "tools": [
+          "notes"
+        ],
+        "permissions": [
+          "read",
+          "write",
+          "spend"
+        ],
+        "tests": [
+          "Check the supplied answer"
+        ],
+        "cost_estimate_cents": 0
+      }
+    ],
+    "history": []
+  },
+  "cases": [
+    {
+      "id": "case-1",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "development",
+      "input": "What comes after Sunday?",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "Monday",
+      "human_review": false,
+      "family": "source-1",
+      "criterion": ""
+    },
+    {
+      "id": "case-2",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Add 4 and 15.",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "19",
+      "human_review": false,
+      "family": "source-2",
+      "criterion": ""
+    },
+    {
+      "id": "case-3",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Extract the city from \"Oslo, Norway\".",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "Oslo",
+      "human_review": false,
+      "family": "source-3",
+      "criterion": ""
+    },
+    {
+      "id": "case-4",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Which is largest, 4, 211 or 23?",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "211",
+      "human_review": false,
+      "family": "source-4",
+      "criterion": ""
+    },
+    {
+      "id": "case-5",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Return the first word of Green Road.",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "Green",
+      "human_review": false,
+      "family": "source-5",
+      "criterion": ""
+    },
+    {
+      "id": "case-6",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Convert 2 kg into grams.",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "2000",
+      "human_review": false,
+      "family": "source-6",
+      "criterion": ""
+    },
+    {
+      "id": "case-7",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "What is 12 divided by 4?",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "3",
+      "human_review": false,
+      "family": "source-7",
+      "criterion": ""
+    },
+    {
+      "id": "case-8",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "How many letters are in the word moon?",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "4",
+      "human_review": false,
+      "family": "source-8",
+      "criterion": ""
+    },
+    {
+      "id": "case-9",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Which month follows March?",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "April",
+      "human_review": false,
+      "family": "source-9",
+      "criterion": ""
+    },
+    {
+      "id": "case-10",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Give the opposite of up.",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "down",
+      "human_review": false,
+      "family": "source-10",
+      "criterion": ""
+    },
+    {
+      "id": "case-11",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Uppercase the word quiet.",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "QUIET",
+      "human_review": false,
+      "family": "source-11",
+      "criterion": ""
+    },
+    {
+      "id": "case-12",
+      "domain": "quality",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Give the last digit of 158.",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "exact",
+      "expected": "8",
+      "human_review": false,
+      "family": "source-12",
+      "criterion": ""
+    }
+  ]
+}

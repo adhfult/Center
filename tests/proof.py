@@ -316,6 +316,104 @@ def bindings(root, writers):
     both("verify", "brief", code=1)
 
 
+def problems(root, writers):
+    """Human objections are independent of mechanical test results."""
+    store = root / "state"
+    path = store / "brief.json"
+
+    def call(binary, *args, code=0):
+        result = subprocess.run([binary, *args], env={"CENTER_DIR": str(store)},
+                                cwd=root, text=True, capture_output=True, timeout=15)
+        assert result.returncode == code, (binary, args, result)
+        return result.stdout
+
+    def both(*args, code=0):
+        before = path.read_bytes()
+        outputs = [call(b, *args, code=code) for b in BINS]
+        assert path.read_bytes() == before
+        if code != 1:
+            assert len(set(outputs)) == 1, outputs
+        return outputs[0]
+
+    def proof(*args):
+        n = len(json.loads(path.read_text())["history"])
+        call(writers[n % len(writers)], "proof", "brief", *args)
+
+    def verify(open_ids, stale=False):
+        blocked = open_ids or stale
+        raw = both("verify", "brief", "--strict", "--json", code=3 if blocked else 0)
+        assert PRIVATE not in raw
+        report = json.loads(raw)
+        assert [o["event"] for o in report["objections"] if not o["resolution"]] == open_ids, report
+        assert report["criteria"][1]["status"] == ("stale_artifact" if stale else "checked")
+        assert report["shipment"] == "shipped"
+        for b in BINS:
+            summary = call(b, "summary", "--json")
+            assert PRIVATE not in summary
+            assert json.loads(summary)["tasks"][0]["verify"] == report
+            inbox = json.loads(call(b, "inbox", "--json"))["rows"]
+            assert [r["need"] for r in inbox] == (["failed"] if blocked else []), inbox
+        return report["objections"]
+
+    call(writers[0], "new", ROOT / "examples/required-tests.json", ROOT / "examples/skill.json")
+    proof("source", "notes", "Interview", "Notebook", "private", "A quiet launch.")
+    proof("quote", "1", "quiet launch", "line 1")
+    proof("check", "task.1", "2", "quote", "unique")
+    proof("artifact", "draft", "r1", "Brief", "draft.md", "Draft one")
+    proof("check", "skill.1.1", "4", "max_words", "49")
+    call(writers[0], "outcome", "brief", "shipped", "0", "1", "5", "Delivered")
+    verify([])
+    call(writers[-1], "evidence", "brief", "test_fail", "draft under 50 words", PRIVATE)
+    verify(["7"])
+    call(writers[0], "evidence", "brief", "test_pass", "draft under 50 words", "checked")
+    verify(["7"])
+    for bad in [("flag", "task.1", "4", "Editor", "wrong target"),
+                ("flag", "task.9", "4", "Editor", "unknown"),
+                ("flag", "task.1", "2", "Editor", "wrong legacy", "8"),
+                ("resolve_flag", "9", "Editor", "future"),
+                ("resolve_flag", "4", "Editor", "draft"),
+                ("resolve_flag", "7", "Editor", " ")]:
+        both("proof", "brief", *bad, code=1)
+    proof("flag", "skill.1.1", "4", PRIVATE, "Review required", "7")
+    assert verify(["9"])[0] == dict(event="9", criterion="skill.1.1", target="4",
+                                    source="7", resolution="")
+    both("proof", "brief", "resolve_flag", "7", "Editor", "already linked", code=1)
+    both("proof", "brief", "flag", "task.1", "2", "Editor", "duplicate", "7", code=1)
+    both("proof", "brief", "correct", "9", "cannot withdraw", code=1)
+    proof("flag", "task.1", "2", "Editor", PRIVATE)
+    proof("waive", "task.1", "2", "exception")
+    proof("check", "task.1", "2", "quote", "unique")
+    verify(["9", "10"])
+    proof("resolve_flag", "10", "Reviewer", PRIVATE)
+    assert verify(["9"])[1]["resolution"] == "13"
+    both("proof", "brief", "resolve_flag", "10", "Editor", "again", code=1)
+    proof("artifact", "draft", "r2", "Brief", "draft.md", "Draft two")
+    verify(["9"], stale=True)
+    proof("resolve_flag", "9", PRIVATE, "Addressed")
+    verify([], stale=True)
+    proof("check", "skill.1.1", "14", "max_words", "49")
+    verify([])
+    call(writers[0], "evidence", "brief", "test_fail", "unmatched label", PRIVATE)
+    verify(["17"])
+    proof("resolve_flag", "17", "Editor", "Unrelated task")
+    verify([])
+    for profile in ("--shareable", "--private"):
+        packet = both("packet", "brief", "--preview", profile, "--since", "6")
+        assert "Problem #9 skill.1.1 on #4 from failure #7 [resolved by #15]" in packet
+        assert "skill.1.1 checked #5 -> checked #16" in packet
+        assert (PRIVATE in packet) == (profile == "--private")
+    saved = json.loads(path.read_text())
+    saved["history"][14]["action"]["args"][0] = "10"
+    path.write_text(json.dumps(saved))
+    both("verify", "brief", code=1)
+
+
+for order in (BINS, BINS[::-1]):
+    with tempfile.TemporaryDirectory() as stage:
+        problems(Path(stage), order)
+print("Disputed checks, unresolved reports, stale shipments and handoff differences passed.")
+
+
 for order in (BINS, BINS[::-1]):
     with tempfile.TemporaryDirectory() as stage:
         bindings(Path(stage), order)

@@ -7,18 +7,18 @@ priv fn money_digits(d: str) -> str {
     "$$${d[0..i]}.${d[i..]}"
 }
 
-priv fn money(n: u64) -> str { money_digits("$n") }
+pub fn money(n: u64) -> str { money_digits("$n") }
 
 // Rate can exceed u64 in cents even for a valid revenue. Round the magnitude
 // to the nearest cent, then restore its sign just like the signed Rust formula.
-priv fn hourly(revenue: u64, spent: u64, minutes: u64) -> str {
+pub fn hourly(revenue: u64, spent: u64, direct: u64, minutes: u64) -> str {
     if minutes == 0 { return "n/a" }
-    let delta = if revenue >= spent { revenue - spent } else { spent - revenue }
-    let numerator = std.bigint.BigInt.from_u64(delta).mul(std.bigint.BigInt.from_u64(60))
+    let delta = std.bigint.BigInt.from_u64(revenue).sub(std.bigint.BigInt.from_u64(spent)).sub(std.bigint.BigInt.from_u64(direct))
+    let numerator = delta.abs().mul(std.bigint.BigInt.from_u64(60))
         .add(std.bigint.BigInt.from_u64(minutes / 2))
     let n = numerator.div(std.bigint.BigInt.from_u64(minutes)) ?? std.bigint.BigInt.from_u64(0)
     let digits = n.to_str()
-    let sign = if spent > revenue && digits != "0" { "-" } else { "" }
+    let sign = if delta.is_neg() && digits != "0" { "-" } else { "" }
     "$sign${money_digits(digits)}"
 }
 
@@ -39,8 +39,20 @@ pub fn summary(t: Task, s: State) -> str {
     let metrics = ""
     if s.outcome is .Some(.Outcome { status, revenue_cents, minutes, stars, feedback }) {
         title = label(status)
-        let rate = hourly(revenue_cents, s.spent, minutes)
-        metrics = "\n  revenue ${money(revenue_cents)}   $minutes min   net $rate/hr   $stars stars   feedback $feedback"
+        let rate = hourly(revenue_cents, s.spent, 0, minutes)
+        let latest = correction(t,s) catch { Invalid { message } => "Invalid observation ($message)" }
+        metrics = "\n"
+        if latest != "" {
+            for i in 0..t.history.len() {
+                if t.history[i].action is .Outcome { status: "shipped", revenue_cents: first, minutes: time, stars: rating, feedback: note } {
+                    let original_rate = hourly(first,s.spent,0,time)
+                    metrics.push("  Original shipment #${i+1}  revenue ${money(first)}   $time min   net $original_rate/hr   $rating stars   feedback $note")
+                    break
+                }
+            }
+        }
+        if latest != "" { metrics.push("\n  $latest") }
+        else { metrics.push("  revenue ${money(revenue_cents)}   $minutes min   net $rate/hr   $stars stars   feedback $feedback") }
     }
     let out = "${t.spec.id}  $title  ${t.spec.goal}\n  budget ${money(t.spec.budget_cents)}"
     out.push("   spent ${money(s.spent)}   reserved ${money(s.held)}   available ${money(available(t,s))}   pending ${s.pending.len()}")

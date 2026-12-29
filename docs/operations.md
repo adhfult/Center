@@ -59,6 +59,16 @@ Prefix an event command with `--op KEY` for a task-scoped retry identifier. A re
 - If a 70¢ hold receives a reported charge of 75¢, record `incident brief 1 75 "Disputed"`. The hold stays in place and the task freezes further paid decisions. `resolve brief 1 70 "Corrected invoice"` settles only a corrected amount within the original ceiling. An unresolved overrun remains explicit. The ledger cannot enforce external billing.
 - Create an immutable group with `envelope week52 100 first second` for existing v2 tasks. Each task retains its own cap. A paid approval must fit both. `envelope` lists balances. Week names are operator labels. Start a fresh group with fresh tasks for another period. Midnight never releases funds, and children cannot be moved into another week. Keep groups small because a balance lookup replays every sibling.
 
+## Upgrading a shared budget
+
+Run `CENTER_DIR=/path/to/work center doctor` first. Check the resolved directory, task count and group count. A nonexistent directory fails inspection and stays absent. An empty workspace is labeled. An older shared budget can be readable and internally consistent yet still need migration before a new positive-cost request or approval.
+
+1. Stop writers. Preserve the complete original, including hidden files. Reconcile the membership, actual costs and outstanding holds independently. Use a trusted full backup if a history or ledger is missing.
+2. In the original workspace run `center migrate --preview`, then `center migrate NEW_DIR` for a fresh, unused directory outside the live workspace. Set `CENTER_DIR` explicitly for both commands. Migration keeps the source untouched.
+3. Check `CENTER_DIR=NEW_DIR center doctor` and `CENTER_DIR=NEW_DIR center envelope`. Compare the actual members, settled charges, outstanding approvals and holds with the original. Preserve the separate `.dashboard/` folder when moving settings and plans. After reconciliation point both updated programs at the new copy. Earlier builds may reject the new fields.
+
+Both engines write the ledger first, with an `enrolled_at` revision for each member, then atomically add a v2 task field `enrollment` of the form `v1/name/cap/revision`. The workspace lock covers the entire operation. After an interruption, a fresh migration can complete a missing marker only if the task remains at that recorded revision. A conflicting marker or a later revision requires investigation. The process cannot recover a lost history. Never reconstruct a member by repeating intake.
+
 ## Recovery drill
 
 ```sh

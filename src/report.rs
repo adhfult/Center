@@ -31,6 +31,17 @@ pub fn summary(task: &Task, state: &State) -> String {
         state.pending.len()
     );
     if let Some(o) = &state.outcome {
+        let o = if o.status == Status::Shipped {
+            task.history
+                .iter()
+                .find_map(|e| match &e.action {
+                    Op::Outcome(first) if first.status == Status::Shipped => Some(first),
+                    _ => None,
+                })
+                .unwrap_or(o)
+        } else {
+            o
+        };
         let rate = if o.minutes == 0 {
             "n/a".into()
         } else {
@@ -38,15 +49,29 @@ pub fn summary(task: &Task, state: &State) -> String {
             let d = i128::from(o.minutes);
             money((n + n.signum() * (d / 2)) / d)
         };
+        let correction = crate::insights::correction(task, state).expect("validated history");
+        if correction.is_some()
+            && let Some(i) = task
+                .history
+                .iter()
+                .position(|e| matches!(&e.action, Op::Outcome(o) if o.status == Status::Shipped))
+        {
+            write!(s, "\n  Original shipment #{}", i + 1).unwrap();
+        } else {
+            s.push('\n');
+        }
         write!(
             s,
-            "\n  revenue {}   {} min   net {rate}/hr   {} stars   feedback {}",
+            "  revenue {}   {} min   net {rate}/hr   {} stars   feedback {}",
             money(o.revenue_cents),
             o.minutes,
             o.stars,
             o.feedback
         )
         .unwrap();
+        if let Some(latest) = correction {
+            write!(s, "\n  {latest}").unwrap();
+        }
     }
     s
 }

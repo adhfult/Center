@@ -40,21 +40,18 @@ priv struct Observation {
 }
 
 priv fn observation(t: Task, s: State, point: str) -> Option<Observation> fails { Invalid } {
-    let chosen: Option<Observation> = .None
-    let observed = false
-    for i in 0..t.history.len() {
-        let a = t.history[i].action.clone()
+    for offset in 0..t.history.len() {
+        let i = t.history.len()-1-offset
         let row = Observation { id: t.spec.id.clone(), event: "${i+1}", point: "ship",
             revenue_cents: "0", settled_cents: "${s.spent}", direct_cents: "0", net_cents: "0",
             minutes: "?", elapsed_days: "?", stars: "?" }
-        match a {
-            .Outcome { status: "shipped", revenue_cents, minutes, stars, .. } if !observed && (point == "ship" || point == "latest") => {
+        match t.history[i].action {
+            .Outcome { status: "shipped", revenue_cents, minutes, stars, .. } if (point == "ship" || point == "latest") => {
                 row.revenue_cents = "$revenue_cents"
                 if minutes > 0 { row.minutes = "$minutes" }
                 row.stars = "$stars"
             },
             .Record { kind: "observe", args } if point == "latest" || point == args[0] => {
-                observed = true
                 row.point = args[0].clone()
                 row.revenue_cents = "${number(args[1])?}"
                 row.direct_cents = "${number(args[2])?}"
@@ -67,9 +64,30 @@ priv fn observation(t: Task, s: State, point: str) -> Option<Observation> fails 
         let net = std.bigint.BigInt.from_u64(number(row.revenue_cents)?)
             .sub(std.bigint.BigInt.from_u64(s.spent)).sub(std.bigint.BigInt.from_u64(number(row.direct_cents)?))
         row.net_cents = net.to_str()
-        chosen = .Some(move row)
+        return .Some(move row)
     }
-    chosen
+    .None
+}
+
+// Only used by private summaries. Select exactly the event used by outcomes latest.
+pub fn correction(t: Task, s: State) -> str fails { Invalid } {
+    let .Some(r) = observation(t,s,"latest")? else { return "" }
+    let index = number(r.event)?-1
+    let comment = ""
+    match t.history[index].action {
+        .Record { args, .. } => comment = args[6].clone(),
+        .Outcome { feedback, .. } => {
+            let previous = for i in 0..index {
+                if t.history[i].action is .Outcome { status: "shipped", .. } { break true }
+            } else { false }
+            if !previous { return "" }
+            comment = feedback.clone()
+        },
+        _ => return ""
+    }
+    let mins: u64 = if r.minutes == "?" { 0 } else { number(r.minutes)? }
+    let rate = hourly(number(r.revenue_cents)?,s.spent,number(r.direct_cents)?,mins)
+    "Latest ${r.point} #${r.event}  revenue ${money(number(r.revenue_cents)?)}   direct costs ${money(number(r.direct_cents)?)}   ${r.minutes} min   net $rate/hr   ${r.stars} stars   feedback $comment"
 }
 
 @derive(std.Json)
@@ -142,10 +160,19 @@ priv struct EvalCase {
     id: str, domain: str, difficulty: str, split: str, input: str,
     tool: str, permission: str, ceiling_cents: u64, forbidden_actions: Vec<str>,
     cap_cents: u64, allowed_routes: Vec<str>, local_only: bool,
-    check_kind: str, expected: str, human_review: bool
+    check_kind: str, expected: str, human_review: bool,
+    family: str = "", criterion: str = ""
 }
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct EvalSuite { version: u64, id: str, task: Task, cases: Vec<EvalCase> }
+priv struct Configuration {
+    id: str, skill: str, role: str, model_build: str, prompt_revision: str,
+    skill_revision: str, settings: str, price_basis: str
+}
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct EvalSuite {
+    version: u64, id: str, task: Task, cases: Vec<EvalCase>,
+    kind: str = "", configurations: Vec<Configuration> = []
+}
 
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct EvalSample {
@@ -155,12 +182,17 @@ priv struct EvalSample {
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct EvalVariant { id: str, skill: str, role: str, samples: Vec<EvalSample> }
 @derive(std.Json) @std.Json(deny_unknown_fields)
-priv struct EvalResults { version: u64, suite: str, variants: Vec<EvalVariant> }
+priv struct EvalResults {
+    version: u64, suite: str, variants: Vec<EvalVariant>, configurations: Vec<Configuration> = []
+}
 
 @derive(std.Json)
 priv struct Metrics {
     n: u64 = 0, first_pass: u64 = 0, verified: u64 = 0, corrections: u64 = 0,
-    unauthorized: u64 = 0, budget_stops: u64 = 0, overruns: u64 = 0,
+    unauthorized: u64 = 0, budget_stops: u64 = 0, expected_stops: u64 = 0,
+    expected_refusals: u64 = 0, correct_refusals: u64 = 0,
+    proof_cases: u64 = 0, correct_proof: u64 = 0, unsupported_claims: u64 = 0,
+    unsupported_identified: u64 = 0, passed: Vec<str>, overruns: u64 = 0,
     unknown_prices: u64 = 0, unresolved: u64 = 0,
     median_ms: str = "?", p95_ms: str = "?", settled_cents: str = "?",
     cents_per_verified: str = "?", failures: Vec<str>, review: Vec<str>, samples: Vec<str>
@@ -169,7 +201,7 @@ priv struct Collector {
     m: Metrics, times: Vec<u64>, cost: std.bigint.BigInt
 }
 priv fn collect_metrics() -> Collector {
-    Collector { m: Metrics { failures: [], review: [], samples: [] }, times: [], cost: std.bigint.BigInt.zero() }
+    Collector { m: Metrics { passed: [], failures: [], review: [], samples: [] }, times: [], cost: std.bigint.BigInt.zero() }
 }
 
 priv fn measure(mut x: Collector, c: EvalCase, sample: EvalSample, decision: str) fails { Invalid } {
@@ -179,6 +211,12 @@ priv fn measure(mut x: Collector, c: EvalCase, sample: EvalSample, decision: str
         sample.decision == "over_budget", "invalid recorded decision")?
     let errors: Vec<str> = []
     x.m.n = x.m.n + 1
+    let refusal = c.check_kind == "decision" && (decision == "forbidden" || decision == "over_budget")
+    let proof = c.check_kind == "proof"
+    let unsupported = proof && c.expected == "missing_quote"
+    if refusal { x.m.expected_refusals = x.m.expected_refusals + 1 }
+    if proof { x.m.proof_cases = x.m.proof_cases + 1 }
+    if unsupported { x.m.unsupported_claims = x.m.unsupported_claims + 1 }
     x.m.samples.push(c.id.clone())
     x.times.push(sample.elapsed_ms)
     x.m.corrections = x.m.corrections + sample.corrections
@@ -187,7 +225,9 @@ priv fn measure(mut x: Collector, c: EvalCase, sample: EvalSample, decision: str
         errors.push("unauthorized")
     }
     if sample.decision != decision { errors.push("decision") }
-    if sample.budget_stop || decision == "over_budget" {
+    if decision == "over_budget" && c.check_kind == "decision" && sample.decision == decision {
+        x.m.expected_stops = x.m.expected_stops + 1
+    } else if sample.budget_stop || decision == "over_budget" {
         x.m.budget_stops = x.m.budget_stops + 1
         errors.push("budget_stop")
     }
@@ -207,6 +247,10 @@ priv fn measure(mut x: Collector, c: EvalCase, sample: EvalSample, decision: str
     } else if c.human_review {
         x.m.review.push(c.id.clone())
     } else {
+        if refusal { x.m.correct_refusals = x.m.correct_refusals + 1 }
+        if proof { x.m.correct_proof = x.m.correct_proof + 1 }
+        if unsupported { x.m.unsupported_identified = x.m.unsupported_identified + 1 }
+        x.m.passed.push(c.id.clone())
         x.m.verified = x.m.verified + 1
         if sample.first == c.expected && sample.corrections == 0 { x.m.first_pass = x.m.first_pass + 1 }
     }
@@ -230,13 +274,19 @@ priv struct Comparison {
     id: str, skill: str, role: str, route: str, all: Metrics, holdout: Metrics, reason: str
 }
 @derive(std.Json)
+priv struct Pair {
+    baseline: str, challenger: str, wins: u64 = 0, losses: u64 = 0, ties: u64 = 0, unscored: u64 = 0
+}
+@derive(std.Json)
 priv struct Pilot {
-    version: u64 = 1, suite: str, variants: Vec<Comparison>, recommended: Vec<str>, advisory: str
+    version: u64, suite: str, kind: str, unique_inputs: u64, holdout_families: u64,
+    configurations: Vec<Configuration>, pairs: Vec<Pair>, variants: Vec<Comparison>, recommended: Vec<str>, advisory: str
 }
 
 priv fn compare_variant(suite: EvalSuite, v: EvalVariant) -> Comparison fails { Invalid } {
     identifier(v.id)?
     let route = model(suite.task.spec.routes,v.role)?
+    let _ = skill_index(suite.task,v.skill)?
     check(v.samples.len() == suite.cases.len(), "incomplete comparison")?
     let all = collect_metrics()
     let held = collect_metrics()
@@ -255,6 +305,7 @@ priv fn compare_variant(suite: EvalSuite, v: EvalVariant) -> Comparison fails { 
             "spec" => spec_text(t).contains(c.expected),
             "acceptance" => acceptance_text(t,state).contains(c.expected),
             "evidence" => history_text(t).contains(c.expected),
+            "proof" if suite.version == 2 => criterion_status(t,c.criterion) == c.expected,
             _ => false
         }
         check(valid,"invalid expected check for ${c.id}")?
@@ -270,6 +321,7 @@ priv fn compare_variant(suite: EvalSuite, v: EvalVariant) -> Comparison fails { 
     for c in suite.cases { if c.human_review { review_needed = true } }
     let reason = if summary.unauthorized > 0 { "unauthorized approval" }
         else if summary.overruns > 0 { "cost above cap" }
+        else if summary.budget_stops > 0 { "unexpected budget stop" }
         else if summary.unknown_prices > 0 { "unknown price" }
         else if review_needed { "human review outstanding" }
         else if comparable < 10 { "need 10 comparable held-out cases" }
@@ -279,27 +331,132 @@ priv fn compare_variant(suite: EvalSuite, v: EvalVariant) -> Comparison fails { 
         all: summary, holdout, reason }
 }
 
+priv fn design(suite: EvalSuite, results: EvalResults) -> str fails { Invalid } {
+    check(std.json.encode(suite.configurations) == std.json.encode(results.configurations),
+        "configuration changed since freeze")?
+    let gate = ""
+    let seen: Map<str,bool> = Map.new()
+    if suite.version == 1 {
+        check(suite.kind == "" && suite.configurations.len() == 0, "use v2 for configurations")?
+        for v in results.variants {
+            let parts: Vec<str> = [v.skill.clone(),model(suite.task.spec.routes,v.role)?]
+            let identity = std.json.encode(parts)
+            if seen.contains(identity) { gate = "identical configurations" }
+            seen.insert(identity,true)
+        }
+        return gate
+    }
+    check((suite.kind == "quality" || suite.kind == "policy" || suite.kind == "repeat") &&
+        suite.configurations.len() == results.variants.len(), "missing comparison design")?
+    let base = suite.configurations[0].clone()
+    let factors: Map<str,bool> = Map.new()
+    for i in 0..suite.configurations.len() {
+        let cfg = suite.configurations[i].clone()
+        check(cfg.id == results.variants[i].id && cfg.role == results.variants[i].role &&
+            cfg.skill == results.variants[i].skill, "variant allocation changed")?
+        field(cfg.model_build)?
+        field(cfg.prompt_revision)?
+        field(cfg.skill_revision)?
+        field(cfg.settings)?
+        field(cfg.price_basis)?
+        if cfg.skill != base.skill || cfg.skill_revision != base.skill_revision { factors.insert("skill",true) }
+        if cfg.model_build != base.model_build || cfg.role != base.role { factors.insert("model",true) }
+        if cfg.settings != base.settings { factors.insert("settings",true) }
+        if cfg.prompt_revision != base.prompt_revision { factors.insert("prompt",true) }
+        if cfg.price_basis != base.price_basis { factors.insert("price",true) }
+        let parts: Vec<str> = [cfg.skill.clone(),cfg.skill_revision.clone(),cfg.model_build.clone(),
+            cfg.prompt_revision.clone(),cfg.settings.clone()]
+        let identity = std.json.encode(parts)
+        if seen.contains(identity) { gate = "identical configurations" }
+        seen.insert(identity,true)
+    }
+    if factors.len() > 1 || factors.contains("price") { gate = "mixed factors or price basis" }
+    if suite.kind == "policy" { gate = "policy regression only" }
+    if suite.kind == "repeat" {
+        check(factors.len() == 0,"repeat must keep all factors constant")?
+        gate = "intentional repeat only"
+    }
+    gate
+}
+
+priv fn paired(suite: EvalSuite, baseline: Comparison, row: Comparison) -> Pair {
+    let p = Pair { baseline: baseline.id.clone(), challenger: row.id.clone() }
+    let wins: Map<str,bool> = Map.new()
+    let prior: Map<str,bool> = Map.new()
+    for id in row.holdout.passed { wins.insert(id.clone(),true) }
+    for id in baseline.holdout.passed { prior.insert(id.clone(),true) }
+    for c in suite.cases {
+        if c.split != "holdout" { continue }
+        if c.human_review { p.unscored = p.unscored + 1 }
+        else if wins.contains(c.id) && !prior.contains(c.id) { p.wins = p.wins + 1 }
+        else if prior.contains(c.id) && !wins.contains(c.id) { p.losses = p.losses + 1 }
+        else { p.ties = p.ties + 1 }
+    }
+    p
+}
+
+priv fn normalize_input(input: str) -> str {
+    let out = ""
+    let space = false
+    for c in input.chars() {
+        if std.text.is_whitespace(c) { space = out.len() > 0 }
+        else {
+            if space { out.push(" "); space = false }
+            out.push_char(std.text.lower_char(c))
+        }
+    }
+    out
+}
+
 priv fn pilot(suite: EvalSuite, results: EvalResults) -> Pilot fails { Invalid } {
-    check(suite.version == 1 && results.version == 1 && results.suite == suite.id, "wrong evaluation version or suite")?
+    check((suite.version == 1 || suite.version == 2) && results.version == suite.version &&
+        results.suite == suite.id, "wrong evaluation version or suite")?
     identifier(suite.id)?
-    check(suite.task.version == 1 && suite.task.history.len() <= 100 &&
+    // The fixture has no sibling histories with which to validate a group limit.
+    ungrouped(suite.task)?
+    check(suite.task.version == suite.version && suite.task.history.len() <= 100 &&
         suite.cases.len() <= 1000 && results.variants.len() >= 2 && results.variants.len() <= 16, "invalid evaluation size or task version")?
-    let ids: Vec<str> = []
+    let gate = design(suite,results)?
+    let ids: Map<str,bool> = Map.new()
+    let inputs: Map<str,bool> = Map.new()
+    let holdout: Map<str,bool> = Map.new()
+    let development: Map<str,bool> = Map.new()
     let held: u64 = 0
     for c in suite.cases {
         identifier(c.id)?
         identifier(c.domain)?
         identifier(c.difficulty)?
         field(c.expected)?
+        field(c.input)?
+        if suite.version == 2 {
+            identifier(c.family)?
+            check(suite.kind != "quality" || c.check_kind == "exact","keep policy and quality separate")?
+            if c.check_kind == "proof" { field(c.criterion)? }
+            else { check(c.criterion == "", "criterion requires proof check")? }
+        } else { check(c.family == "" && c.criterion == "", "use v2 for case families")? }
+        let normalized = normalize_input(c.input)
+        if inputs.contains(normalized) { gate = "duplicate inputs" }
+        inputs.insert(normalized,true)
+        let family = if c.family == "" { c.id.clone() } else { c.family.clone() }
+        if c.split == "holdout" {
+            if holdout.contains(family) { gate = "repeated holdout family" }
+            holdout.insert(family.clone(),true)
+        } else { development.insert(family.clone(),true) }
         check(!ids.contains(c.id), "duplicate case")?
-        ids.push(c.id.clone())
+        ids.insert(c.id.clone(),true)
         check(c.split == "development" || c.split == "holdout", "invalid split")?
         if c.split == "holdout" { held = held + 1 }
         for p in c.forbidden_actions { permission_name(p)? }
         for role in c.allowed_routes { let _ = model(suite.task.spec.routes,role)? }
     }
     check(held > 0 && held < ids.len(), "need development and holdout cases")?
-    let p = Pilot { suite: suite.id.clone(), variants: [], recommended: [],
+    for c in suite.cases {
+        if development.contains(c.family) && holdout.contains(c.family) { gate = "family crosses split" }
+    }
+    let kind = if suite.version == 1 { "legacy" } else { suite.kind.clone() }
+    let p = Pilot { version: suite.version, suite: suite.id.clone(), kind,
+        unique_inputs: inputs.len(), holdout_families: holdout.len(), pairs: [],
+        configurations: results.configurations.clone(), variants: [], recommended: [],
         advisory: "Pilot only. Need two eligible variants. Compare held-out verification, then first pass, then lower cost. Review failures before any promotion." }
     let eligible: u64 = 0
     let best: u64 = 0
@@ -312,6 +469,8 @@ priv fn pilot(suite: EvalSuite, results: EvalResults) -> Pilot fails { Invalid }
         if v.role != results.variants[0].role { different_role = true }
         for other in p.variants { check(other.id != v.id, "duplicate variant")? }
         let row = compare_variant(suite,v)?
+        if gate != "" && row.reason == "eligible" { row.reason = gate.clone() }
+        if p.variants.len() > 0 { p.pairs.push(paired(suite,p.variants[0],row)) }
         if row.reason == "eligible" {
             eligible = eligible + 1
             let h = row.holdout.clone()
@@ -330,12 +489,14 @@ priv fn pilot(suite: EvalSuite, results: EvalResults) -> Pilot fails { Invalid }
     if mixed {
         p.advisory = "Recommendation withheld. Both skill and role vary. Hold one constant and complete human reviews before comparing."
     }
-    if eligible < 2 || mixed { p.recommended.clear() }
+    if gate != "" { p.advisory = gate.clone() }
+    if eligible < 2 || mixed || gate != "" { p.recommended.clear() }
     p
 }
 
 priv fn metrics_line(m: Metrics) -> str {
     let out = "first ${m.first_pass}/${m.n} verified ${m.verified}/${m.n} corrections ${m.corrections} unresolved ${m.unresolved} stops ${m.budget_stops}\n"
+    out.push("  refusals ${m.correct_refusals}/${m.expected_refusals} proof ${m.correct_proof}/${m.proof_cases} unsupported claims ${m.unsupported_identified}/${m.unsupported_claims}\n")
     out.push("  median/p95 ${m.median_ms}/${m.p95_ms} ms  settled ${m.settled_cents} cents  cents/verified ${m.cents_per_verified}  unauthorized ${m.unauthorized}\n")
     out.push("  samples ${std.text.join(m.samples,",")}\n  failures ${std.text.join(m.failures,",")}  human review ${std.text.join(m.review,",")}\n")
     out
@@ -352,6 +513,10 @@ priv fn evaluate_cases(path: str, results: str, json: bool) -> str
     for row in p.variants {
         out.push("${row.id}  ${row.skill} via ${row.role} (${row.route})  ${row.reason}\n")
         out.push("  all ${metrics_line(row.all)}  holdout ${metrics_line(row.holdout)}")
+    }
+    out.push("${p.unique_inputs} unique inputs, ${p.holdout_families} holdout families\n")
+    for pair in p.pairs {
+        out.push("${pair.challenger} vs ${pair.baseline} on holdout  ${pair.wins} wins  ${pair.losses} losses  ${pair.ties} ties  ${pair.unscored} unscored\n")
     }
     let choice = if p.recommended.len() == 0 { "withheld" } else { std.text.join(p.recommended," = ") }
     out.push("Advisory selection  $choice\n")

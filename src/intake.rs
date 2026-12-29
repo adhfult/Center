@@ -134,6 +134,7 @@ fn template(a: Answers) -> Result<Task> {
         version: 1,
         spec,
         skills: vec![skill],
+        enrollment: None,
         history: vec![],
     })
 }
@@ -486,6 +487,7 @@ pub fn run(args: &[String], store: &Store) -> Result<(u8, String)> {
                 .iter()
                 .map(|f| intake_json(f))
                 .collect::<Result<_>>()?,
+            enrollment: None,
             history: vec![],
         }),
         [cmd, op, old, new] if cmd == "pack" && op == "diff" => {

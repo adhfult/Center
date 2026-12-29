@@ -47,7 +47,10 @@ pub struct Entry {
     @std.Json(omit_empty) receipt: Option<Receipt> = .None
 }
 @derive(std.Json) @std.Json(deny_unknown_fields)
-pub struct Task { version: u64, spec: Spec, skills: Vec<Skill>, history: Vec<Entry> }
+pub struct Task {
+    @std.Json(omit_empty) enrollment: Option<str> = .None
+    version: u64, spec: Spec, skills: Vec<Skill>, history: Vec<Entry>
+}
 
 pub struct Invalid { message: str }
 
@@ -97,6 +100,10 @@ pub fn skill_index(t: Task, name: str) -> u64 fails { Invalid } {
 }
 
 pub fn validate(t: Task) fails { Invalid } {
+    if t.enrollment is .Some(m) {
+        check(t.version == 2 && std.text.starts_with(m,"v1/"), "invalid task enrollment")?
+        field(m)?
+    }
     check(t.version == 1 || t.version == 2, "unsupported history version")?
     identifier(t.spec.id)?
     field(t.spec.goal)?

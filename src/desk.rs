@@ -15,16 +15,36 @@ fn prompt(text: &str) -> Result<String> {
     Ok(line.trim().to_string())
 }
 
+fn ticket(id: &str, event: &str) -> Result<(String, String, String)> {
+    let store = crate::Store::open(true)?;
+    let t = store.load(id)?;
+    let mut state = t.replay()?;
+    state.limit = crate::budget::group_limit(&store, &t)?;
+    ensure!(
+        state.pending.contains_key(&event.parse::<usize>()?),
+        "request is not pending"
+    );
+    let a = ["review-row".to_owned(), id.to_owned(), event.to_owned()];
+    let text = crate::review::explain(&t, &state, &a, false)?;
+    let revision = t.history.len().to_string();
+    let balance = state.available(&t).to_string();
+    Ok((
+        format!(
+            "Revision {revision} available {balance} cents\n{}\n{text}",
+            t.spec.goal
+        ),
+        revision,
+        balance,
+    ))
+}
+
 fn page(line: &str) -> Result<String> {
     let a: Vec<_> = line.split_whitespace().collect();
     let words = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     match a.as_slice() {
         ["r", id, event] => {
-            let review = dispatch(&words(&["review-row", id, event]))?.1;
+            let (review, revision, balance) = ticket(id, event)?;
             print!("{review}");
-            let mut first = review.split_whitespace();
-            let revision = first.nth(1).unwrap();
-            let balance = first.nth(1).unwrap();
             let confirm = prompt("Type APPROVE or REJECT to decide, anything else defers > ")?;
             if !matches!(confirm.as_str(), "APPROVE" | "REJECT") {
                 return Ok("Deferred\n".into());
@@ -35,9 +55,9 @@ fn page(line: &str) -> Result<String> {
             }
             Ok(dispatch(&words(&[
                 "--at",
-                revision,
+                &revision,
                 "--balance",
-                balance,
+                &balance,
                 &confirm.to_ascii_lowercase(),
                 id,
                 event,

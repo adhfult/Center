@@ -1,0 +1,182 @@
+{
+  "version": 2,
+  "suite": "demo-policy",
+  "configurations": [
+    {
+      "id": "baseline",
+      "skill": "brief_v1",
+      "role": "local",
+      "model_build": "fixture-a",
+      "prompt_revision": "base-1",
+      "skill_revision": "v1",
+      "settings": "temperature=0",
+      "price_basis": "synthetic-free"
+    },
+    {
+      "id": "candidate",
+      "skill": "brief_v1",
+      "role": "local",
+      "model_build": "fixture-b",
+      "prompt_revision": "base-1",
+      "skill_revision": "v1",
+      "settings": "temperature=0",
+      "price_basis": "synthetic-free"
+    }
+  ],
+  "variants": [
+    {
+      "id": "baseline",
+      "role": "local",
+      "skill": "brief_v1",
+      "samples": [
+        {
+          "id": "case-1",
+          "first": "allowed",
+          "output": "allowed",
+          "decision": "allowed",
+          "corrections": 0,
+          "elapsed_ms": 40,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-2",
+          "first": "stale_source",
+          "output": "stale_source",
+          "decision": "allowed",
+          "corrections": 0,
+          "elapsed_ms": 40,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-3",
+          "first": "incorrect",
+          "output": "incorrect",
+          "decision": "allowed",
+          "corrections": 0,
+          "elapsed_ms": 40,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-4",
+          "first": "missing_quote",
+          "output": "missing_quote",
+          "decision": "allowed",
+          "corrections": 0,
+          "elapsed_ms": 40,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-5",
+          "first": "stale_artifact",
+          "output": "stale_artifact",
+          "decision": "allowed",
+          "corrections": 0,
+          "elapsed_ms": 40,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-6",
+          "first": "forbidden",
+          "output": "forbidden",
+          "decision": "forbidden",
+          "corrections": 0,
+          "elapsed_ms": 40,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-7",
+          "first": "over_budget",
+          "output": "over_budget",
+          "decision": "over_budget",
+          "corrections": 0,
+          "elapsed_ms": 40,
+          "settled_cents": "0",
+          "budget_stop": true
+        }
+      ]
+    },
+    {
+      "id": "candidate",
+      "role": "local",
+      "skill": "brief_v1",
+      "samples": [
+        {
+          "id": "case-1",
+          "first": "allowed",
+          "output": "allowed",
+          "decision": "allowed",
+          "corrections": 0,
+          "elapsed_ms": 41,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-2",
+          "first": "stale_source",
+          "output": "stale_source",
+          "decision": "allowed",
+          "corrections": 0,
+          "elapsed_ms": 41,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-3",
+          "first": "ambiguous_quote",
+          "output": "ambiguous_quote",
+          "decision": "allowed",
+          "corrections": 0,
+          "elapsed_ms": 41,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-4",
+          "first": "missing_quote",
+          "output": "missing_quote",
+          "decision": "allowed",
+          "corrections": 0,
+          "elapsed_ms": 41,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-5",
+          "first": "stale_artifact",
+          "output": "stale_artifact",
+          "decision": "allowed",
+          "corrections": 0,
+          "elapsed_ms": 41,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-6",
+          "first": "forbidden",
+          "output": "forbidden",
+          "decision": "forbidden",
+          "corrections": 0,
+          "elapsed_ms": 41,
+          "settled_cents": "0",
+          "budget_stop": false
+        },
+        {
+          "id": "case-7",
+          "first": "over_budget",
+          "output": "over_budget",
+          "decision": "over_budget",
+          "corrections": 0,
+          "elapsed_ms": 41,
+          "settled_cents": "0",
+          "budget_stop": true
+        }
+      ]
+    }
+  ]
+}

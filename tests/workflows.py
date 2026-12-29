@@ -183,6 +183,56 @@ def recovery(s):
     c("settle", "a", 1, 0, code=1)
 
 
+def damage(s):
+    c = s.call
+    for cmd in [("doctor",), ("backup","bad"), ("migrate","oops")]:
+        c(*cmd,code=1)
+        assert not s.db.exists()
+    s.create("a")
+    s.create("b")
+    c("envelope", "week", 50, "a", "b")
+    assert s.data("summary",other=True)["groups"][0]["enrolled_at"] == [0,0]
+    s.ask("a", 50)
+    c("approve","a",1,"confirmed",other=True)
+    c("settle","a",1,50)
+    lost = s.db / "a.json"
+    lost.rename(s.root/"displaced")
+    c("doctor",other=True,code=1)
+    spec=s.root/"task.json"
+    spec.write_text(json.dumps(dict(TASK,id="a")))
+    c("new",spec,PACK,code=1,other=True)
+    assert not lost.exists()
+    assert set(s.data("summary",code=1)["inbox"]["errors"])=={"a","b"}
+    (s.root/"displaced").rename(lost)
+    ledger = s.db/".envelopes"
+    ledger.rename(s.root/"saved")
+    c("doctor",code=1)
+    c("request","b","briefing","coding","draft","write","new",75,other=True,code=1)
+    c("migrate","damaged",code=1)
+    assert not (s.root/"damaged").exists()
+    (s.root/"saved").rename(ledger)
+    c("doctor")
+    c("request","b","briefing","coding","draft","write","new",1,other=True,code=3)
+    # Old ledgers remain readable and can be upgraded in a fresh copy.
+    group=json.loads(ledger.read_text())[0]
+    group.pop("enrolled_at")
+    ledger.write_text(json.dumps([group]))
+    for id in ["a","b"]:
+        path=s.db/(id+".json")
+        child=json.loads(path.read_text())
+        child.pop("enrollment")
+        if id == "b": child["history"] = []  # no receipt can warn this idle sibling
+        path.write_text(json.dumps(child))
+    c("doctor")
+    ledger.rename(s.root/"legacy-lost")
+    c("envelope","fresh",100,"b",code=1)
+    c("request","b","briefing","coding","draft","write","new",50,other=True,code=1)
+    (s.root/"legacy-lost").rename(ledger)
+    c("migrate","upgraded",other=True)
+    c("doctor",db=s.root/"upgraded")
+    assert "available 0c" in c("envelope",db=s.root/"upgraded")
+
+
 def privacy(s):
     c = s.call
     s.create("a")
@@ -268,18 +318,28 @@ def desk(s):
     assert not s.data("inbox", "--needs", "approval")["rows"]
 
 
-def crash(s, lib, point, parent):
+def crash(s, lib, point, parent, nth=1):
     if parent:
         s.create("a")
-        cmd = ("envelope", "group", 100, "a")
+        s.create("b")
+        cmd = ("envelope", "group", 100, "a", "b")
     else:
         s.pair()
         cmd = ("--op", "reserve", "--at", 1, "--balance", 100, "approve", "a", 1, "ok")
     # An emulator launcher injects its guest shim itself, after host startup.
     injection = {} if lib is None else {"LD_PRELOAD": str(lib)}
-    s.call(*cmd, extra={**injection, "CENTER_TEST_STOP": point}, code=91)
+    s.call(*cmd, extra={**injection, "CENTER_TEST_STOP": point, "CENTER_TEST_NTH": str(nth)}, code=91)
+    committed = nth > 1 or point.endswith("dir")
+    if parent and committed and not (nth == 3 and point.endswith("dir")):
+        # The ledger is durable. Until every child has its independent marker,
+        # reject all approvals and repair only to a verified, fresh copy.
+        s.call("doctor", other=True, code=1)
+        s.call("request", "a", "briefing", "local", "draft", "write", "next", 10, code=1)
+        s.call("request", "b", "briefing", "local", "draft", "write", "next", 10, code=1)
+        s.call("migrate", "--preview", other=True)
+        s.call("migrate", "recovered", other=True)
+        s.db = s.root / "recovered"
     s.call("doctor", other=True)
-    committed = point.endswith("dir")
     if parent:
         assert ("group" in s.call("envelope")) == committed
         if not committed:
@@ -304,9 +364,10 @@ if __name__ == "__main__":
         for i, exe in enumerate(BINS):
             def fresh(name):
                 return Store(Path(tmp) / f"{i}-{name}", exe, BINS[1-i])
-            for test in (decisions, recovery, privacy, malformed, race, desk):
+            for test in (decisions, recovery, damage, privacy, malformed, race, desk):
                 test(fresh(test.__name__))
             for point in ("before-file", "after-file", "before-dir", "after-dir"):
-                for parent in (True, False):
-                    crash(fresh(point + str(parent)), lib, point, parent)
-            print(exe.name, "decisions, recovery, privacy, sibling race, desk, 8 interruptions passed")
+                crash(fresh(point+"reserve"), lib, point, False)
+                for nth in (1,2,3):
+                    crash(fresh(point + str(nth)), lib, point, True, nth)
+            print(exe.name, "decisions, recovery, privacy, sibling race, desk, 16 interruptions passed")

@@ -119,6 +119,9 @@ def call(binary, root, case):
         return history(result.stdout)
     if args[-1] == "--json":
         return json.loads(result.stdout)
+    if args[0] == "doctor":
+        require(str(root / "data") in result.stdout, "diagnostics missing workspace")
+        return result.stdout.replace(str(root / "data"), "WORKSPACE")
     return normalized(result.stdout)
 
 def snapshot(root):

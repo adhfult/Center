@@ -391,14 +391,13 @@ pub fn inbox(store: &Store, args: &[String], json: bool, now: u64) -> Result<(u8
     let mut tasks = vec![];
     let mut result = vec![];
     let mut errors = vec![];
-    for id in store.list()? {
+    let mut projection = budget::Projection::new(store)?;
+    for id in projection.ids(store)? {
         if !task.is_empty() && task != id {
             continue;
         }
         let found = (|| -> Result<_> {
-            let t = store.load(&id)?;
-            let mut s = t.replay()?;
-            s.limit = budget::group_limit(store, &t)?;
+            let (t, s) = projection.take(store, &id)?;
             let items = rows(&t, &s, now, query, kind, label)?;
             if args[0] == "summary" {
                 tasks.push(dashboard_task(&t, &s));
@@ -423,7 +422,7 @@ pub fn inbox(store: &Store, args: &[String], json: bool, now: u64) -> Result<(u8
     });
     let incomplete = !errors.is_empty();
     if args[0] == "summary" {
-        let reply = json!({"version":1,"tasks":tasks,"inbox":{"version":1,"incomplete":incomplete,"errors":errors,"rows":result}});
+        let reply = json!({"version":1,"groups":projection.groups,"tasks":tasks,"inbox":{"version":1,"incomplete":incomplete,"errors":errors,"rows":result}});
         return Ok((u8::from(incomplete), format!("{reply}\n")));
     }
     if json {

@@ -67,23 +67,19 @@ priv fn create_task(dir: str, a: Vec<str>) -> str needs { std.sys.Fs } fails { I
     }
     let t = Task { version: 2, spec, skills, history: [] }
     let s = replay(t)?
+    for g in groups(dir)? { check(!g.members.contains(t.spec.id),"task ID reserved by a shared budget, restore its history")? }
     save(dir,t,true)?
     "${summary(t,s)}\n"
 }
 
 priv fn dashboard(dir: str) -> str needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
-    let names: Vec<str> = []
-    for item in std.sys.Fs.list(dir)? {
-        if std.text.ends_with(item.name, ".json") { names.push(item.name[..item.name.len()-5].clone()) }
-    }
-    if names.len() == 0 { return "No tasks. Use center new TASK.json SKILL.json\n" }
-    names.sort()
+    let p = projection(dir)?
+    if p.ids.len() == 0 { return "No tasks. Use center new TASK.json SKILL.json\n" }
     let out = ""
-    for id in names {
-        let t = open_task(dir,id)?
-        let s = replay(t)?
-        s.limit = group_limit(dir,t)?
-        out.push("${summary(t,s)}\n")
+    let ids = p.ids.clone()
+    for id in ids {
+        let item = take_snapshot(dir,id,mut p)?
+        out.push("${summary(item.task,item.state)}\n")
     }
     out
 }
@@ -116,6 +112,9 @@ pub fn run(raw: Vec<str>, default_dir: str) -> (u8, str)
     let dir = if a[0] == "restore" && a.len() == 3 { state_path(a[1]) } else { default_dir.clone() }
     if a[0] == "restore" {
         check(a.len() == 3 && std.sys.Fs.stat(dir)?.kind is .Dir, "expected backup directory and new destination")?
+    }
+    if a[0] == "doctor" || a[0] == "backup" || a[0] == "migrate" {
+        check(std.sys.Fs.exists(dir)?, "workspace does not exist: $dir")?
     }
     ensure_dir(dir)?
     let lock = std.sys.Fs.open("$dir/.lock", .ReadWriteCreateNoFollow)?

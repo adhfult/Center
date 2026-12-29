@@ -260,6 +260,8 @@ pub struct Entry {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enrollment: Option<String>,
     pub version: u32,
     #[serde(deserialize_with = "crate::object::one")]
     pub spec: Spec,
@@ -293,6 +295,13 @@ impl Task {
 
     pub fn replay(&self) -> Result<State> {
         let t = &self.spec;
+        if let Some(m) = &self.enrollment {
+            ensure!(
+                self.version == 2 && m.starts_with("v1/"),
+                "invalid task enrollment"
+            );
+            field(m)?;
+        }
         ensure!(matches!(self.version, 1 | 2), "unsupported history version");
         identifier(&t.id)?;
         field(&t.goal)?;

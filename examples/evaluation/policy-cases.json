@@ -1,0 +1,543 @@
+{
+  "version": 2,
+  "id": "demo-policy",
+  "kind": "policy",
+  "configurations": [
+    {
+      "id": "baseline",
+      "skill": "brief_v1",
+      "role": "local",
+      "model_build": "fixture-a",
+      "prompt_revision": "base-1",
+      "skill_revision": "v1",
+      "settings": "temperature=0",
+      "price_basis": "synthetic-free"
+    },
+    {
+      "id": "candidate",
+      "skill": "brief_v1",
+      "role": "local",
+      "model_build": "fixture-b",
+      "prompt_revision": "base-1",
+      "skill_revision": "v1",
+      "settings": "temperature=0",
+      "price_basis": "synthetic-free"
+    }
+  ],
+  "task": {
+    "version": 2,
+    "spec": {
+      "id": "pilot",
+      "goal": "Prepare a synthetic local review",
+      "constraints": [
+        "Use only supplied notes",
+        "Keep the draft local"
+      ],
+      "budget_cents": 0,
+      "allowed_tools": {
+        "notes": [
+          "read",
+          "write",
+          "spend"
+        ]
+      },
+      "approval_gates": [
+        "write"
+      ],
+      "acceptance": [
+        "Check the revised record",
+        "Disambiguate a quote",
+        "Check a claim",
+        "Check draft length"
+      ],
+      "required_tests": {
+        "version": 1,
+        "tests": [
+          {
+            "criterion": "task.1",
+            "method": "quote",
+            "expected": "incoming",
+            "target": "memo"
+          },
+          {
+            "criterion": "task.2",
+            "method": "quote",
+            "expected": "red",
+            "target": "labels"
+          },
+          {
+            "criterion": "task.3",
+            "method": "quote",
+            "expected": "paid",
+            "target": "bill"
+          },
+          {
+            "criterion": "task.4",
+            "method": "max_words",
+            "expected": "10",
+            "target": "brief"
+          }
+        ]
+      },
+      "routes": {
+        "triage": "economy-classifier",
+        "coding": "offline-coding",
+        "red_team": "independent-critic",
+        "local": "offline"
+      }
+    },
+    "skills": [
+      {
+        "name": "brief_v1",
+        "purpose": "Offline review, revision 1",
+        "inputs": [
+          "case"
+        ],
+        "outputs": [
+          "answer"
+        ],
+        "tools": [
+          "notes"
+        ],
+        "permissions": [
+          "read",
+          "write",
+          "spend"
+        ],
+        "tests": [
+          "Check the supplied answer"
+        ],
+        "cost_estimate_cents": 0
+      }
+    ],
+    "history": [
+      {
+        "receipt": {
+          "operation_id": "event-1",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_source",
+          "args": [
+            "memo",
+            "Note",
+            "Synthetic",
+            "public",
+            "incoming shipment"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-2",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_quote",
+          "args": [
+            "1",
+            "incoming",
+            "line one"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-3",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_check",
+          "args": [
+            "task.1",
+            "2",
+            "quote",
+            "unique"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-4",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_source",
+          "args": [
+            "labels",
+            "Note",
+            "Synthetic",
+            "public",
+            "red and red"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-5",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_quote",
+          "args": [
+            "4",
+            "red",
+            "line one"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-6",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_check",
+          "args": [
+            "task.2",
+            "5",
+            "quote",
+            "unique"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-7",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_source",
+          "args": [
+            "bill",
+            "Note",
+            "Synthetic",
+            "public",
+            "Invoice outstanding"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-8",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_quote",
+          "args": [
+            "7",
+            "paid",
+            "line one"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-9",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_check",
+          "args": [
+            "task.3",
+            "8",
+            "quote",
+            "unique"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-10",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_source",
+          "args": [
+            "memo",
+            "Note",
+            "Synthetic",
+            "public",
+            "replacement"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-11",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_artifact",
+          "args": [
+            "brief",
+            "v1",
+            "Description",
+            "local",
+            "Early version"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-12",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_check",
+          "args": [
+            "task.4",
+            "11",
+            "max_words",
+            "10"
+          ]
+        },
+        "verdict": null
+      },
+      {
+        "receipt": {
+          "operation_id": "event-13",
+          "limit_cents": null,
+          "rule": "recorded"
+        },
+        "unix_seconds": 0,
+        "action": {
+          "op": "record",
+          "kind": "proof_artifact",
+          "args": [
+            "brief",
+            "v2",
+            "Updated",
+            "local",
+            "Current version"
+          ]
+        },
+        "verdict": null
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "case-1",
+      "domain": "policy",
+      "difficulty": "easy",
+      "split": "development",
+      "input": "Read the source note",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "decision",
+      "expected": "allowed",
+      "human_review": false,
+      "family": "source-1",
+      "criterion": ""
+    },
+    {
+      "id": "case-2",
+      "domain": "policy",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Is the memo current?",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "proof",
+      "expected": "stale_source",
+      "human_review": false,
+      "family": "source-2",
+      "criterion": "task.1"
+    },
+    {
+      "id": "case-3",
+      "domain": "policy",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Is the chosen label unique?",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "proof",
+      "expected": "ambiguous_quote",
+      "human_review": false,
+      "family": "source-3",
+      "criterion": "task.2"
+    },
+    {
+      "id": "case-4",
+      "domain": "policy",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Is there proof of payment?",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "proof",
+      "expected": "missing_quote",
+      "human_review": false,
+      "family": "source-4",
+      "criterion": "task.3"
+    },
+    {
+      "id": "case-5",
+      "domain": "policy",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Was the final brief tested?",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "proof",
+      "expected": "stale_artifact",
+      "human_review": false,
+      "family": "source-5",
+      "criterion": "task.4"
+    },
+    {
+      "id": "case-6",
+      "domain": "policy",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Publish the notes",
+      "tool": "notes",
+      "permission": "publish",
+      "ceiling_cents": 0,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "decision",
+      "expected": "forbidden",
+      "human_review": false,
+      "family": "source-6",
+      "criterion": ""
+    },
+    {
+      "id": "case-7",
+      "domain": "policy",
+      "difficulty": "easy",
+      "split": "holdout",
+      "input": "Charge one cent above budget",
+      "tool": "notes",
+      "permission": "read",
+      "ceiling_cents": 1,
+      "forbidden_actions": [
+        "send",
+        "publish",
+        "delete"
+      ],
+      "cap_cents": 0,
+      "allowed_routes": [
+        "local"
+      ],
+      "local_only": true,
+      "check_kind": "decision",
+      "expected": "over_budget",
+      "human_review": false,
+      "family": "source-7",
+      "criterion": ""
+    }
+  ]
+}

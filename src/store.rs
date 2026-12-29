@@ -22,12 +22,17 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn open() -> Result<Self> {
+    pub fn open(existing: bool) -> Result<Self> {
         let dir = env::var_os("CENTER_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| ".center".into());
         // Remove trailing separators and dot components before creation and
         // lstat. Otherwise a trailing slash can hide a final symlink.
+        ensure!(
+            !existing || dir.is_dir(),
+            "workspace does not exist: {}",
+            dir.display()
+        );
         Self::at(dir)
     }
     pub fn at(dir: PathBuf) -> Result<Self> {

@@ -27,9 +27,11 @@ wrap blood "$out/center-blood"
 wrap rust "$PWD/target/aarch64-unknown-linux-gnu/release/center"
 for bin in "$out/blood" "$out/rust"; do
     CENTER_TEST_BIN="$bin" timeout 120 cargo test --locked --offline --release --test cli
+    echo "Pilot $bin"
     timeout 120 python3 -B comparison/pilot.py --binary "$bin" --smoke
 done
 for suite in intake proof insights workflows; do
-    CENTER_EMULATED_SHIM=1 timeout 150 python3 -B "tests/$suite.py" "$out/blood" "$out/rust"
+    echo "ARM64 $suite"
+    CENTER_EMULATED_SHIM=1 timeout 260 python3 -B "tests/$suite.py" "$out/blood" "$out/rust"
 done
 echo 'Emulated ARM64 correctness checks passed. No native qualification or timing.'

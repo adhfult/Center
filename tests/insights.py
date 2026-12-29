@@ -173,6 +173,161 @@ def outcomes():
     assert before == {p: p.read_bytes() for p in (work / "state").glob("*.json")}
 
 
+def controls():
+    create("paste")
+    path = work / "state/paste.json"
+    before = path.read_bytes()
+    for mark in ("\u2028", "\u2029", "\u202e", "\u2067", "\u200f", "\u061c"):
+        compare("stop", "paste", "parked", "Mixed" + mark + "line", "Check again", code=1)
+        c = fixture("cases")
+        c["cases"][0]["expected"] = "copy" + mark + "pasted"
+        evaluate(cases=c, code=1)
+    assert path.read_bytes() == before
+    invoke(binaries[-1], "stop", "paste", "parked", "توقف مؤقت", "見直す")
+    assert "توقف مؤقت" in compare("show", "paste")
+    invoke(binaries[0], "resume", "paste")
+    invoke(binaries[0], "outcome", "paste", "shipped", 450, 60, 4, "First")
+    before = path.read_bytes()
+    compare("observe", "paste", "ship", 1000, 100, 60, 0, 5, "copy\u2028paste", code=1)
+    assert path.read_bytes() == before
+    invoke(binaries[-1], "observe", "paste", "ship", 1000, 100, 60, 0, 5, "Latest feedback")
+    for args in (["show", "paste"], ["list"], ["handoff", "paste", "--preview", "--private"]):
+        report = compare(*args)
+        assert "Original shipment #3" in report and "Latest ship #4" in report
+        assert "net $9.00/hr" in report and "direct costs $1.00" in report
+    assert "Latest feedback" not in compare("handoff", "paste", "--preview", "--shareable")
+    assert "n/a/hr" in compare("show", "zero")
+    assert "n/a/hr" in compare("show", "unknown")
+    assert "net -$0.55/hr" in compare("show", "long")
+    assert "net -$11068046444225730969.00/hr" in compare("show", "huge")
+    invoke(binaries[0], "outcome", "paste", "shipped", 800, 60, 3, "New shipment")
+    for args in (["show","paste"],["handoff","paste","--preview","--private"]):
+        report = compare(*args)
+        assert "Original shipment #3  revenue $4.50" in report and "Latest ship #5  revenue $8.00" in report
+    invoke(binaries[-1], "observe", "paste", "ship", 1200, 100, 60, 0, 5, "Third correction")
+    report = compare("show","paste")
+    assert "Original shipment #3  revenue $4.50" in report and "Latest ship #6  revenue $12.00" in report
+    # Simulate an old Rust-only history with a rejected line separator.
+    old = json.loads(path.read_bytes())
+    old["history"][0]["action"]["args"][1] = "Saved\u2028value"
+    old["history"][-1]["action"]["args"][6] = "Mixed\u202efeedback"
+    path.write_text(json.dumps(old))
+    before = path.read_bytes()
+    compare("show", "paste", code=1)
+    if both_installed():
+        preview = script("repair_text", work / "state")
+        assert "U+2028" in preview and "U+202E" in preview and "Saved" not in preview
+        dest = work / "repaired"
+        script("repair_text", work / "state", "--to", dest)
+        script("repair_text", work / "state", "--to", dest, code=2)
+        assert "Mixed?feedback" in (dest / "paste.json").read_text()
+    assert path.read_bytes() == before
+
+
+def independent():
+    cases, results = fixture("quality-cases"), fixture("quality-results")
+    report = evaluate(cases=cases, results=results)
+    assert report["unique_inputs"] == 12 and report["holdout_families"] == 11
+    assert report["recommended"] == ["candidate"]
+    assert report["pairs"] == [dict(baseline="baseline", challenger="candidate",
+                                    wins=1, losses=0, ties=10, unscored=0)]
+    assert "1 wins" in compare("evaluate", "cases", "results")
+    cases["cases"][1]["input"] = "  WHAT   comes after Sunday?  "
+    report = evaluate(cases=cases, results=results)
+    assert report["unique_inputs"] == 11 and not report["recommended"]
+    assert report["advisory"] == "duplicate inputs"
+    for a, b in (("CAFÉ", "Café"), ("A\u00a0B", "a b"), ("Тест", "тест"), ("İ", "i")):
+        cases["cases"][0]["input"] = a
+        cases["cases"][1]["input"] = b
+        assert evaluate(cases=cases, results=results)["unique_inputs"] == 11
+    cases = fixture("quality-cases")
+    cases["task"]["enrollment"] = "v1/test/0/0"
+    evaluate(cases=cases, results=results, code=1)
+    for i, reason in ((0, "family crosses split"), (1, "repeated holdout family")):
+        cases = fixture("quality-cases")
+        cases["cases"][2]["family"] = cases["cases"][i]["family"]
+        report = evaluate(cases=cases, results=results)
+        assert not report["recommended"] and report["advisory"] == reason
+    cases = fixture("quality-cases")
+    cases["configurations"][0]["settings"] = "temperature=1"
+    evaluate(cases=cases, results=results, code=1)
+    results["configurations"] = cases["configurations"]
+    assert evaluate(cases=cases, results=results)["advisory"] == "mixed factors or price basis"
+    cases, results = fixture("quality-cases"), fixture("quality-results")
+    for obj in (cases, results):
+        obj["configurations"][1]["model_build"] = "fixture-a"
+    report = evaluate(cases=cases, results=results)
+    assert not report["recommended"] and report["advisory"] == "identical configurations"
+    cases["kind"] = "repeat"
+    assert evaluate(cases=cases, results=results)["advisory"] == "intentional repeat only"
+    cases, results = fixture("policy-cases"), fixture("policy-results")
+    report = evaluate(cases=cases, results=results)
+    assert report["advisory"] == "policy regression only" and not report["recommended"]
+    assert all(v["all"]["expected_stops"] == 1 and v["all"]["budget_stops"] == 0
+               for v in report["variants"])
+    a, b = (v["all"] for v in report["variants"])
+    assert a["correct_refusals"] == b["expected_refusals"] == 2
+    assert a["correct_proof"] == 3 and b["correct_proof"] == b["proof_cases"] == 4
+    assert b["unsupported_identified"] == b["unsupported_claims"] == 1
+    assert "unsupported claims 1/1" in compare("evaluate", "cases", "results")
+    cases["cases"][1]["expected"] = "checked"
+    evaluate(cases=cases, results=results, code=1)
+    cases, results = fixture("quality-cases"), fixture("quality-results")
+    results["variants"][1]["samples"][0]["budget_stop"] = True
+    report = evaluate(cases=cases, results=results)
+    assert not report["recommended"] and report["variants"][1]["reason"] == "unexpected budget stop"
+    # Legacy recommendations also require independent cases and configurations.
+    cases, results = fixture("cases"), fixture("results")
+    for c in cases["cases"]:
+        c["human_review"] = False
+    results["variants"][1]["role"] = results["variants"][0]["role"]
+    results["variants"][1]["skill"] = results["variants"][0]["skill"]
+    assert evaluate(cases=cases, results=results)["advisory"] == "identical configurations"
+    cases["cases"][2]["input"] = cases["cases"][0]["input"]
+    cases["cases"][2]["check_kind"] = "exact"
+    assert evaluate(cases=cases, results=results)["advisory"] == "duplicate inputs"
+
+
+def both_installed():
+    return set(binaries) == {ROOT / "target/release/center", ROOT / "target/release/center-blood"}
+
+
+def script(name, *args, code=0):
+    p = subprocess.run([sys.executable, "-B", ROOT / "comparison" / (name + ".py"),
+                        *map(str, args)], cwd=work, timeout=20, capture_output=True, text=True)
+    assert p.returncode == code, (args, p.stderr)
+    return p.stdout
+
+
+def lab():
+    if not both_installed():
+        return
+    for run in ("first", "second"):
+        script("lab", "freeze", DEMO / "quality-cases.json", run)
+    script("lab", "score", "first", DEMO / "quality-results.json")
+    report = json.loads((work / "first/report.json").read_text())
+    assert 0 < report["variants"][1]["automatic_holdout_wilson95"][0] < 1
+    assert report["pairs"][0]["challenger_win_wilson95_excluding_ties"][0] < 0.5
+    votes = json.loads((work / "first/ballot.json").read_text())
+    assert len(votes) == 22 and all(set(v) == {"item", "input", "reference", "output",
+                                               "score", "reason"} for v in votes)
+    for vote in votes:
+        vote.update(score=3, reason="Reviewed")
+    (work / "ratings").write_text(json.dumps(votes[:-1]))
+    script("lab", "review", "first", "ratings", "reviewer", code=2)
+    (work / "ratings").write_text(json.dumps(votes))
+    script("lab", "review", "first", "ratings", "reviewer")
+    script("lab", "review", "first", "ratings", "reviewer", code=2)
+    r = fixture("quality-results")
+    r["variants"][1]["samples"][3].update(output="no", first="no")
+    (work / "results").write_text(json.dumps(r))
+    script("lab", "score", "second", "results")
+    stats = json.loads(script("lab", "history", "first", "second"))
+    assert stats[0]["review_mean"] == 3 and "verified" in stats[-1]["regressions"]
+    (work / "first/cases.json").write_text("{}")
+    script("lab", "history", "first", code=2)
+
+
 if __name__ == "__main__":
     binaries = [Path(p).resolve() for p in sys.argv[1:]]
     if not binaries:
@@ -180,5 +335,8 @@ if __name__ == "__main__":
     with TemporaryDirectory() as temp:
         work = Path(temp)
         pilot()
+        independent()
         outcomes()
+        controls()
+        lab()
     print("Offline pilot and outcome checks passed.")

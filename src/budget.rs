@@ -1,7 +1,11 @@
 use crate::{model::*, report, store::Store};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, fmt::Write, fs::File};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    fs::File,
+};
 use tempfile::NamedTempFile;
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -10,6 +14,8 @@ pub struct Envelope {
     pub name: String,
     pub cap: u64,
     pub members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enrolled_at: Vec<usize>,
 }
 
 fn validate(all: &[Envelope]) -> Result<()> {
@@ -17,6 +23,10 @@ fn validate(all: &[Envelope]) -> Result<()> {
     let mut members = BTreeSet::new();
     for g in all {
         identifier(&g.name)?;
+        ensure!(
+            g.enrolled_at.is_empty() || g.enrolled_at.len() == g.members.len(),
+            "invalid enrollment record"
+        );
         ensure!(
             names.insert(&g.name) && !g.members.is_empty(),
             "invalid or duplicate envelope"
@@ -45,33 +55,140 @@ pub fn groups(store: &Store) -> Result<Vec<Envelope>> {
     Ok(all)
 }
 
-pub fn group_free(store: &Store, g: &Envelope) -> Result<u64> {
-    let mut free = g.cap;
-    for id in &g.members {
-        let t = store.load(id)?;
-        ensure!(t.version == 2, "envelopes require v2 tasks");
-        let s = t.replay()?;
-        free = free
-            .checked_sub(s.spent + s.held)
-            .context("envelope exceeded")?;
-    }
-    Ok(free)
+fn marker(group: &Envelope, revision: usize) -> String {
+    format!("v1/{}/{}/{revision}", group.name, group.cap)
 }
-pub fn group_limit(store: &Store, t: &Task) -> Result<Option<u64>> {
-    let limit = groups(store)?
-        .iter()
-        .find(|g| g.members.contains(&t.spec.id))
-        .map(|g| group_free(store, g))
-        .transpose()?;
+
+// Only a fresh migration copy can finish an interrupted enrollment. A child
+// with later events or contradictory membership must be restored instead.
+pub fn membership(
+    t: &Task,
+    group: Option<(&Envelope, usize)>,
+    migrate: bool,
+) -> Result<Option<String>> {
+    let Some((g, i)) = group else {
+        ensure!(
+            t.enrollment.is_none()
+                && !t
+                    .history
+                    .iter()
+                    .any(|e| e.receipt.as_ref().is_some_and(|r| r.limit_cents.is_some())),
+            "missing envelope membership"
+        );
+        return Ok(None);
+    };
+    ensure!(t.version == 2, "envelopes require v2 tasks");
+    if g.enrolled_at.is_empty() {
+        ensure!(t.enrollment.is_none(), "inconsistent enrollment");
+        return Ok(None);
+    }
+    let at = g.enrolled_at[i];
+    let expected = marker(g, at);
     ensure!(
-        limit.is_some()
-            || !t
-                .history
-                .iter()
-                .any(|e| e.receipt.as_ref().is_some_and(|r| r.limit_cents.is_some())),
-        "missing envelope membership"
+        at <= t.history.len()
+            && (t.enrollment.as_ref() == Some(&expected)
+                || (migrate && t.enrollment.is_none() && at == t.history.len())),
+        "incomplete enrollment, migrate a verified workspace to a fresh directory"
     );
-    Ok(limit)
+    Ok(Some(expected))
+}
+
+type Snapshot = (Task, State);
+fn load_group(store: &Store, g: &Envelope, migrate: bool) -> Result<(u64, Vec<Snapshot>)> {
+    let mut free = g.cap;
+    let mut children = vec![];
+    for (i, id) in g.members.iter().enumerate() {
+        let t = store.load(id)?;
+        membership(&t, Some((g, i)), migrate)?;
+        let state = t.replay()?;
+        free = free
+            .checked_sub(state.spent + state.held)
+            .context("envelope exceeded")?;
+        children.push((t, state));
+    }
+    Ok((free, children))
+}
+
+pub fn group_free(store: &Store, g: &Envelope, migrate: bool) -> Result<u64> {
+    Ok(load_group(store, g, migrate)?.0)
+}
+
+// One locked projection. Drop snapshots as rows are emitted. Mark the entire
+// group unreadable if any member is missing or invalid.
+pub struct Projection {
+    pub groups: Vec<Envelope>,
+    children: BTreeMap<String, Option<Snapshot>>,
+}
+impl Projection {
+    pub fn new(store: &Store) -> Result<Self> {
+        let groups = groups(store)?;
+        let mut children = BTreeMap::new();
+        for g in &groups {
+            if let Ok((free, items)) = load_group(store, g, false) {
+                for (t, mut s) in items {
+                    s.limit = Some(free);
+                    children.insert(t.spec.id.clone(), Some((t, s)));
+                }
+            } else {
+                for id in &g.members {
+                    children.insert(id.clone(), None);
+                }
+            }
+        }
+        Ok(Self { groups, children })
+    }
+    pub fn ids(&self, store: &Store) -> Result<Vec<String>> {
+        let mut ids = store.list()?;
+        ids.extend(self.children.keys().cloned());
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    }
+    pub fn take(&mut self, store: &Store, id: &str) -> Result<Snapshot> {
+        if let Some(child) = self.children.remove(id) {
+            return child.context("incomplete shared budget");
+        }
+        let t = store.load(id)?;
+        membership(&t, None, false)?;
+        let s = t.replay()?;
+        Ok((t, s))
+    }
+}
+
+pub fn group_limit(store: &Store, t: &Task) -> Result<Option<u64>> {
+    for g in groups(store)? {
+        if g.members.contains(&t.spec.id) {
+            return Ok(Some(group_free(store, &g, false)?));
+        }
+    }
+    membership(t, None, false)?;
+    Ok(None)
+}
+
+pub fn guard_funding(store: &Store, task: &Task, state: &State) -> Result<()> {
+    if state.limit.is_some() {
+        ensure!(
+            task.enrollment.is_some(),
+            "migrate legacy shared budgets before approving new costs"
+        );
+    }
+    check_workspace(store)
+}
+
+// A quiet legacy sibling may have no receipts of its own. Never let a new
+// group conceal a missing ledger or permit paid work on inconsistent data.
+fn check_workspace(store: &Store) -> Result<()> {
+    let ledger = groups(store)?;
+    let members: BTreeSet<_> = ledger.iter().flat_map(|g| &g.members).collect();
+    for g in &ledger {
+        group_free(store, g, false)?;
+    }
+    for id in store.list()? {
+        if !members.contains(&id) {
+            membership(&store.load(&id)?, None, false)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn save_json(store: &Store, name: &str, value: &impl Serialize) -> Result<()> {
@@ -87,23 +204,18 @@ pub fn envelope(store: &Store, a: &[String]) -> Result<String> {
     let mut all = groups(store)?;
     if a.len() > 1 {
         ensure!(a.len() >= 4, "envelope NAME CAP_CENTS TASK [TASK...]");
-        // Consult existing membership before the new group can mask ledger loss.
-        for id in &a[3..] {
-            ensure!(
-                group_limit(store, &store.load(id)?)?.is_none(),
-                "task already allocated"
-            );
-        }
+        check_workspace(store)?;
         all.push(Envelope {
             name: a[1].clone(),
             cap: a[2].parse()?,
             members: a[3..].to_vec(),
+            enrolled_at: vec![],
         });
         validate(&all)?;
     }
     let mut out = String::new();
     for g in &all {
-        let free = group_free(store, g)?;
+        let free = group_free(store, g, false)?;
         writeln!(
             out,
             "{} cap {}c available {free}c tasks {}",
@@ -113,7 +225,17 @@ pub fn envelope(store: &Store, a: &[String]) -> Result<String> {
         )?;
     }
     if a.len() > 1 {
+        let group = all.last_mut().context("missing group")?;
+        for id in &group.members {
+            group.enrolled_at.push(store.load(id)?.history.len());
+        }
         save_json(store, ".envelopes", &all)?;
+        let group = all.last().context("missing group")?;
+        for id in &group.members {
+            let mut child = store.load(id)?;
+            child.enrollment = Some(marker(group, child.history.len()));
+            store.save(&child, false)?;
+        }
     }
     Ok(out)
 }

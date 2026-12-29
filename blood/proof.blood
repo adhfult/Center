@@ -98,6 +98,25 @@ priv fn proof_ref(t: Task, seq: u64, text: str, allowed: Vec<str>) fails { Inval
     fail Invalid { message: "expected proof record" }
 }
 
+// Only earlier actions are visible while replaying a flag or resolution.
+priv fn open_problem(t: Task, seq: u64, text: str, legacy_only: bool) fails { Invalid } {
+    let n = proof_number(text)?
+    check(n > 0 && n < seq, "expected earlier problem")?
+    let ok = match t.history[n-1].action {
+        .Evidence { kind: "test_fail", .. } => true,
+        .Record { kind: "proof_flag", .. } => !legacy_only,
+        _ => false
+    }
+    check(ok, "choose a reported failure or flagged problem")?
+    for i in n..seq-1 {
+        if t.history[i].action is .Record { kind, args } {
+            check(!((kind == "proof_resolve_flag" && args[0] == text) ||
+                (kind == "proof_flag" && args.len() == 5 && args[4] == text)),
+                "problem already resolved or linked")?
+        }
+    }
+}
+
 pub fn proof_valid(t: Task, seq: u64, kind: str, args: Vec<str>) fails { Invalid } {
     check(t.version == 2 && args.len() <= 36, "proof requires v2 and at most 36 fields")?
     for arg in args { field(arg)? }
@@ -124,6 +143,15 @@ pub fn proof_valid(t: Task, seq: u64, kind: str, args: Vec<str>) fails { Invalid
             if kind == "proof_decision" { refs.push("proof_claim") }
             for i in start..n { proof_ref(t,seq,args[i],refs)? }
         },
+        "proof_flag" if n == 4 || n == 5 => {
+            let found = false
+            for item in proof_items(t) { if item.0 == args[0] { found = true } }
+            check(found, "unknown criterion, see verify")?
+            proof_ref(t,seq,args[1],["proof_quote","proof_artifact"])?
+            enforce_test(t,args,true)?
+            if n == 5 { open_problem(t,seq,args[4],true)? }
+        },
+        "proof_resolve_flag" if n == 3 => open_problem(t,seq,args[0],false)?,
         "proof_correct" if n == 2 => {
             proof_ref(t,seq,args[0],["proof_source","proof_quote","proof_artifact","proof_check","proof_claim","proof_decision","proof_waive"])?
         },
@@ -227,19 +255,27 @@ priv fn proof_result(t: Task, states: Vec<str>, kind: str, args: Vec<str>) -> st
 // Index once by revision family and once by event. Corrections never revive
 // the previous revision, and a later pass cannot erase an earlier failure.
 priv fn proof_states(t: Task) -> Vec<str> {
+    proof_states_at(t,t.history.len())
+}
+
+priv fn proof_states_at(t: Task, end: u64) -> Vec<str> {
+    let dispositions: Map<u64,str> = Map.new()
     let latest: Map<str,u64> = Map.new()
     let corrected: Map<u64,bool> = Map.new()
-    for i in 0..t.history.len() {
+    for i in 0..end {
         if t.history[i].action is .Record { kind, args } {
             if kind == "proof_source" || kind == "proof_artifact" { latest.insert("$kind/${args[0]}",i+1) }
+            if kind == "proof_flag" && args.len() == 5 { dispositions.insert(proof_index(args[4]),"linked") }
+            if kind == "proof_resolve_flag" { dispositions.insert(proof_index(args[0]),"resolved") }
             if kind == "proof_correct" { corrected.insert(proof_index(args[0]),true) }
         }
     }
     let states: Vec<str> = ["unused"]
-    for i in 0..t.history.len() {
-        let status = ""
-        if t.history[i].action is .Record { kind, args } {
-            if corrected.contains(i+1) { status = "corrected" }
+    for i in 0..end {
+        let status = dispositions.get(i+1) ?? ""
+        if status == "" && t.history[i].action is .Record { kind, args } {
+            if kind == "proof_flag" { status = "unresolved" }
+            else if corrected.contains(i+1) { status = "corrected" }
             else if (kind == "proof_source" || kind == "proof_artifact") && (latest.get("$kind/${args[0]}") ?? 0) != i+1 {
                 status = if kind == "proof_source" { "stale_source" } else { "stale_artifact" }
             } else if std.text.starts_with(kind,"proof_") { status = proof_result(t,states,kind,args) }
@@ -255,10 +291,45 @@ priv struct ProofRow {
     criterion: str, label: str, status: str, event: str, target: str, conflict: str
 }
 
+// Numeric links and generated criterion IDs only. The reporter and reasons
+// remain in private history and never appear in the workspace projection.
+@derive(std.Json)
+priv struct Objection {
+    event: str, criterion: str, target: str, source: str, resolution: str
+}
+
+priv fn objections(t: Task, states: Vec<str>) -> Vec<Objection> {
+    let resolved: Map<u64,str> = Map.new()
+    for i in 0..t.history.len() {
+        if t.history[i].action is .Record {kind: "proof_resolve_flag",args} {
+            resolved.insert(proof_index(args[0]),"${i+1}")
+        }
+    }
+    let out: Vec<Objection> = []
+    for i in 0..t.history.len() {
+        let event = "${i+1}"
+        let resolution = resolved.get(i+1) ?? ""
+        if t.history[i].action is .Record {kind: "proof_flag",args} {
+            let source = if args.len() == 5 { args[4].clone() } else { "" }
+            out.push(Objection { event, criterion: args[0].clone(), target: args[1].clone(), source, resolution })
+        } else if t.history[i].action is .Evidence {kind: "test_fail", ..} {
+            if states[i+1] != "linked" {
+                out.push(Objection { event, criterion: "", target: "", source: "", resolution })
+            }
+        }
+    }
+    out
+}
+
+priv fn problems_open(r: ProofReview) -> bool {
+    for o in r.objections { if o.resolution == "" { return true } }
+    false
+}
+
 @derive(std.Json)
 priv struct ProofReview {
     readiness: str, shipment: str, missing: str, failed: str, waived: str, approvals: str,
-    holds: str, incidents: str, criteria: Vec<ProofRow>, observations: Vec<str>
+    holds: str, incidents: str, criteria: Vec<ProofRow>, observations: Vec<str>, objections: Vec<Objection>
 }
 
 // A quote belongs to its source key. Artifact and source keys are separate.
@@ -284,9 +355,9 @@ priv fn proof_row(t: Task, states: Vec<str>, item: (str,str)) -> ProofRow {
     let legacy: u64 = 0
     let corrected: u64 = 0
     let legacy_failed = false
-    for i in 0..t.history.len() {
+    for i in 0..states.len()-1 {
         if t.history[i].action is .Evidence { kind, reference, .. } {
-            if reference == item.1 && (kind == "test_pass" || kind == "test_fail") {
+            if states[i+1] == "" && reference == item.1 && (kind == "test_pass" || kind == "test_fail") {
                 legacy = i+1
                 legacy_failed = kind == "test_fail"
             }
@@ -347,6 +418,13 @@ priv fn proof_row(t: Task, states: Vec<str>, item: (str,str)) -> ProofRow {
     ProofRow { required_test: required_test(t,item.0), criterion: item.0.clone(), label: item.1.clone(), status, event: "$event", target, conflict }
 }
 
+pub fn criterion_status(t: Task, criterion: str) -> str {
+    for item in proof_items(t) {
+        if item.0 == criterion { return proof_row(t,proof_states(t),item).status.clone() }
+    }
+    ""
+}
+
 priv fn proof_failure(state: str) -> bool {
     state == "failed" || state == "conflict" || state == "legacy_fail" || state == "reported_fail" ||
         state == "ambiguous_quote" || state == "missing_quote"
@@ -356,9 +434,14 @@ pub fn proof_counts(t: Task) -> (u64,u64) {
     let states = proof_states(t)
     let missing: u64 = 0
     let failed: u64 = 0
+    for o in objections(t,states) { if o.resolution == "" { failed = failed+1 } }
+    let shipped = false
+    for e in t.history { if e.action is .Outcome {status: "shipped", ..} { shipped = true } }
     for item in proof_items(t) {
         let row = proof_row(t,states,item)
-        if proof_failure(row.status) { failed = failed + 1 }
+        // The unlinked report was counted once above, even for duplicate labels.
+        if row.status == "legacy_fail" { continue }
+        if proof_failure(row.status) || (shipped && std.text.starts_with(row.status,"stale_")) { failed = failed + 1 }
         else if row.status != "checked" { missing = missing + 1 }
     }
     (missing,failed)
@@ -383,6 +466,8 @@ priv fn proof_review(t: Task, s: State, states: Vec<str>) -> ProofReview {
     let readiness = "verified"
     if waived > 0 { readiness = "waived" }
     if missing > 0 || failed > 0 || s.pending.len()+s.holds.len()+s.incidents.len() > 0 { readiness = "blocked" }
+    let problems = objections(t,states)
+    for problem in problems { if problem.resolution == "" { readiness = "blocked" } }
     let shipment = "unreported"
     if s.outcome is .Some(.Outcome { status, .. }) { shipment = status.clone() }
     let observations: Vec<str> = []
@@ -390,12 +475,23 @@ priv fn proof_review(t: Task, s: State, states: Vec<str>) -> ProofReview {
         if states[i] != "" { observations.push("#$i ${states[i]}") }
     }
     ProofReview { readiness, shipment, missing: "$missing", failed: "$failed", waived: "$waived",
-        approvals: "${s.pending.len()}", holds: "${s.holds.len()}", incidents: "${s.incidents.len()}", criteria, observations }
+        approvals: "${s.pending.len()}", holds: "${s.holds.len()}", incidents: "${s.incidents.len()}", criteria, observations, objections: problems }
 }
 
 priv fn proof_summary(r: ProofReview, private: bool) -> str {
     let out = "    Readiness ${r.readiness} | reported outcome ${r.shipment}\n"
     out.push("    Missing ${r.missing} | failed ${r.failed} | waived ${r.waived} | approvals ${r.approvals} | holds ${r.holds} | incidents ${r.incidents}\n")
+    for problem in r.objections {
+        out.push("    Problem #${problem.event}")
+        if problem.criterion == "" {
+            out.push(" [unlinked failure]")
+        } else {
+            out.push(" ${problem.criterion} on #${problem.target}")
+            if problem.source != "" { out.push(" from failure #${problem.source}") }
+        }
+        if problem.resolution == "" { out.push(" [unresolved]\n") }
+        else { out.push(" [resolved by #${problem.resolution}]\n") }
+    }
     for row in r.criteria {
         out.push("    ${row.criterion} [${row.status}]")
         if row.event != "0" { out.push(" #${row.event}") }
@@ -448,6 +544,8 @@ priv fn proof_public(a: Action) -> str {
                 "proof_quote" => "quote from #${args[0]} [removed text, locator and context]",
                 "proof_check" => "check ${args[0]} on #${args[1]} via ${args[2]} [removed expectation and summary]",
                 "proof_waive" => "waiver ${args[0]} on #${args[1]} [removed reason]",
+                "proof_flag" => "problem ${args[0]} on #${args[1]} [removed reporter and reason]",
+                "proof_resolve_flag" => "resolution of #${args[0]} [removed reviewer and reason]",
                 "proof_correct" => "correction of #${args[0]} [removed reason]",
                 "proof_claim" | "proof_decision" => {
                     let start: u64 = if kind == "proof_claim" { 1 } else { 4 }
@@ -472,6 +570,7 @@ priv fn proof_next(r: ProofReview) -> str {
     if r.incidents != "0" { return "Reconcile the incident before further paid decisions." }
     if r.holds != "0" { return "Confirm the actual charge before settling each hold." }
     if r.approvals != "0" { return "Review each exact pending request in the private store." }
+    if problems_open(r) { return "Review unresolved problems and record a resolution for each one." }
     if r.shipment == "parked" { return "Ask the operator to resume the parked task before new requests." }
     if r.shipment != "unreported" { return "Review the reported outcome and outstanding evidence. The task is closed." }
     if r.readiness != "verified" { return "Resolve open criteria against current revisions and verify again." }
@@ -537,6 +636,21 @@ priv fn proof_packet(t: Task, s: State, a: Vec<str>, r: ProofReview, states: Vec
         evidence.push("$entry\n")
     }
     let acceptance = "# Acceptance\n\n$header${proof_summary(r,private)}"
+    if since > 0 {
+        let old = proof_states_at(t,since)
+        let items = proof_items(t)
+        acceptance.push("\n## Check changes since #$since\n\n")
+        let changed = false
+        for k in 0..items.len() {
+            let prior = proof_row(t,old,items[k])
+            let now = r.criteria[k].clone()
+            if prior.status != now.status || prior.event != now.event || prior.conflict != now.conflict {
+                changed = true
+                acceptance.push("    ${now.criterion} ${prior.status} #${prior.event} -> ${now.status} #${now.event}\n")
+            }
+        }
+        if !changed { acceptance.push("No check changes.\n") }
+    }
     if private && r.observations.len() == 0 {
         acceptance.push("\n## Legacy reports, unverified\n\n${acceptance_text(t,s)}")
     } else if private {

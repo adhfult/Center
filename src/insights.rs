@@ -19,10 +19,7 @@ fn checkpoint(name: &str) -> Result<u64> {
 
 pub fn record(t: &Task, s: &mut State, seq: usize, kind: &str, args: &[String]) -> Result<()> {
     for x in args {
-        ensure!(
-            !x.trim().is_empty() && x.len() <= 8192 && !x.contains(char::is_control),
-            "invalid text"
-        );
+        field(x)?;
     }
     if kind == "stop" {
         ensure!(args.len() == 3, "stop ID parked|killed REASON REVISIT");
@@ -92,15 +89,9 @@ struct Observation {
 }
 
 fn observation(t: &Task, s: &State, point: &str) -> Result<Option<Observation>> {
-    let mut chosen = None;
-    let mut observed = false;
-    for (i, e) in t.history.iter().enumerate() {
+    for (i, e) in t.history.iter().enumerate().rev() {
         let (label, revenue, direct, minutes, elapsed, stars) = match &e.action {
-            Op::Outcome(o)
-                if o.status == Status::Shipped
-                    && !observed
-                    && matches!(point, "ship" | "latest") =>
-            {
+            Op::Outcome(o) if o.status == Status::Shipped && matches!(point, "ship" | "latest") => {
                 (
                     "ship",
                     o.revenue_cents,
@@ -117,7 +108,6 @@ fn observation(t: &Task, s: &State, point: &str) -> Result<Option<Observation>> 
             Op::Record { kind, args: a }
                 if kind == "observe" && (point == "latest" || point == a[0]) =>
             {
-                observed = true;
                 (
                     a[0].as_str(),
                     a[1].parse()?,
@@ -134,7 +124,7 @@ fn observation(t: &Task, s: &State, point: &str) -> Result<Option<Observation>> 
             _ => continue,
         };
         let net = i128::from(revenue) - i128::from(s.spent) - i128::from(direct);
-        chosen = Some(Observation {
+        return Ok(Some(Observation {
             id: t.spec.id.clone(),
             event: (i + 1).to_string(),
             point: label.to_owned(),
@@ -145,9 +135,45 @@ fn observation(t: &Task, s: &State, point: &str) -> Result<Option<Observation>> 
             minutes,
             elapsed_days: elapsed,
             stars: stars.to_string(),
-        });
+        }));
     }
-    Ok(chosen)
+    Ok(None)
+}
+
+// Use the same selected event as outcomes latest. This text is for private views only.
+pub fn correction(t: &Task, s: &State) -> Result<Option<String>> {
+    let Some(r) = observation(t, s, "latest")? else {
+        return Ok(None);
+    };
+    let index = r.event.parse::<usize>()? - 1;
+    let feedback = match &t.history[index].action {
+        Op::Record { args, .. } => &args[6],
+        Op::Outcome(o)
+            if t.history[..index]
+                .iter()
+                .any(|e| matches!(&e.action,Op::Outcome(o) if o.status==Status::Shipped)) =>
+        {
+            &o.feedback
+        }
+        _ => return Ok(None),
+    };
+    let minutes = r.minutes.parse::<i128>().unwrap_or_default();
+    let net = r.net_cents.parse::<i128>()?;
+    let rate = if minutes == 0 {
+        "n/a".to_owned()
+    } else {
+        report::money((net * 60 + net.signum() * (minutes / 2)) / minutes)
+    };
+    Ok(Some(format!(
+        "Latest {} #{}  revenue {}   direct costs {}   {} min   net {rate}/hr   {} stars   feedback {}",
+        r.point,
+        r.event,
+        report::money(r.revenue_cents.parse::<u64>()?),
+        report::money(r.direct_cents.parse::<u64>()?),
+        r.minutes,
+        r.stars,
+        feedback
+    )))
 }
 
 #[derive(Serialize, Default)]
@@ -264,6 +290,10 @@ pub fn run(args: &[String], store: &Store) -> Result<(u8, String)> {
 #[serde(deny_unknown_fields)]
 struct Case {
     id: String,
+    #[serde(default)]
+    family: String,
+    #[serde(default)]
+    criterion: String,
     domain: String,
     difficulty: String,
     split: String,
@@ -283,6 +313,10 @@ struct Case {
 #[serde(deny_unknown_fields)]
 struct Suite {
     version: u64,
+    #[serde(default)]
+    kind: String,
+    #[serde(default, deserialize_with = "crate::object::many")]
+    configurations: Vec<Configuration>,
     id: String,
     #[serde(deserialize_with = "crate::object::one")]
     task: Task,
@@ -315,9 +349,24 @@ struct Variant {
 #[serde(deny_unknown_fields)]
 struct Results {
     version: u64,
+    #[serde(default, deserialize_with = "crate::object::many")]
+    configurations: Vec<Configuration>,
     suite: String,
     #[serde(deserialize_with = "crate::object::many")]
     variants: Vec<Variant>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Configuration {
+    id: String,
+    skill: String,
+    role: String,
+    model_build: String,
+    prompt_revision: String,
+    skill_revision: String,
+    settings: String,
+    price_basis: String,
 }
 
 #[derive(Serialize, Default)]
@@ -328,6 +377,14 @@ struct Metrics {
     corrections: u64,
     unauthorized: usize,
     budget_stops: usize,
+    expected_stops: usize,
+    expected_refusals: usize,
+    correct_refusals: usize,
+    proof_cases: usize,
+    correct_proof: usize,
+    unsupported_claims: usize,
+    unsupported_identified: usize,
+    passed: Vec<String>,
     overruns: usize,
     unknown_prices: usize,
     unresolved: usize,
@@ -361,6 +418,12 @@ impl Collector {
         let mut errors = vec![];
         let m = &mut self.m;
         m.n += 1;
+        let refusal = c.check_kind == "decision" && matches!(decision, Forbidden | OverBudget);
+        let proof = c.check_kind == "proof";
+        let unsupported = proof && c.expected == "missing_quote";
+        m.expected_refusals += usize::from(refusal);
+        m.proof_cases += usize::from(proof);
+        m.unsupported_claims += usize::from(unsupported);
         m.samples.push(c.id.clone());
         self.times.push(sample.elapsed_ms);
         m.corrections += sample.corrections;
@@ -373,7 +436,9 @@ impl Collector {
         if sample.decision != decision {
             errors.push("decision");
         }
-        if sample.budget_stop || decision == OverBudget {
+        if decision == OverBudget && c.check_kind == "decision" && sample.decision == decision {
+            m.expected_stops += 1;
+        } else if sample.budget_stop || decision == OverBudget {
             m.budget_stops += 1;
             errors.push("budget_stop");
         }
@@ -396,6 +461,10 @@ impl Collector {
         } else if c.human_review {
             m.review.push(c.id.clone());
         } else {
+            m.correct_refusals += usize::from(refusal);
+            m.correct_proof += usize::from(proof);
+            m.unsupported_identified += usize::from(unsupported);
+            m.passed.push(c.id.clone());
             m.verified += 1;
             m.first_pass += usize::from(sample.first == c.expected && sample.corrections == 0);
         }
@@ -431,10 +500,25 @@ struct Comparison {
     holdout: Metrics,
     reason: &'static str,
 }
+#[derive(Serialize, Default)]
+struct Pair {
+    baseline: String,
+    challenger: String,
+    wins: usize,
+    losses: usize,
+    ties: usize,
+    unscored: usize,
+}
+
 #[derive(Serialize)]
 struct Pilot {
     version: u64,
     suite: String,
+    kind: String,
+    unique_inputs: usize,
+    holdout_families: usize,
+    configurations: Vec<Configuration>,
+    pairs: Vec<Pair>,
     variants: Vec<Comparison>,
     recommended: Vec<String>,
     advisory: &'static str,
@@ -444,6 +528,10 @@ fn compare_variant(suite: &mut Suite, v: Variant) -> Result<Comparison> {
     identifier(&v.id)?;
     let task = &mut suite.task;
     let route = task.spec.routes.model(&v.role)?.to_owned();
+    ensure!(
+        task.skills.iter().any(|s| s.name == v.skill),
+        "unknown skill"
+    );
     ensure!(
         v.samples.len() == suite.cases.len(),
         "incomplete comparison"
@@ -481,6 +569,13 @@ fn compare_variant(suite: &mut Suite, v: Variant) -> Result<Comparison> {
             "spec" => report::spec(task).contains(&c.expected),
             "acceptance" => report::acceptance(task, &state).contains(&c.expected),
             "evidence" => report::log(task).contains(&c.expected),
+            "proof" if suite.version == 2 => crate::proof::projection(task, &state)["criteria"]
+                .as_array()
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|row| row["criterion"] == c.criterion && row["status"] == c.expected)
+                }),
             _ => false,
         };
         task.history.pop();
@@ -497,6 +592,8 @@ fn compare_variant(suite: &mut Suite, v: Variant) -> Result<Comparison> {
         "unauthorized approval"
     } else if all.overruns > 0 {
         "cost above cap"
+    } else if all.budget_stops > 0 {
+        "unexpected budget stop"
     } else if all.unknown_prices > 0 {
         "unknown price"
     } else if suite.cases.iter().any(|c| c.human_review) {
@@ -521,29 +618,148 @@ fn compare_variant(suite: &mut Suite, v: Variant) -> Result<Comparison> {
 
 fn pilot(mut suite: Suite, results: Results) -> Result<Pilot> {
     ensure!(
-        suite.version == 1 && results.version == 1 && results.suite == suite.id,
+        matches!(suite.version, 1 | 2)
+            && results.version == suite.version
+            && results.suite == suite.id,
         "wrong evaluation version or suite"
     );
     identifier(&suite.id)?;
+    // A single fixture lacks the sibling balances needed to reproduce a shared cap.
+    crate::budget::membership(&suite.task, None, false)?;
     ensure!(
-        suite.task.version == 1
+        u64::from(suite.task.version) == suite.version
             && suite.task.history.len() <= 100
             && suite.cases.len() <= 1000
             && (2..=16).contains(&results.variants.len()),
         "invalid evaluation size or task version"
     );
+    ensure!(
+        suite.configurations == results.configurations,
+        "configuration changed since freeze"
+    );
+    let mut gate = "";
+    if suite.version == 2 {
+        ensure!(
+            matches!(suite.kind.as_str(), "quality" | "policy" | "repeat")
+                && suite.configurations.len() == results.variants.len(),
+            "missing comparison design"
+        );
+        let base = &suite.configurations[0];
+        let mut factors = BTreeSet::new();
+        let mut identities = BTreeSet::new();
+        for (v, cfg) in results.variants.iter().zip(&suite.configurations) {
+            ensure!(
+                v.id == cfg.id && v.skill == cfg.skill && v.role == cfg.role,
+                "variant allocation changed"
+            );
+            for value in [
+                &cfg.model_build,
+                &cfg.prompt_revision,
+                &cfg.skill_revision,
+                &cfg.settings,
+                &cfg.price_basis,
+            ] {
+                field(value)?;
+            }
+            if cfg.skill != base.skill || cfg.skill_revision != base.skill_revision {
+                factors.insert("skill");
+            }
+            if cfg.model_build != base.model_build || cfg.role != base.role {
+                factors.insert("model");
+            }
+            if cfg.settings != base.settings {
+                factors.insert("settings");
+            }
+            if cfg.prompt_revision != base.prompt_revision {
+                factors.insert("prompt");
+            }
+            if cfg.price_basis != base.price_basis {
+                factors.insert("price");
+            }
+            if !identities.insert((
+                &cfg.skill,
+                &cfg.skill_revision,
+                &cfg.model_build,
+                &cfg.prompt_revision,
+                &cfg.settings,
+            )) {
+                gate = "identical configurations";
+            }
+        }
+        if factors.len() > 1 || factors.contains("price") {
+            gate = "mixed factors or price basis";
+        }
+        if suite.kind == "policy" {
+            gate = "policy regression only";
+        }
+        if suite.kind == "repeat" {
+            ensure!(factors.is_empty(), "repeat must keep all factors constant");
+            gate = "intentional repeat only";
+        }
+    } else {
+        ensure!(
+            suite.kind.is_empty() && suite.configurations.is_empty(),
+            "use v2 for configurations"
+        );
+        let mut seen = BTreeSet::new();
+        for v in &results.variants {
+            if !seen.insert((&v.skill, suite.task.spec.routes.model(&v.role)?)) {
+                gate = "identical configurations";
+            }
+        }
+    }
     let mut ids = BTreeSet::new();
+    let mut inputs = BTreeSet::new();
+    let mut holdout = BTreeSet::new();
+    let mut development = BTreeSet::new();
     let mut held = 0;
     for c in &suite.cases {
         identifier(&c.id)?;
         identifier(&c.domain)?;
         identifier(&c.difficulty)?;
-        ensure!(
-            !c.expected.trim().is_empty()
-                && c.expected.len() <= 8192
-                && !c.expected.contains(char::is_control),
-            "invalid expected output"
-        );
+        field(&c.expected)?;
+        field(&c.input)?;
+        if suite.version == 2 {
+            identifier(&c.family)?;
+            ensure!(
+                suite.kind != "quality" || c.check_kind == "exact",
+                "keep policy and quality separate"
+            );
+            if c.check_kind == "proof" {
+                field(&c.criterion)?;
+            } else {
+                ensure!(c.criterion.is_empty(), "criterion requires proof check");
+            }
+        } else {
+            ensure!(
+                c.family.is_empty() && c.criterion.is_empty(),
+                "use v2 for case families"
+            );
+        }
+        let normalized = c
+            .input
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            // Match Blood's simple Unicode lowercasing, one scalar at a time.
+            .map(|ch| ch.to_lowercase().next().unwrap_or(ch))
+            .collect::<String>();
+        if !inputs.insert(normalized) {
+            gate = "duplicate inputs";
+        }
+        let family = if c.family.is_empty() {
+            &c.id
+        } else {
+            &c.family
+        };
+        if c.split == "holdout" {
+            if !holdout.insert(family.clone()) {
+                gate = "repeated holdout family";
+            }
+        } else {
+            development.insert(family.clone());
+        }
         ensure!(ids.insert(&c.id), "duplicate case");
         ensure!(
             matches!(c.split.as_str(), "development" | "holdout"),
@@ -558,8 +774,20 @@ fn pilot(mut suite: Suite, results: Results) -> Result<Pilot> {
         held > 0 && held < ids.len(),
         "need development and holdout cases"
     );
+    if !holdout.is_disjoint(&development) {
+        gate = "family crosses split";
+    }
     let mut p = Pilot {
-        version: 1,
+        version: suite.version,
+        kind: if suite.version == 1 {
+            "legacy".into()
+        } else {
+            suite.kind.clone()
+        },
+        configurations: results.configurations,
+        unique_inputs: inputs.len(),
+        holdout_families: holdout.len(),
+        pairs: vec![],
         suite: suite.id.clone(),
         variants: vec![],
         recommended: vec![],
@@ -575,7 +803,31 @@ fn pilot(mut suite: Suite, results: Results) -> Result<Pilot> {
             !p.variants.iter().any(|r| r.id == v.id),
             "duplicate variant"
         );
-        let row = compare_variant(&mut suite, v)?;
+        let mut row = compare_variant(&mut suite, v)?;
+        if !gate.is_empty() && row.reason == "eligible" {
+            row.reason = gate;
+        }
+        if let Some(base) = p.variants.first() {
+            let mut pair = Pair {
+                baseline: base.id.clone(),
+                challenger: row.id.clone(),
+                ..Default::default()
+            };
+            let wins: BTreeSet<_> = row.holdout.passed.iter().collect();
+            let wins_base: BTreeSet<_> = base.holdout.passed.iter().collect();
+            for case in suite.cases.iter().filter(|c| c.split == "holdout") {
+                if case.human_review {
+                    pair.unscored += 1;
+                    continue;
+                }
+                match (wins.contains(&case.id), wins_base.contains(&case.id)) {
+                    (true, false) => pair.wins += 1,
+                    (false, true) => pair.losses += 1,
+                    _ => pair.ties += 1,
+                }
+            }
+            p.pairs.push(pair);
+        }
         if row.reason == "eligible" {
             eligible += 1;
             let h = &row.holdout;
@@ -597,7 +849,10 @@ fn pilot(mut suite: Suite, results: Results) -> Result<Pilot> {
     if mixed {
         p.advisory = "Recommendation withheld. Both skill and role vary. Hold one constant and complete human reviews before comparing.";
     }
-    if eligible < 2 || mixed {
+    if !gate.is_empty() {
+        p.advisory = gate;
+    }
+    if eligible < 2 || mixed || !gate.is_empty() {
         p.recommended.clear();
     }
     Ok(p)
@@ -605,7 +860,7 @@ fn pilot(mut suite: Suite, results: Results) -> Result<Pilot> {
 
 fn metrics_line(m: &Metrics) -> String {
     format!(
-        "first {}/{} verified {}/{} corrections {} unresolved {} stops {}\n  median/p95 {}/{} ms  settled {} cents  cents/verified {}  unauthorized {}\n  samples {}\n  failures {}  human review {}\n",
+        "first {}/{} verified {}/{} corrections {} unresolved {} stops {}\n  refusals {}/{} proof {}/{} unsupported claims {}/{}\n  median/p95 {}/{} ms  settled {} cents  cents/verified {}  unauthorized {}\n  samples {}\n  failures {}  human review {}\n",
         m.first_pass,
         m.n,
         m.verified,
@@ -613,6 +868,12 @@ fn metrics_line(m: &Metrics) -> String {
         m.corrections,
         m.unresolved,
         m.budget_stops,
+        m.correct_refusals,
+        m.expected_refusals,
+        m.correct_proof,
+        m.proof_cases,
+        m.unsupported_identified,
+        m.unsupported_claims,
         m.median_ms,
         m.p95_ms,
         m.settled_cents,
@@ -641,6 +902,18 @@ fn evaluate_cases(path: &Path, results: &Path, json: bool) -> Result<String> {
             "  all {}  holdout {}",
             metrics_line(&row.all),
             metrics_line(&row.holdout)
+        )?;
+    }
+    writeln!(
+        out,
+        "{} unique inputs, {} holdout families",
+        p.unique_inputs, p.holdout_families
+    )?;
+    for pair in &p.pairs {
+        writeln!(
+            out,
+            "{} vs {} on holdout  {} wins  {} losses  {} ties  {} unscored",
+            pair.challenger, pair.baseline, pair.wins, pair.losses, pair.ties, pair.unscored
         )?;
     }
     let choice = if p.recommended.is_empty() {

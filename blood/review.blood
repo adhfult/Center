@@ -132,11 +132,8 @@ priv fn dashboard_task(t: Task, s: State) -> str {
     out
 }
 
-priv fn row_set(dir: str, id: str, now: u64, query: str, kind: str, label: str, summary: bool) -> (Vec<Row>,str)
-    needs { std.sys.Fs } fails { Invalid, std.sys.IoError, std.json.Bad } {
-    let t = open_task(dir,id)?
-    let s = replay(t)?
-    s.limit = group_limit(dir,t)?
+priv fn row_set(t: Task, s: State, id: str, now: u64, query: str, kind: str, label: str, summary: bool) -> (Vec<Row>,str)
+    fails { Invalid } {
     let counts = proof_counts(t)
     let rows: Vec<Row> = []
     let approved_at: Map<u64,u64> = Map.new()
@@ -251,9 +248,12 @@ pub fn inbox(dir: str, a: Vec<str>, json: bool) -> (u8,str)
         i = i+2
     }
     check(minimum <= maximum, "invalid amount range")?
-    for id in task_ids(dir)? {
+    let p = projection(dir) catch { std.json.Bad { .. } => fail Invalid { message: "invalid shared budget ledger" }, e => fail e }
+    let ids = p.ids.clone()
+    for id in ids {
         if task != "" && id != task { continue }
-        let found = row_set(dir,id,now,query,kind,label,summary) catch { Invalid { .. } | std.sys.IoError { .. } | std.json.Bad { .. } => { errors.push(std.json.encode(id)); continue } }
+        let child = take_snapshot(dir,id,mut p) catch { Invalid { .. } | std.sys.IoError { .. } | std.json.Bad { .. } => { errors.push(std.json.encode(id)); continue } }
+        let found = row_set(child.task,child.state,id,now,query,kind,label,summary) catch { Invalid { .. } => { errors.push(std.json.encode(id)); continue } }
         if summary { tasks.push(found.1.clone()) }
         for row in found.0 {
             if needs_list.len() > 0 && !needs_list.contains(row.need) { continue }
@@ -273,7 +273,7 @@ pub fn inbox(dir: str, a: Vec<str>, json: bool) -> (u8,str)
     let incomplete = errors.len() > 0
     let code: u8 = if incomplete { 1 } else { 0 }
     if summary {
-        let reply = "{\"version\":1,\"tasks\":[${std.text.join(tasks,",")}],\"inbox\":{\"version\":1,\"incomplete\":$incomplete,\"errors\":[${std.text.join(errors,",")}],\"rows\":${std.json.encode(rows)}}}"
+        let reply = "{\"version\":1,\"groups\":${std.json.encode(p.ledger)},\"tasks\":[${std.text.join(tasks,",")}],\"inbox\":{\"version\":1,\"incomplete\":$incomplete,\"errors\":[${std.text.join(errors,",")}],\"rows\":${std.json.encode(rows)}}}"
         return (code,"$reply\n")
     }
     if json { return (code,"{\"version\":1,\"incomplete\":$incomplete,\"errors\":[${std.text.join(errors,",")}],\"rows\":${std.json.encode(rows)}}\n") }

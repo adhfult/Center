@@ -22,4 +22,5 @@ done
 cargo build --release --locked --offline --example matrix
 (cd comparison && timeout 70 blood build --release --offline -o ../target/release/blood-matrix)
 timeout 15 python3 -B comparison/compare.py
+timeout 300 python3 -B comparison/production.py
 timeout 600 python3 -B comparison/full.py "$@"

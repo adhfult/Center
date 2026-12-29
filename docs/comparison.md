@@ -1,4 +1,50 @@
-# Historical policy-only comparison
+# Production policy checks and historical comparisons
+
+## Test the production decision paths
+
+With both toolchains configured and Rust dependencies cached, run this from
+the project root. The command uses synthetic data, costs $0 and times out
+after five minutes.
+
+```bash
+timeout 300 python3 -B comparison/production.py
+```
+
+The [runner](../comparison/production.py) copies the current native sources
+to a temporary directory under `target/`. It renames each copied CLI entry
+point and appends a small [Blood](../comparison/production.blood.in) or
+[Rust](../comparison/production.rs) test driver. The production assessment
+functions stay intact. Builds use offline mode and separate output paths.
+No operator store or installed release binary is changed.
+
+Each driver replays a synthetic v2 task, sets the balance, shared limit,
+incident and closure inputs, and calls the production `assess` function.
+The runner compares **each engine separately** against a Python policy table.
+It checks verdict and reason, action and spending grants, review requirements,
+requested and available cents, shortfall and projected balance. Invalid
+requests must return an error. Every ordinary decision must include guidance.
+On a disagreement it reports the engine, row, input and both answers.
+
+The 45,024 expectations per engine cover the following.
+
+- **43,008 grant and cost cases** vary all six permissions, task and skill
+  action grants, their separate spend grants, gates, prior approval,
+  incident status, ceilings and balances of 0, 1, 100 and the u64 maximum,
+  and skill limits of 0, 1, the maximum or absent. For the spend action,
+  the action grant and spend grant are the same permission.
+- **1,536 accounting cases** vary the shared cap, held and settled amounts,
+  permission, ceiling, gate and approval.
+- **384 closure and tool cases** vary task and skill tool availability,
+  shipment, permission, approval and ceiling.
+- **96 validation cases** test minimum estimates, unknown roles or skills,
+  invalid tool IDs and empty targets.
+
+These fixtures isolate assessment logic. Use the full CLI suite for event
+replay, receipt validation, enrollment, storage integrity and competing
+writers. The construction of state directly in the drivers makes these
+checks unsuitable for measuring end-to-end latency.
+
+## Historical policy-only comparison
 
 The [complete two-CLI benchmark](full-comparison.md) supersedes this early experiment. These drivers measure only a predicate.
 

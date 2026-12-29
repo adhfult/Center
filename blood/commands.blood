@@ -12,7 +12,7 @@ Intake     init [--template TEMPLATE ID | --json INPUT] NEW_DIR
            pack import FILE NEW_DIR    repeat ID NEW_ID NEW_DIR
 Receipts   [--op KEY] [--at REVISION] [--balance CENTS] EVENT ...    inspect ID
            expire|supersede ID REQUEST REASON
-Evidence   proof ID source|quote|artifact|claim|check|decision|waive|correct ...
+Evidence   proof ID source|quote|artifact|claim|check|decision|waive|correct|flag|resolve_flag ...
            verify ID [--strict] [--json]
            handoff ID DIR|--preview [--shareable|--private] [--since EVENT] [--deterministic]
 Accounts   costs ID [UNITS UNIT_CENTS]    envelope [NAME CAP_CENTS TASK ...]
@@ -57,6 +57,10 @@ pub fn update(dir: str, mut t: Task, mut s: State, a: Vec<str>, key: str, rev: O
     }
     if balance is .Some(expected) { check(available(t,s) == expected,"balance changed, review again")? }
     if rev is .Some(n) { check(n == t.history.len(),"stale revision, review again")? }
+    if action is .Request { ceiling_cents, .. } && ceiling_cents > 0 { guard_funding(dir,t,s)? }
+    if action is .Approve { id, .. } && s.pending.get_view(id) is .Some(.Request { ceiling_cents, .. }) && ceiling_cents > 0 {
+        guard_funding(dir,t,s)?
+    }
     let seq = t.history.len()+1
     let verdict = apply(t,mut s,seq,action)?
     let now = std.sys.Clock.wall().ns

@@ -53,9 +53,21 @@ fn upgrade(t: &mut Task) -> Result<()> {
     Ok(())
 }
 
-fn examine(store: &Store, id: &str, migrate: bool, now: u64) -> Result<String> {
+fn examine(
+    store: &Store,
+    id: &str,
+    migrate: bool,
+    now: u64,
+    groups: &[Envelope],
+) -> Result<String> {
     let mut t = store.load(id)?;
-    budget::group_limit(store, &t)?;
+    budget::membership(
+        &t,
+        groups
+            .iter()
+            .find_map(|g| g.members.iter().position(|i| i == id).map(|i| (g, i))),
+        migrate,
+    )?;
     let old = t.version;
     if migrate {
         upgrade(&mut t)?;
@@ -85,10 +97,18 @@ pub fn run(store: &Store, a: &[String], now: u64) -> Result<(u8, String)> {
     let restore = a[0] == "restore";
     if a[0] == "doctor" || (migrate && a.len() == 2 && a[1] == "--preview") {
         ensure!(migrate || a.len() == 1, "doctor takes no arguments");
-        let mut out = String::new();
+        let Ok(groups) = budget::groups(store) else {
+            return Ok((1, "INVALID envelope ledger\n".into()));
+        };
+        let mut out = format!(
+            "Workspace {} · {} tasks · {} groups\n",
+            store.dir.canonicalize()?.display(),
+            store.list()?.len(),
+            groups.len()
+        );
         let mut code = 0;
         for id in store.list()? {
-            match examine(store, &id, migrate, now) {
+            match examine(store, &id, migrate, now, &groups) {
                 Ok(line) => out.push_str(&line),
                 Err(e) => {
                     code = 1;
@@ -96,7 +116,10 @@ pub fn run(store: &Store, a: &[String], now: u64) -> Result<(u8, String)> {
                 }
             }
         }
-        if budget::envelope(store, &["envelope".into()]).is_err() {
+        if groups
+            .iter()
+            .any(|g| budget::group_free(store, g, migrate).is_err())
+        {
             code = 1;
             out.push_str("INVALID envelope ledger\n");
         }
@@ -115,9 +138,18 @@ pub fn run(store: &Store, a: &[String], now: u64) -> Result<(u8, String)> {
         "destination exists or is invalid"
     );
     let ids = store.list()?;
-    let envelopes = budget::groups(store)?;
+    let mut envelopes = budget::groups(store)?;
     for g in &envelopes {
-        budget::group_free(store, g)?;
+        budget::group_free(store, g, migrate)?;
+    }
+    if migrate {
+        for g in &mut envelopes {
+            if g.enrolled_at.is_empty() {
+                for id in &g.members {
+                    g.enrolled_at.push(store.load(id)?.history.len());
+                }
+            }
+        }
     }
     let revisions = ids
         .iter()
@@ -150,7 +182,11 @@ pub fn run(store: &Store, a: &[String], now: u64) -> Result<(u8, String)> {
         for id in &inventory.ids {
             let mut t = store.load(id)?;
             t.replay()?;
-            budget::group_limit(store, &t)?;
+            let group = inventory
+                .envelopes
+                .iter()
+                .find_map(|g| g.members.iter().position(|i| i == id).map(|i| (g, i)));
+            t.enrollment = budget::membership(&t, group, migrate)?;
             if migrate {
                 upgrade(&mut t)?;
             }
@@ -174,7 +210,7 @@ pub fn run(store: &Store, a: &[String], now: u64) -> Result<(u8, String)> {
     Ok((
         0,
         format!(
-            "Verified {} tasks in {}\n",
+            "Verified {} tasks in {} · native data only, preserve .dashboard separately\n",
             inventory.ids.len(),
             dest.display()
         ),
