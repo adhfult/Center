@@ -62,9 +62,18 @@ to review the original fields and `center verify ID` for current applicability.
 | `reported pass\|fail SUMMARY` | A person's report about a quote or artifact. The summary is required. |
 
 A current failure and a current pass yield `conflict` with both event numbers.
-Correct the mistaken record explicitly. A stale latest check blocks readiness
-even if an older check on another target passed. Legacy reports cannot earn
-verified status. Missing checks, reported-only results, failures, stale targets,
+Correct the mistaken record explicitly. Each criterion tracks stale checks by
+artifact key or by the source key behind a quote. A fresh automated pass must
+refer to the current revision of the same artifact or a new quote on the
+current capture of the same source. Checking a different draft or recording a
+manual pass cannot reinstate an earlier automated pass on another target.
+If a check was attached to the wrong target, withdraw it explicitly with
+`proof correct`. A waiver stays visible and never grants strict verification.
+
+This rule is applied when reading existing histories as well. Some older
+reports marked verified can now be blocked. Recheck those results before
+relying on an earlier handoff. Histories and stored decisions stay unchanged.
+Legacy reports cannot earn verified status. Missing checks, reported-only results, failures, stale targets,
 open approvals, unsettled holds and unresolved incidents block verification.
 Waived criteria have a separate status. A waiver never changes grants or funds.
 

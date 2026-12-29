@@ -196,12 +196,26 @@ priv struct ProofReview {
     holds: str, incidents: str, criteria: Vec<ProofRow>, observations: Vec<str>
 }
 
+// A quote belongs to its source key. Artifact and source keys are separate.
+priv fn proof_family(t: Task, target: str) -> str {
+    if t.history[proof_index(target)-1].action is .Record { kind, args } {
+        if kind == "proof_quote" {
+            if t.history[proof_index(args[0])-1].action is .Record { args: source, .. } {
+                return "proof_source/${source[0]}"
+            }
+        }
+        return "$kind/${args[0]}"
+    }
+    return ""
+}
+
 priv fn proof_row(t: Task, states: Vec<str>, item: (str,str)) -> ProofRow {
     let checked: u64 = 0
     let reported: u64 = 0
     let failure: u64 = 0
     let waiver: u64 = 0
-    let stale: u64 = 0
+    let current: Map<str,u64> = Map.new()
+    let outdated: Vec<(str,u64)> = []
     let legacy: u64 = 0
     let corrected: u64 = 0
     let legacy_failed = false
@@ -215,15 +229,22 @@ priv fn proof_row(t: Task, states: Vec<str>, item: (str,str)) -> ProofRow {
         if t.history[i].action is .Record { kind, args } {
             if (kind == "proof_check" || kind == "proof_waive") && args[0] == item.0 {
                 match states[i+1] {
-                    "checked" => checked = i+1,
+                    "checked" => {
+                        current.insert(proof_family(t,args[1]),i+1)
+                        checked = i+1
+                    },
                     "reported" => reported = i+1,
                     "waived" => waiver = i+1,
                     "corrected" => corrected = i+1,
-                    "stale_artifact" | "stale_source" => stale = i+1,
+                    "stale_artifact" | "stale_source" => outdated.push((proof_family(t,args[1]),i+1)),
                     _ => failure = i+1
                 }
             }
         }
+    }
+    let stale: u64 = 0
+    for old in outdated {
+        if (current.get(old.0) ?? 0) < old.1 { stale = old.1 }
     }
     let event: u64 = 0
     let status = "missing"
@@ -238,7 +259,7 @@ priv fn proof_row(t: Task, states: Vec<str>, item: (str,str)) -> ProofRow {
             status = "conflict"
             conflict = if checked > reported { "$checked" } else { "$reported" }
         }
-    } else if stale > checked && stale > reported {
+    } else if stale > 0 && (checked > 0 || stale > reported) {
         event = stale
         status = states[stale].clone()
     } else if checked > 0 {
@@ -276,6 +297,10 @@ pub fn proof_counts(t: Task) -> (u64,u64) {
         else if row.status != "checked" { missing = missing + 1 }
     }
     (missing,failed)
+}
+
+pub fn proof_projection(t: Task, s: State) -> str {
+    std.json.encode(proof_review(t,s,proof_states(t)))
 }
 
 priv fn proof_review(t: Task, s: State, states: Vec<str>) -> ProofReview {

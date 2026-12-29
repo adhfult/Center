@@ -308,9 +308,25 @@ struct Review {
     observations: Vec<String>,
 }
 
+// Checks name immutable events. A replacement can discharge stale evidence
+// only for the same artifact key, or for a quote from the same source key.
+fn family<'a>(t: &'a Task, target: &str) -> (&'a str, &'a str) {
+    let record = |id: &str| match &t.history[index(id) - 1].action {
+        Op::Record { kind, args } => (kind.as_str(), args[0].as_str()),
+        _ => unreachable!(),
+    };
+    let (kind, key) = record(target);
+    if kind == "proof_quote" {
+        record(key)
+    } else {
+        (kind, key)
+    }
+}
+
 fn row(t: &Task, states: &[&'static str], (criterion, label): (String, &str)) -> Row {
-    let (mut checked, mut reported, mut failure, mut waiver, mut stale, mut legacy) =
-        (0, 0, 0, 0, 0, 0);
+    let (mut checked, mut reported, mut failure, mut waiver, mut legacy) = (0, 0, 0, 0, 0);
+    let mut current = BTreeMap::new();
+    let mut outdated = Vec::new();
     let mut corrected = 0;
     let mut legacy_failed = false;
     for (i, e) in t.history.iter().enumerate() {
@@ -327,17 +343,25 @@ fn row(t: &Task, states: &[&'static str], (criterion, label): (String, &str)) ->
                     && args[0] == criterion =>
             {
                 match states[n] {
-                    "checked" => checked = n,
+                    "checked" => {
+                        current.insert(family(t, &args[1]), n);
+                        checked = n;
+                    }
                     "reported" => reported = n,
                     "waived" => waiver = n,
                     "corrected" => corrected = n,
-                    "stale_artifact" | "stale_source" => stale = n,
+                    "stale_artifact" | "stale_source" => outdated.push((family(t, &args[1]), n)),
                     _ => failure = n,
                 }
             }
             _ => {}
         }
     }
+    let stale = outdated
+        .into_iter()
+        .rev()
+        .find_map(|(key, n)| (current.get(&key).copied().unwrap_or_default() < n).then_some(n))
+        .unwrap_or_default();
     let mut conflict = String::new();
     let (event, status) = if waiver > checked.max(reported).max(failure).max(stale) {
         (waiver, "waived")
@@ -348,9 +372,9 @@ fn row(t: &Task, states: &[&'static str], (criterion, label): (String, &str)) ->
         } else {
             (failure, states[failure])
         }
-    } else if stale > checked.max(reported) {
-        // A check on a different, older target must not hide the latest
-        // target becoming stale. A corrected report has been withdrawn.
+    } else if stale > 0 && (checked > 0 || stale > reported) {
+        // A manual report can stand alone, but it can never reinstate
+        // a machine result for an unrelated target.
         (stale, states[stale])
     } else if checked > 0 {
         (checked, "checked")
@@ -411,6 +435,10 @@ pub fn counts(t: &Task) -> (usize, usize) {
     }
     (missing, failed)
 }
+pub fn projection(t: &Task, s: &State) -> serde_json::Value {
+    serde_json::json!(review(t, s, &states(t)))
+}
+
 fn review(t: &Task, s: &State, states: &[&'static str]) -> Review {
     let criteria: Vec<_> = items(t)
         .into_iter()

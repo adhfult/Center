@@ -126,7 +126,87 @@ def scenario(root, writer):
     read("verify", "brief", code=1)
 
 
+def revisions(root, writers):
+    """A report about B must not restore A's check after B changes."""
+    path = root / "state/brief.json"
+
+    def call(binary, *args, code=0):
+        out = subprocess.run([binary, *args], cwd=root, timeout=10, text=True,
+                             env={"CENTER_DIR": str(path.parent), "LC_ALL": "C.UTF-8"},
+                             capture_output=True)
+        assert out.returncode == code, (binary, args, out.stdout, out.stderr)
+        return out.stdout
+
+    call(writers[0], "new", ROOT / "examples/task.json", ROOT / "examples/skill.json")
+    event = 0
+
+    def proof(*args):
+        nonlocal event
+        call(writers[event % len(writers)], "proof", "brief", *args)
+        event += 1
+
+    def expect(status, need, ref):
+        ready = need == "ready"
+        saved = path.read_bytes()
+        for binary in BINS:
+            report = json.loads(call(binary, "verify", "brief", "--strict", "--json",
+                                     code=0 if ready else 3))
+            check = report["criteria"][1]
+            assert (check["status"], check["event"]) == (status, str(ref)), report
+            if status == "conflict":
+                assert check["conflict"] == "9"
+            rows = json.loads(call(binary, "inbox", "--json"))["rows"]
+            assert [r["need"] for r in rows] == [need], rows
+            packet = call(binary, "handoff", "brief", "--preview", "--shareable")
+            acceptance = packet.split("--- ACCEPTANCE.md ---")[1]
+            assert f"skill.1.1 [{status}] #{ref}" in acceptance, acceptance
+            assert ("Readiness verified" in acceptance) == ready
+        assert path.read_bytes() == saved
+
+    proof("source", "notes", "Notes", "sample", "private", "A quiet launch.")
+    proof("quote", "1", "quiet launch", "line 1")
+    proof("check", "task.1", "2", "quote", "unique")
+    proof("artifact", "draftA", "r1", "First", "a.md", "A first version.")
+    proof("check", "skill.1.1", "4", "max_words", "49")
+    proof("artifact", "draftB", "r1", "Second", "b.md", "The alternative.")
+    proof("check", "skill.1.1", "6", "max_words", "49")
+    expect("checked", "ready", 7)
+    proof("artifact", "draftB", "r2", "Second", "b.md", "word " * 60)
+    expect("stale_artifact", "evidence", 7)
+    proof("check", "skill.1.1", "8", "reported", "pass", "Reviewed manually")
+    expect("stale_artifact", "evidence", 7)
+    proof("check", "skill.1.1", "8", "max_words", "49")
+    expect("conflict", "failed", 10)
+    proof("correct", "10", "Wrong count")
+    proof("check", "skill.1.1", "4", "max_words", "49")
+    expect("stale_artifact", "evidence", 7)
+    proof("artifact", "draftB", "r3", "Second", "b.md", "Shorter.")
+    proof("check", "skill.1.1", "13", "max_words", "49")
+    expect("checked", "ready", 14)
+    # A quote on another source, even one sharing an artifact key, cannot
+    # repair a stale artifact. Only a later check from the same family can.
+    proof("source", "draftB", "Notes", "sample", "private", "A quiet launch.")
+    proof("quote", "15", "quiet launch", "line 1")
+    proof("artifact", "draftB", "r4", "Second", "b.md", "Revised.")
+    proof("check", "skill.1.1", "16", "quote", "unique")
+    expect("stale_artifact", "evidence", 14)
+    proof("check", "skill.1.1", "17", "max_words", "49")
+    expect("checked", "ready", 19)
+    proof("source", "draftB", "Notes", "sample", "private", "Another quiet launch.")
+    proof("check", "skill.1.1", "2", "quote", "unique")
+    expect("stale_source", "evidence", 18)
+    proof("quote", "20", "quiet launch", "line 1")
+    proof("check", "skill.1.1", "22", "quote", "unique")
+    expect("checked", "ready", 23)
+
+
 for writer in BINS:
     with tempfile.TemporaryDirectory() as stage:
         scenario(Path(stage), writer)
+    with tempfile.TemporaryDirectory() as stage:
+        revisions(Path(stage), [writer])
+if len(BINS) > 1:
+    for writers in (BINS, BINS[::-1]):
+        with tempfile.TemporaryDirectory() as stage:
+            revisions(Path(stage), writers)
 print("Evidence replay, readiness and three-file handoff checks passed.")
