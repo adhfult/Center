@@ -11,7 +11,8 @@ Purpose: operator handoff | revision #13 | private
 
     brief  Shipped  Prepare a short offline launch brief from a synthetic interview.
       budget $1.00   spent $0.42   reserved $0.00   available $0.48   pending 0
-      revenue $2.50   30 min   net $4.16/hr   4 stars   feedback Synthetic
+      Original shipment #12  revenue $2.50   30 min   net $4.16/hr   4 stars   feedback Synthetic
+      Latest ship #13  revenue $2.50   direct costs $0.10   30 min   net $3.96/hr   4 stars   feedback Synthetic
 
 ## Resume and stop conditions
 

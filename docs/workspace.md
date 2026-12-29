@@ -2,6 +2,10 @@
 
 Open **Today** for a decision queue, or **Projects** to investigate the work behind a number. All pages use the same disposable projection of the current native history and the saved plans. Press Ctrl+K to find any page. Try the workflows in a temporary demo first.
 
+Use **Customize Today** to reorder or hide the four sections. The first priority stays visible. Your browser remembers only layout choices and appearance. **Activity** follows one selected task across pages in the current tab. Open a record for its details. Closing the panel forgets the selection for that panel. Press Escape to close a dialog while details are loading or after they appear. A submission in progress must finish first.
+
+Projects orders tasks by due date within each milestone. The longest unfinished path counts dependency steps across projects, including unmet prerequisites. It cannot predict completion time without durations. Large lists have page controls. At 500 tasks the project view renders up to 24 task cards per page and keeps project totals over the full selection.
+
 ## Review a delivery
 
 1. On **Task board**, open a task and assign a project, milestone, date and estimate. Add a dependency and a subtask. Check the waiting list in **Projects**.
@@ -15,6 +19,8 @@ Today prioritizes incidents, approvals and settlements, then evidence, due dates
 ## Review money and skills
 
 **Budgets** shows the current member balances and transaction history. Before sharing a cap, compare the revision, limit, spending and holds on each proposed member. Center rechecks every value inside the native write lock. Any change requires a fresh review. A rejected proposal cannot enroll a subset. Membership is permanent. Back up and reconcile before migrating older groups.
+
+When reviewing a request, check whether the budget is individual or shared. Open the list of members to see who is affected. A changed funding context requires reopening the request, even when the available amount stays the same. In **Approvals → Reserved**, report a disputed charge to pause new paid requests. Resolve with a corrected amount or confirm the exact reported amount using a reference and reason. A confirmed excess remains visible in spending. Open task details and choose **Record a credit** only after a refund is received. See [cost reconciliation](operations.md#cost-reconciliation).
 
 **Analytics → Returns and reliability** groups tasks by project, assigned skill snapshot, requested route or month of latest outcome in UTC. Each group includes the task once. Tasks can contribute to several skills or routes. Never sum overlapping groups. A route label records a requested configuration and does not establish which model ran or caused an outcome.
 
@@ -32,10 +38,10 @@ The local notebook lives in `.dashboard/knowledge.json` and is limited to 2,000 
 ## Try a different policy
 
 1. Open **Simulation** on an existing task, including a stopped one. Pick a task, project or milestone. Project scopes use exact saved names.
-2. Adjust the selected task limit or swap to another recorded version of the same skill. Add stricter gates or a route label for the whole scope. Existing gates remain. The native intake validator checks the proposed specs.
-3. **Run simulation** creates fresh disposable v2 tasks and budgets. Other group members retain their current commitments. Within the selected scope, events replay in task order, merged by timestamp with task ID as the tie breaker. Wall clocks cannot establish exact historical order across files. The tool tests alternative assumptions and cannot reconstruct an invoice.
-4. Review the recorded and proposed decisions side by side. Historical approvals and rejections apply only to corresponding pending requests. Newly gated requests with no recorded approval remain pending. Costs follow only corresponding allowed actions. The results count skipped follow-ups. The engine evaluates records locally without running tools or models.
-5. Compare forecast gaps. The forecast uses the greater of each task's estimate and its simulated spending plus holds. Missing estimates remain unknown. A task that fits its own cap may still exceed a shared limit. Budget fit cannot guarantee delivery.
+2. Leave **History** selected and choose **Run simulation**. This shows verified original decisions, expiry and supersession, holds, pending requests and final costs from the recorded history. Check the enrollment notes for each shared budget. Older groups may lack the enrollment revision.
+3. Edit a limit, skill, extra gate or route label to switch to **Apply settings from the beginning**. This uses fresh disposable v2 tasks. Current shared budgets apply to the first request even if a task originally joined later. Outside members keep their current commitments. Include all members if an outside dispute or deficit would distort the result. Selecting History discards the edits.
+4. Each task retains its original order. Timestamps and task IDs break ties across tasks in a comparison. These cannot establish exact historical order across files. Check skipped follow-ups when the new policy changes an earlier decision. Newly gated requests stay pending without a recorded decision. No simulation affects live approvals or spending.
+5. Compare forecast gaps. For each task, Center uses the greater of the estimate and the cost already covered by settlements and holds, substituting disputed charges for their corresponding holds. Missing estimates remain unknown. Review any paused group before interpreting a forecast.
 
 The scope is bounded to 32 tasks and 600 events with a time limit. The simulation exercises policy and cost events. It excludes evidence payloads, model quality, future prices and the reasoning behind operator choices. Changing a model label alone has no monetary effect. Replaying a historical decision never authorizes a new live action. Refresh after changing any inputs.
 

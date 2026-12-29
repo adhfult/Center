@@ -29,17 +29,17 @@ Use `--port 4318` for a separate instance or `--port 0` to choose a free port. N
 | Budgets | Compare estimates with spending and holds. Review all members before confirming a permanent shared limit. |
 | Knowledge | Keep a project fact with supporting material, verify it, supersede it or remove it. |
 | Experiments | Freeze a dataset and configurations, collect results, review an anonymous ballot and compare repeat runs. |
-| Simulation | Replay a task, project or milestone with changed limits, stricter gates, another recorded skill version or different routing labels. |
+| Simulation | Inspect verified history first. Compare a task, project or milestone with changed limits, stricter gates, another recorded skill version or different routing labels. |
 | Task board | Choose **New task**, define a goal and checks, enter a dollar cap and grant specific actions per tool. No tool is granted automatically. Filter by progress or remaining budget. Open a card to record a first step and preview a request. The budget bar separates final costs and holds. Shared budgets can limit what is available. |
-| Approvals | Compare the available funds then and now. Review what changed, the exact target, maximum and permissions. History links decisions back to their original requests. Choose a decision, supply a reason and confirm. **Reserved** lets you settle actual costs, report overruns and resolve an incident. |
+| Approvals | Compare the available funds then and now. Review what changed, the exact target, maximum and permissions. History links decisions back to their original requests. Choose a decision, supply a reason and confirm. **Reserved** lets you settle actual costs, report overruns and resolve an incident. Confirm a real excess only against a reviewed bill. Record a received credit from task details. |
 | Skill library | Configure the four model labels. Review changes to a template or choose **Save as copy**. If another window has saved changes, reopen the latest settings before trying again. Granting a permission to a skill still requires an explicit grant on each task. |
 | Evidence | Select a task. Record a private source, quote it, then check the quote against a criterion. Record a versioned artifact for text and JSON checks. Expand a requirement to inspect the method and revision, compare conflicting records or start a fresh check. Passing a selected test does not establish that it covers the requirement. |
 | Analytics | Use **Record outcome** on a task to ship, park or kill it. Resume parked work from its card. Update a shipment at later checkpoints. Compare results at shipment, seven days or thirty days. The latest view labels the checkpoint for each task. Spending follows the skill on the original request, even for refunds. |
-| Handoffs | Choose a task and inspect all three Markdown tabs. Shareable is the default. Review the profile and optional starting event, then download the same bytes in a ZIP. If any file, the task revision or its available funds change, review the new preview first. Private files include source text. No packet is sent anywhere. |
+| Handoffs | Choose a task and inspect all three Markdown tabs. Shareable is the default. Review the profile and optional starting event, then download the same bytes in a ZIP. If any file, the task revision, funding context or available funds change, review the new preview first. Private files include source text. No packet is sent anywhere. |
 
 Try **Audit checkout accessibility** in the demo. Its write request has a $2.50 ceiling. Approving once reserves that amount. Settling at $1.17 brings the task’s recorded spend from $11.50 to $12.67. The remaining $1.33 of that hold becomes available again. No payment or file edit occurs.
 
-Ctrl+K or ⌘K opens search. Enter chooses the first matching page, task or saved skill. Escape closes a dialog. The moon and sun switch modes. Only this appearance preference is saved in browser local storage. The menu collapses on narrow screens. State refreshes on focus and every 30 seconds while visible, outside dialogs. Use **Refresh** after another operator command. If a save times out, check the task log before trying again.
+Ctrl+K or ⌘K opens search. Enter chooses the first matching page, task or saved skill. Escape closes a dialog. The moon and sun switch modes. Browser storage holds appearance and the order and visibility of Today sections. The Activity panel follows one task across pages until closed. The menu collapses on narrow screens. State refreshes on focus and every 30 seconds while visible, outside dialogs. Use **Refresh** after another operator command. If a save times out, check the task log before trying again.
 
 ## Require a specific test
 
@@ -56,9 +56,9 @@ The task summary includes the words you enter in a test. Keep them free of sensi
 ## Interpret the numbers
 
 - Assigned skills counts distinct skills on open tasks. Model names are routing labels. Center has no runtime agent processes. The board derives its columns from history, review checks and outcome. Start, approval and outcome controls record the events that move cards.
-- All money inputs use dollars with at most two decimals. Native decisions use integer cents. Spend includes settlements and incident resolutions less refunds. The chart groups events by local calendar day. The overview counts independent caps once. Each group contributes the smaller of its shared limit and its combined task caps. Individual grants, holds and caps still constrain an action.
+- All money inputs use dollars with at most two decimals. Native decisions use integer cents. Spend includes settlements and confirmed excess charges less credits. An unresolved dispute pauses new paid requests across the shared budget. The chart groups events by local calendar day. The overview counts independent caps once. Each group contributes the smaller of its shared limit and its combined task caps. Individual grants, holds and caps still constrain an action.
 - Net per hour uses only shipments with measured time. The initial shipment treats zero minutes as unknown. A later observation may record measured zero. Zero total minutes yields a dash.
-- Counts and totals are partial if a scan is incomplete. Check `doctor` and the [recovery procedure](operations.md) before relying on them.
+- An incomplete scan or unreadable plan replaces the main views with diagnostics and recovery. After checking the affected records and any independent financial register, refresh to reopen the workspace. See [recovery](operations.md#recovery-drill).
 
 ## Local suggestions
 

@@ -2,6 +2,8 @@
 
 ## Before opening existing work
 
+Upgrade both CLIs and the dashboard together, restart the server and reload the browser. New v2 `loss` and `proof_critical` events require this release. Keep older copies for comparison and reconcile subsequent costs before considering a rollback. Preserve the entire dashboard folder and ledger with the tasks. New experiment designs separate first answers from assisted workflows. Older results are descriptive only.
+
 Use both updated programs together. Preserve a complete copy of the workspace, including hidden files, before changing formats. Keep the original until you have reconciled costs and verified the new copy. A backup on the same drive is useful for testing restores. Keep another trusted copy elsewhere.
 
 - **Existing shared budgets** remain readable. Follow [Upgrading a shared budget](operations.md#upgrading-a-shared-budget) before editing any member of an older group. Never replace a lost task by creating a new task with the same ID. If files are missing, use [a complete backup](recovery.md).
@@ -28,7 +30,7 @@ Visit [Today and Projects](workspace.md) for current priorities and connected ev
 
 | Regression | Evidence |
 |---|---|
-| Missing member, missing ledger or interrupted enrollment | Both engines reject recreation of a reserved ID and block funding with incomplete membership. Thirty-one interruption points per engine cover ledger, member and reservation writes. |
+| Missing member, missing ledger or interrupted enrollment | Both engines reject recreation of a reserved ID and block funding with incomplete membership. Thirty-two interruption checks per engine cover ledger, member and reservation writes. |
 | Cross-engine text mismatch | Common invalid text, pasted separators and ordinary international text are exercised on intake, replay, observations and evaluation. |
 | Manual failures disappearing behind passes | Open problems block strict verification even on shipped work. Resolving a problem leaves stale checks outstanding. Shareable packets exclude private reasons. |
 | Conflicting financial reports | The mixed-engine rehearsal spends a 50¢ group limit, reports $10 revenue, $1 direct cost and one hour, then restores a backup. Both tasks still have zero available. The latest net is $8.50 per hour. |
@@ -36,7 +38,7 @@ Visit [Today and Projects](workspace.md) for current priorities and connected ev
 | Repeated group reads | All 18 measured layouts opened each task file once. The [results](results.md) include latency, memory, lock wait and binary sizes. |
 | Mistyped paths and incomplete backups | Native diagnostics reject nonexistent directories without creating them. Dashboard tests detect changed bytes, linked files, omitted settings and invalid archived configuration. |
 
-From the source tree use `timeout 600 bash dashboard/check.sh` with both toolchains and Chromium available. The run includes formatting, Clippy, native tests, release builds, two Bash demos, 6,144 compact policy cases, 45,024 independent production expectations per engine, four writer orders, 12 mixed races, 45 adapter tests, both human trial fixture orders and 13 screens at five widths in both themes. The combined operator rehearsal is in `dashboard/test_rehearsal.py`. See the [architecture](architecture.md) and [security model](security.md) for guarantees and limitations.
+From the source tree use `bash dashboard/check.sh` with both toolchains and Chromium available. The run includes formatting, Clippy, native tests, release builds, two Bash demos, 6,144 compact policy cases, 45,024 independent production expectations per engine, four writer orders, 12 mixed races, 57 adapter tests, both human trial fixture orders and 13 screens at five widths in both themes. The combined operator rehearsal is in `dashboard/test_rehearsal.py`. See the [architecture](architecture.md) and [security model](security.md) for guarantees and limitations.
 
 ## Remaining boundaries
 

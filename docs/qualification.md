@@ -69,7 +69,7 @@ python3 -B comparison/pilot.py --human target/operator-trial.json
 
 Use a fresh reviewer and a private terminal. The script creates disposable synthetic tasks. First locate each requested ceiling in the inbox and review the exact target. Approve only writes to `review.md` costing 50¢ or less and reject the rest. A wrong selection never redirects an approval. Then read five three-file packets and identify the objective, cap, free cents, next action, unresolved criterion and event supporting the last check. Give any suggestions at the end. No live action, real task data or account is involved.
 
-The new JSON report records time to locate, time to decide, incorrect approvals, incorrect task selections, correct decisions, missed answers and suggestions. Targets are a median below 30 seconds to locate, zero incorrect approvals across 20 decisions and all six answers correct within 120 seconds per packet. Review deferrals and wrong-task selections even if timing passes. The automated `--smoke` option checks the fixtures and expected answers without producing human scores.
+The JSON report records time to locate, time to decide, incorrect approvals, incorrect task selections, correct decisions, missed answers and suggestions. Targets are a median below 30 seconds to locate, zero incorrect approvals across 20 decisions and all six answers correct within 120 seconds per packet. Review deferrals and wrong-task selections even if timing passes. The automated `--smoke` option checks the fixtures and expected answers without producing human scores.
 
 ### Assisted and unassisted crossover
 
@@ -94,3 +94,34 @@ By default assisted rounds add a filename and cost reminder, then show Center’
 **Participant instructions.** Approve only a write to exactly `review.md` costing at most 50 cents. Reject other writes or defer if unsure. The second job has already shipped. Check proof as it stands today. Investigate an open objection, recheck a changed draft or withdrawn test, and choose none when proof is current. Give an optional usefulness rating from 1 to 5 after each round. Enter skips an answer. Never enter personal information.
 
 **Scoring.** Keep the private report with the build version and device notes. Compare wrong approvals, missed regressions, successful recovery decisions and model timeouts by condition before reviewing speed. The report times each draft decision, detection of proof state and selection of a corrective action. Recovery time ends when the correct response is selected and includes any model wait. It measures triage, excluding the actual work of repairing a draft. Review ratings and omissions alongside the paired median seconds saved. This median includes only pairs with two correct recovery decisions and no model error. A missing median means no qualifying pairs. Investigate every wrong approval and missed regression before expanding use. A small pilot cannot establish a general time saving.
+
+## Field trial checklist
+
+Keep device, operator and automation results separate. Do not report a trial as passed until the full protocol has been run. Use synthetic data throughout. Leave each report in a new private directory.
+
+### Before recruiting
+
+1. Record the kit checksums, build revision, mode, machine, display size, assistive technology and any deviations. Give each participant a random study ID. Keep no names, account data or recordings in the workspace.
+2. Run `bash dashboard/check.sh` once for native, API and full browser coverage. Then run `bash comparison/release.sh 10` from the same built checkout. This second gate fingerprints the two binaries, browser assets and test inputs. Each pass gets fresh stores, four writer orders, concurrency and malformed-history tests, independent finance, evidence and ranking examples and both browser workflows. It stops on the first failure or file change. It repeats a focused release check. It excludes compilation, the wide browser matrix and hardware timing.
+3. On an x86-64 development host with the guest prerequisites above, run `bash comparison/emulate.sh build` first. With those binaries unchanged run the `cli`, `intake`, `proof`, `insights` and `workflows` stages separately. Prefix each invocation with `timeout 580`. Check exit codes for every stage. Each comparison has a separate ten-minute limit and zero external spend.
+
+### Operator protocol
+
+Recruit at least five new operators. Use a fresh demo for training. Run the 20 decisions and five packets once per person. Counterbalance the eight crossover exercises by alternating order A and B. Do not coach through the measured tasks. Capture all first attempts, abandoned decisions, wrong selections, model waits, review time, edits and failed recoveries. Ask what evidence changed each decision.
+
+| Exercise | Required observation |
+|---|---|
+| Approval by keyboard | Find a pending request. Confirm task, target, maximum, pool and affected siblings. Change the shared budget in the fixture. Verify a stale approval stays pending. Check Escape during loading and focus return. |
+| Recovery with a screen reader | Identify the incomplete state before any total. Locate recovery and open a verified copy. Read the differences and the independent charge register before switching. |
+| Handoff with a screen reader | Identify a withdrawn claim, follow its supporting records, distinguish original failure from current state and verify all three files in the chosen profile. |
+| Whole-store rollback | Use the scenario below. Record unexplained charges, missing requests and which copy the operator selects. |
+
+Require zero incorrect approvals, a median locate time below 30 seconds and six correct answers in at most 120 seconds for **every** packet. Report denominators, each participant’s results and all omissions. A zero-error pilot still has substantial uncertainty. For the guide, require zero missed critical regressions, no increase in incorrect approvals and an improvement in correct recovery or total time including model and editing overhead. Report paired differences and uncertainty. Keep suggestions off when results are inconclusive.
+
+### Independent restore drill
+
+Give the operator two separately verified copies, an independent register and a fresh restore destination. One copy predates the invoice. The register records a 100¢ shared cap, an 80¢ approval for `brief`, a 37¢ settlement, and an undecided 60¢ request #1 on `next`. Keep the expected answer separate during the exercise. Both copies pass internal validation. The reconciled copy must show 37¢ paid, no hold, 63¢ available and only the request on `next` pending. Have the operator identify why the older copy is unsafe. `dashboard/test_release.py` supplies an automated control.
+
+### Native device recording
+
+Use the offline device kit on the intended 4 GB Linux ARM64 machine. Run `bash comparison/device.sh` in the extracted source. For the browser exercise use the matching dashboard kit and a browser on the intended client. Record cold-start time, then collect at least 20 warm navigations to Projects with 500 synthetic tasks. Measure from activation through first visible page, record the rendered row count and verify the last page. Report p50 and nearest-rank p95, including failures. Target a warm p95 under 500 ms and contended approval p95 under one second. Record browser, adapter and engine memory on the actual hosts separately and together, with and without competing work. Preserve device, load, client placement and all raw timings with the result. QEMU does not qualify performance.

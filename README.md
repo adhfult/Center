@@ -2,13 +2,15 @@
 
 A local command center for agent work. Open tasks, choose a skill and model role, review individual actions, track a fixed budget and leave an evidence-backed handoff. Blood is the primary native CLI. Rust independently implements the same commands, locking and JSON histories. New tasks use v2. Both CLIs still replay and update v1.
 
-Use [Today and Projects](docs/workspace.md) to follow deadlines and dependencies. Review [shared budgets](docs/operations.md#upgrading-a-shared-budget), [local suggestions](docs/advisor.md) and [blinded experiments](docs/insights.md) before relying on them. The notebook is manual, and policy replay uses temporary copies.
+Use [Today and Projects](docs/workspace.md) to follow deadlines and dependencies. Review [shared budgets](docs/operations.md#upgrading-a-shared-budget), [local suggestions](docs/advisor.md) and [blinded experiments](docs/insights.md) before relying on them. The notebook is manual. Simulation opens on recorded history. Proposed changes run in temporary copies.
 
 Start with the [operator guide](docs/operations.md), [implementation record](docs/implementation.md), [current comparison](docs/results.md) or [research and roadmap](docs/roadmap.md).
 
 **An approval is a recorded decision.** You operate any external tools yourself. Neither CLI executes commands, calls models, publishes or pays. The optional dashboard advisor sends reviewed fields only to a local model you configure. It cannot act on suggestions.
 
 **Start with the [upgrade guide](docs/upgrade.md)** for the new planning tools, shared budgets, recovery, evaluation lab and verification results. If you have existing shared budgets, read the [migration steps](docs/operations.md#upgrading-a-shared-budget) before writing to an existing group.
+
+The [release checklist](docs/qualification.md#field-trial-checklist) separates automated checks from native-device and human evidence. Upgrade both engines before recording an excess charge or a required claim. Older binaries cannot replay these newer events.
 
 ## Open the graphical dashboard
 

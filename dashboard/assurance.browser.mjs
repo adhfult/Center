@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict'
+
+import { chromium } from 'playwright-core'
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { execFileSync, spawn } from 'node:child_process'
+import { resolve } from 'node:path'
+const base = resolve(import.meta.dirname, '..')
+process.chdir(import.meta.dirname)
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
+  headless: true,
+})
+const json = async (path) => JSON.parse(await readFile(path, 'utf8'))
+try {
+  for (const backend of ['blood', 'rust']) {
+    const dir = await mkdtemp(base + '/target/audit-browser-')
+    const cli = (...args) =>
+      execFileSync(
+        base + '/target/release/' + (backend === 'blood' ? 'center-blood' : 'center'),
+        args,
+        { env: { CENTER_DIR: dir }, stdio: 'pipe' },
+      ).toString()
+    const seed = await json('../examples/task.json')
+    for (const id of ['east', 'west']) {
+      await writeFile(
+        dir + '/input',
+        JSON.stringify({ ...seed, id, goal: 'Review proposal ' + id }),
+      )
+      cli('new', dir + '/input', '../examples/skill.json')
+    }
+    try {
+      cli('request', 'east', 'briefing', 'local', 'draft', 'write', 'document.md', '80')
+    } catch (err) {
+      if (err.status !== 2) throw err
+    }
+    const server = spawn('python3', [
+      '-B',
+      'server.py',
+      '--backend',
+      backend,
+      '--port',
+      '0',
+      '--store',
+      dir,
+    ])
+    const page = await browser.newPage({
+      viewport: { width: 350, height: 844 },
+      reducedMotion: 'reduce',
+    })
+    page.setDefaultTimeout(12000)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    const click = (name) => page.getByRole('button', { name, exact: true }).click()
+    const hidden = () => page.locator('dialog[open]').waitFor({ state: 'hidden' })
+    const review = async () => {
+      await page.locator('button.reviewlist').first().click()
+      await page.getByLabel('Approve once').check()
+      await page.getByLabel('Reason for decision').fill('Independent budget review')
+    }
+    try {
+      const origin = (await once(server.stdout, 'data'))[0]
+        .toString()
+        .match(/http:\/\/127.0.0.1:\d+/)[0]
+      await page.goto(origin + '/#approvals')
+      await review()
+      assert.match(await page.locator('dialog').innerText(), /Individual budget/)
+      cli('envelope', 'week', '100', 'east', 'west')
+      await click('Confirm approval')
+      await page.locator('dialog [role=alert]').waitFor()
+      assert.equal((await json(dir + '/east.json')).history.length, 1)
+      await page.keyboard.press('Escape')
+      await hidden()
+      await page.reload()
+      await review()
+      assert.match(await page.locator('dialog').innerText(), /Shared budget · week/)
+      await click('Confirm approval')
+      await hidden()
+      assert.equal((await json(dir + '/east.json')).history.length, 2)
+      await page.goto(origin + '/#today')
+      await page.getByText('Customize Today').click()
+      await page.getByLabel('Recent outcomes', { exact: true }).uncheck()
+      await page.reload()
+      await page.locator('main h1').waitFor()
+      assert.equal(await page.getByRole('heading', { name: 'Recent outcomes' }).count(), 0)
+      await page.getByText('Customize Today').click()
+      await page.getByLabel('Recent outcomes', { exact: true }).check()
+      await page.getByText('Customize Today').click()
+      const link = page.locator('main .workLink').first()
+      await link.waitFor()
+      let early = 0
+      const rounds = Number(process.env.CENTER_ESC_TESTS || 100)
+      await page.route('**/api', async (route) => {
+        if (route.request().postDataJSON()?.op === 'detail' && early < Math.floor(rounds / 3))
+          await new Promise((r) => setTimeout(r, 85))
+        await route.continue()
+      })
+      for (let i = 0; i < rounds; i++) {
+        await link.focus()
+        await page.keyboard.press('Enter')
+        await page.locator(i % 3 === 2 ? 'dialog.wide[open]' : 'dialog[open]').waitFor()
+        if (await page.locator('dialog').evaluate((el) => el.innerText.includes('Opening task')))
+          early++
+        await page.keyboard.press('Escape')
+        await page.locator('dialog[open]').waitFor({ state: 'hidden', timeout: 1500 })
+        assert(
+          await link.evaluate((el) => document.activeElement === el),
+          'keyboard focus not restored',
+        )
+      }
+      assert(early > 0 && early < rounds)
+      console.log(
+        backend,
+        rounds,
+        'cancellations with focus restored, including',
+        early,
+        'during loading',
+      )
+      await page.unrouteAll({ behavior: 'wait' })
+      // Hide the only group's pending settlement by removing its sibling from replay.
+      const original = await readFile(dir + '/west.json')
+      await writeFile(dir + '/west.json', '{}')
+      await page.reload()
+      await page.locator('main h1').waitFor()
+      const warning = await page.locator('main').innerText()
+      assert.match(warning, /Workspace needs attention/)
+      assert.doesNotMatch(
+        warning,
+        /Your queue is clear|No open requests|No project warnings|All caught up/,
+      )
+      await page.goto(origin + '/#analytics')
+      await page.getByRole('heading', { name: 'Analytics', exact: true }).waitFor()
+      assert.equal(await page.locator('main .workStats').count(), 0)
+      await writeFile(dir + '/west.json', original)
+      cli('incident', 'east', '1', '130', 'Invoice')
+      await page.goto(origin + '/#approvals/reserved')
+      await page.reload()
+      await page.locator('button.reviewlist').first().click()
+      await page.getByText(/provisional deficit/).waitFor()
+      await page.locator('dialog select').selectOption('loss')
+      await page.locator('dialog [name=amount]').fill('1.30')
+      await page.locator('dialog [name=evidence]').fill('Invoice reference')
+      await page.locator('dialog [name=reason]').fill('Reviewed')
+      await click('Confirm excess cost')
+      await hidden()
+      await page.goto(origin + '/#task-board')
+      await page.locator('.kanban').filter({ hasText: 'Review proposal east' }).click()
+      await click('Record a credit')
+      await page.locator('dialog input').first().fill('0.40')
+      await page.locator('dialog input').last().fill('Statement adjustment')
+      await click('Confirm recorded credit')
+      await hidden()
+      const east = JSON.parse(cli('summary', '--json')).tasks.find((t) => t.spec.id === 'east')
+      assert.deepEqual([east.spent, east.loss, east.available], ['80', '10', '10'])
+      await page.goto(origin + '/#simulation')
+      await page.getByLabel('Select task').selectOption('east')
+      await click('Run simulation')
+      await page.getByText('Verified history', { exact: true }).waitFor()
+      assert.match(await page.locator('main').innerText(), /\$0\.90 spent/)
+      const t = await json(dir + '/west.json')
+      for (let i = 1; i <= 498; i++) {
+        const id = 'test' + i
+        await writeFile(
+          dir + '/' + id + '.json',
+          JSON.stringify({
+            version: 2,
+            spec: { ...t.spec, id, goal: 'Review task ' + i },
+            skills: t.skills,
+            history: [],
+          }),
+        )
+      }
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.goto(origin + '/#projects')
+      await page.reload()
+      await page.locator('.workNode').nth(23).waitFor()
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Performance.enable')
+      const metrics = await cdp.send('Performance.getMetrics')
+      console.log(
+        backend,
+        '500 task project page',
+        await page.locator('main *').count(),
+        'HTML/SVG elements, current JS heap MiB',
+        Math.round(metrics.metrics.find((m) => m.name === 'JSHeapUsedSize').value / 1048576),
+      )
+      assert.equal(await page.locator('.workNode').count(), 24)
+      await page.getByLabel('Go to page').selectOption('20')
+      await page.getByText('481–500 of 500').waitFor()
+      assert.equal(await page.locator('.workNode').count(), 20)
+      const tree = await cdp.send('Accessibility.getFullAXTree')
+      for (const name of ['Projects', 'Previous page', 'Go to page', 'Project timeline'])
+        assert(
+          tree.nodes.some((node) => node.name?.value === name),
+          'Missing accessible name ' + name,
+        )
+      await click('Activity')
+      await page.getByLabel('Follow task').selectOption('east')
+      const results = []
+      for (let i = 0; i < 5; i++) {
+        await page.getByRole('link', { name: 'Overview', exact: true }).click()
+        await page.locator('.workNode').first().waitFor({ state: 'detached' })
+        const t0 = Date.now()
+        await page.getByRole('link', { name: 'Projects', exact: true }).click()
+        await page.locator('.workNode').nth(23).waitFor()
+        results.push(Date.now() - t0)
+      }
+      assert.equal(await page.getByLabel('Follow task').inputValue(), 'east')
+      await click('Close activity')
+      assert.deepEqual(errors, [])
+      console.log(backend, 'warm project navigation ms', results)
+    } finally {
+      server.kill('SIGTERM')
+      await page.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+} finally {
+  await browser.close()
+}

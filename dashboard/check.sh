@@ -9,3 +9,4 @@ timeout 90 python3 -B comparison/human_trial.py --smoke --order A
 timeout 90 python3 -B comparison/human_trial.py --smoke --order B --backend rust
 timeout 420 npm test --prefix dashboard
 timeout 90 node dashboard/advisor.browser.test.mjs
+timeout 240 node dashboard/assurance.browser.mjs
