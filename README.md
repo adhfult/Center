@@ -4,7 +4,9 @@ A local command center for agent work. Open tasks, choose a skill and model role
 
 Start with the [operator guide](docs/operations.md), [implementation record](docs/implementation.md), [current comparison](docs/results.md) or [research and roadmap](docs/roadmap.md).
 
-**An approval is a recorded decision.** You operate any external tools yourself. Center has no shell executor, model client, posting integration, payment connection or background service.
+**An approval is a recorded decision.** You operate any external tools yourself. Neither CLI executes commands, calls models, publishes or pays. The optional dashboard advisor sends reviewed fields only to a local model you configure. It cannot act on suggestions.
+
+**Start with the [upgrade guide](docs/upgrade.md)** for the new planning tools, shared budgets, recovery, evaluation lab and verification results. If you have existing shared budgets, read the [migration steps](docs/operations.md#upgrading-a-shared-budget) before approving new costs.
 
 ## Open the graphical dashboard
 

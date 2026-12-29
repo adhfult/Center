@@ -4,6 +4,7 @@ import contextlib
 import difflib
 import fcntl
 import json
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -238,7 +239,17 @@ def summary(rows):
 def bench(dest):
     subprocess.run(["cc", "-O2", "-Wall", "-Werror", ROOT / "comparison/measure.c",
                     "-o", METER], check=True, timeout=15)
-    result = {"bytes": {name: exe.stat().st_size for name, exe in BINS.items()},
+    source = hashlib.sha256()
+    for pattern in ["src/*.rs", "blood/*.blood", "Cargo.*", "comparison/full.py", "comparison/measure.c"]:
+        for path in sorted(ROOT.glob(pattern)):
+            source.update(str(path.relative_to(ROOT)).encode())
+            source.update(hashlib.sha256(path.read_bytes()).digest())
+    versions = {}
+    for language, tool in [("rust", "rustc"), ("blood", "blood"), ("cc", os.getenv("BLOOD_CC") or "clang")]:
+        versions[language] = subprocess.check_output([tool, "--version"], timeout=10, text=True).splitlines()[0]
+    result = {"source_sha256": source.hexdigest(), "toolchain": versions,
+              "binary_sha256": {name: hashlib.sha256(exe.read_bytes()).hexdigest() for name, exe in BINS.items()},
+              "warmups": 2, "pairs": 32, "bytes": {name: exe.stat().st_size for name, exe in BINS.items()},
               "step_units": ["command", "nanoseconds", "peak_kib"], "runs": {}, "summary": {}}
     print("Executable bytes", result["bytes"])
     for scenario, size, cases in [("lifecycle", 0, FLOW), ("review", 0, REVIEW), ("history2000", 2000, SCALE)]:

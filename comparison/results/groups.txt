@@ -1,0 +1,24 @@
+Inputs SHA256 40d578f197de06dfb3f9220dbf7537a241e486389140c51fc2b17195ab908481 1 warmup + opens check, 5 timed runs, 1 lock probe
+rustc 1.98.1 (48a229cea 2026-09-01)
+blood 0.0.26 (#9278c48e, store vintage #33f2e756)
+Ubuntu clang version 20.1.2 (0ubuntu1~24.04.3)
+center-blood 1243528 533dbbe338b7ea17095827ed1144a810928fbb7d3fcb2400b2d69eefdf3e5cfa
+center 2073568 dae4aa09be770e73644342e10fc959b118599f4951cc395fa14c01d0f0e57104
+center-blood 40 0 median ms 1.63 peak KiB 3164 opens 40 lock wait ms 0.55 writer + reader ms 7.89
+center-blood 40 20 median ms 1.61 peak KiB 3180 opens 40 lock wait ms 0.68 writer + reader ms 7.46
+center-blood 40 40 median ms 1.54 peak KiB 3308 opens 40 lock wait ms 0.69 writer + reader ms 8.75
+center-blood 120 0 median ms 2.89 peak KiB 3500 opens 120 lock wait ms 2.75 writer + reader ms 8.81
+center-blood 120 60 median ms 3.05 peak KiB 3692 opens 120 lock wait ms 1.85 writer + reader ms 10.45
+center-blood 120 120 median ms 4.15 peak KiB 3884 opens 120 lock wait ms 2.27 writer + reader ms 12.0
+center-blood 500 0 median ms 8.5 peak KiB 5740 opens 500 lock wait ms 9.4 writer + reader ms 17.09
+center-blood 500 250 median ms 9.58 peak KiB 6380 opens 500 lock wait ms 8.2 writer + reader ms 23.88
+center-blood 500 500 median ms 10.76 peak KiB 6956 opens 500 lock wait ms 9.93 writer + reader ms 30.65
+center 40 0 median ms 2.48 peak KiB 4104 opens 40 lock wait ms 1.78 writer + reader ms 7.86
+center 40 20 median ms 3.27 peak KiB 4100 opens 40 lock wait ms 2.27 writer + reader ms 9.42
+center 40 40 median ms 2.84 peak KiB 4168 opens 40 lock wait ms 1.53 writer + reader ms 9.71
+center 120 0 median ms 6.01 peak KiB 5940 opens 120 lock wait ms 4.01 writer + reader ms 13.26
+center 120 60 median ms 6.77 peak KiB 5896 opens 120 lock wait ms 4.61 writer + reader ms 13.08
+center 120 120 median ms 6.09 peak KiB 6024 opens 120 lock wait ms 7.11 writer + reader ms 17.92
+center 500 0 median ms 25.4 peak KiB 14260 opens 500 lock wait ms 25.95 writer + reader ms 33.78
+center 500 250 median ms 25.18 peak KiB 14344 opens 500 lock wait ms 22.24 writer + reader ms 37.97
+center 500 500 median ms 25.72 peak KiB 14776 opens 500 lock wait ms 26.93 writer + reader ms 42.89
