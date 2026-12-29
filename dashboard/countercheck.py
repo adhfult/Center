@@ -154,13 +154,28 @@ def quantities(words, topics, price):
         yield (unit, bool(_TOTAL.search(words))), Decimal(match["num"])
 
 
+# Avoid comparing a separately labeled deposit to a recurring charge.
+# Unqualified prices still compete with the requested amount.
+_DEPOSIT = re.compile(r"\b(?:deposit|down payment)s?\b", re.I)
+_CHARGE = re.compile(r"\b(?:fee|fare|rate|rent|charge)s?\b", re.I)
+
+
+def separate_charge(label, words):
+    if _TOTAL.search(label):
+        return False
+    def kind(text):
+        return bool(_DEPOSIT.search(text)), bool(_CHARGE.search(text))
+    a, b = kind(label), kind(words)
+    return a != b and sum(a) == sum(b) == 1
+
+
 def inspect(proposal, label):
     topics = terms(label)
     price = bool(re.search(r"\b(?:cost|price|fee|rate|budget|charge|payment)\b", label, re.I))
     seen = {}
     for clause in re.finditer(r"[^.!?;\n]+(?:\.\d+[^.!?;\n]*)*", proposal):
         words = clause.group()
-        if wrong_role(label, words) or rival_subject(label, words):
+        if wrong_role(label, words) or rival_subject(label, words) or separate_charge(label, words):
             continue
         for unit, value in quantities(words, topics, price):
             bounds = (clause.start(), clause.end())

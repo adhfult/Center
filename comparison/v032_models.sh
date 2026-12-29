@@ -9,13 +9,18 @@ mkdir -p "$out"
 if [[ ${1:-} == --batch || ${1:-} == --replay ]]; then
   engine=$2 version=$3 first=$4
   [[ $engine == blood || $engine == rust ]]
-  [[ $version == v031 || $version == v032 ]]
+  [[ $version == v031 || $version == v032 || $version == followup ]]
   [[ $first =~ ^[0369]$ ]]
   threads=4
+  if [[ $version == followup ]]; then threads=1; fi
   log=$out/$version-$engine-$first
   if [[ $1 == --replay ]]; then
     log=$out/pressure-$engine
     threads=2
+    if [[ $version == followup ]]; then
+      log=$out/single-$engine
+      threads=1
+    fi
   fi
   [[ ! -e $log.jsonl ]]
   timeout --kill-after=5s 420 "$LLAMA_SERVER" --model "$REVIEW_GGUF" --host 127.0.0.1 --port 18584 \
@@ -47,8 +52,8 @@ while os.getppid() == int(sys.argv[1]):
     done
     end=6
     if [[ $engine == rust ]]; then end=5; fi
-    timeout --kill-after=5s 300 python3 -B dashboard/review_holdout.py "$engine" --alias center-review \
-      --port 18584 --send-synthetic --first 4 --end "$end" >"$log.jsonl"
+    timeout --kill-after=5s 300 python3 -B comparison/v032_review.py "$engine" "$version" 0 \
+      --port 18584 --send-synthetic --pressure >"$log.jsonl"
     [[ $(wc -l < "$log.jsonl") == $((end-4)) ]]
     for job in "${workers[@]}"; do kill -0 "$job"; done
     echo "$log completed"
@@ -70,6 +75,17 @@ if [[ -e "$out/inference.sha256" ]]; then
   sha256sum "$LLAMA_SERVER" "$REVIEW_GGUF" | cut -d' ' -f1 | cmp - "$out/inference.sha256"
 else
   sha256sum "$LLAMA_SERVER" "$REVIEW_GGUF" | cut -d' ' -f1 > "$out/inference.sha256"
+fi
+if [[ ${1:-} == --followup ]]; then
+  for engine in blood rust; do
+    timeout --kill-after=5s 430 taskset -c 0,2,4,6 bash comparison/v032_models.sh --replay "$engine" followup 0
+  done
+  for first in 0 3 6 9; do
+    for engine in blood rust; do
+      timeout --kill-after=5s 430 taskset -c 0,2,4,6 bash comparison/v032_models.sh --batch "$engine" followup "$first"
+    done
+  done
+  exit 0
 fi
 if [[ ${1:-} == --pressure ]]; then
   for engine in blood rust; do

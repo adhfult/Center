@@ -34,6 +34,17 @@ class Trial(unittest.TestCase):
             with self.assertRaises(ValueError):
                 report.paired("blood", self.before, [dict(self.after[0], **change), *self.after[1:]])
 
+    def test_known_review_cannot_replace_first_attempt(self):
+        known = [dict(row, pins=trial.V032_RELEASE) for row in self.after]
+        with self.assertRaises(ValueError):
+            report.paired("blood", self.before, known)
+        with self.assertRaises(ValueError):
+            report.paired("blood", self.before, self.after, known=True)
+        followup = report.paired("blood", self.before, known, known=True)
+        self.assertTrue(followup["known_cases"])
+        self.assertEqual(followup["threads"], [4, 1])
+        self.assertEqual(self.compare()["threads"], [4, 4])
+
     def test_no_trading_one_supported_answer_for_another(self):
         self.before[0]["answers"][0] = "unclear"
         self.after[1]["answers"][0] = "unclear"

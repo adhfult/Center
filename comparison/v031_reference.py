@@ -10,8 +10,10 @@ import review_holdout as trial
 import server
 
 
-def load_reference(initial=False, release=False):
-    if release:
+def load_reference(initial=False, release=False, first032=False):
+    if first032:
+        root, pins = ROOT / "target/baseline-v032-first", trial.V032
+    elif release:
         root, pins = ROOT / "target/baseline-v031-release", trial.V031_RELEASE
     else:
         root = ROOT / ("target/baseline-v031" if initial else "target/baseline-v03")

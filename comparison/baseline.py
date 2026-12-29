@@ -27,6 +27,16 @@ def main():
                      "reviews.py", "advisor.py", "countercheck.py"):
             shutil.copyfile(dashboard / file, stage / file)
         (stage / "node_modules").symlink_to(dashboard / "node_modules", target_is_directory=True)
+        import sys
+        sys.path.insert(0, str(dashboard))
+        import review_holdout
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
+                        ROOT / "comparison/v032-first.patch"], cwd=stage, check=True, timeout=12)
+        first = TARGET / "baseline-v032-first"
+        first.mkdir(exist_ok=True)
+        for name in review_holdout.MODULES:
+            review_holdout.pinned(stage / name, review_holdout.V032)
+            shutil.copyfile(stage / name, first / name)
         # Recover the shipped 0.3.1 bundle before applying its older patches.
         subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
                         ROOT / "comparison/v031-baseline.patch"], cwd=stage, check=True, timeout=12)
@@ -69,9 +79,6 @@ def main():
             "countercheck.py": v03["release_pins"]["countercheck.py"],
         }
         # Preserve the exact first blind trial before any known-case corrections.
-        import sys
-        sys.path.insert(0, str(dashboard))
-        import review_holdout
         subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
                         ROOT / "comparison/v031-first.patch"], cwd=stage, check=True, timeout=12)
         original = TARGET / "baseline-v031"

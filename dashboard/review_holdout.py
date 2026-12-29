@@ -52,6 +52,8 @@ V032 = {
 }
 MODULES = ("advisor.py", "countercheck.py", "reviews.py")
 V032_REFERENCE = {**V032, **{k: V031_RELEASE[k] for k in MODULES}}
+V032_RELEASE = {**V032, **{'advisor.py': 'ba7fff60a32a2628033b1aded47d307bdffa2ae419211af85911307939b2b8c8', 'countercheck.py': 'b9a975a8cfecd70467973740263ba6674fe518697660fb78d343a2b1f2d7bb33'}}
+V032_RELEASE_KNOWN = {**V031_RELEASE, **{k: V032_RELEASE[k] for k in MODULES}}
 V032_KNOWN = {**V031_RELEASE, **{k: V032[k] for k in MODULES}}
 IDS = ["task.1", "task.2", "skill.1.1"]
 
@@ -63,15 +65,19 @@ def pinned(path, pins=PINS):
     return data
 
 
-def collect(engine, alias, port, first, end, reference=False, initial=False, fresh=False):
-    if fresh:
-        pins = V032_REFERENCE if reference else V032
+def collect(engine, alias, port, first, end, reference=False, initial=False, fresh=False,
+            first032=False):
+    if first032:
+        pins = V032 if fresh else V032_KNOWN
+        root = HERE.parent / "target/baseline-v032-first"
+    elif fresh:
+        pins = V032_REFERENCE if reference else V032_RELEASE
         root = HERE.parent / "target/baseline-v031-release" if reference else HERE
     elif reference or initial:
         pins = V031_REFERENCE if reference else V031
         root = HERE.parent / ("target/baseline-v03" if reference else "target/baseline-v031")
     else:
-        pins, root = V032_KNOWN, HERE
+        pins, root = V032_RELEASE_KNOWN, HERE
     if Path(advisor.__file__).resolve() != root / "advisor.py":
         raise ValueError("Use the registered reviewer for this trial.")
     for name in MODULES:
@@ -113,7 +119,7 @@ def collect(engine, alias, port, first, end, reference=False, initial=False, fre
 def probe(engine, alias, port):
     """Known regression only. Require two independently located passages or report no finding."""
     for name in ("advisor.py", "countercheck.py"):
-        pinned(HERE / name, V032)
+        pinned(HERE / name, V032_RELEASE)
     proposal, one, two, three = json.loads(pinned(ROOT / "fresh_cases.json", FRESH))[1]
     spec, pack = [json.loads((HERE.parent / f"examples/{name}.json").read_bytes())
                   for name in ("task", "skill")]
@@ -137,12 +143,12 @@ def probe(engine, alias, port):
 
 
 def score(rows):
-    fresh = rows and isinstance(rows[0], dict) and rows[0].get("pins") in (V032, V032_REFERENCE)
+    fresh = rows and isinstance(rows[0], dict) and rows[0].get("pins") in (V032, V032_REFERENCE, V032_RELEASE)
     if fresh:
         pins = rows[0]["pins"]
         key = json.loads(pinned(ROOT / "v032_labels.json", pins))
         pinned(ROOT / "v032_cases.json", pins)
-    elif rows and isinstance(rows[0], dict) and rows[0].get("pins") in (V031, V031_REFERENCE, V031_RELEASE, V032_KNOWN):
+    elif rows and isinstance(rows[0], dict) and rows[0].get("pins") in (V031, V031_REFERENCE, V031_RELEASE, V032_KNOWN, V032_RELEASE_KNOWN):
         pins = rows[0]["pins"]
         key = json.loads(pinned(ROOT / "v031_labels.json", pins))
         pinned(ROOT / "v031_cases.json", pins)

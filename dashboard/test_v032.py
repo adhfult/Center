@@ -110,6 +110,24 @@ class CompactReview(unittest.TestCase):
             answer = advisor.compact_review({"k":f"{len(q['proposal'])} addressed"}, q)
             self.assertNotEqual(answer["ratings"]["k"], "addressed", label)
 
+    def test_guard_rejects_wrong_cost_basis_and_uncertainty(self):
+        for label, proposal, expected in (
+            ("Specify the monthly fee", "A deposit of $32 is required. The monthly fee is $8.", "addressed"),
+            ("Give the deposit", "A deposit of $32 is required. The deposit is $8.", "unclear"),
+            ("Specify the monthly fee", "A deposit of $32 is required.", "missing"),
+            ("Give the delivery date", "The delivery may arrive next week.", "unclear"),
+            ("Give the exact delivery date", "Delivery date is May 8, 2029.", "addressed"),
+            ("Name the equipment manufacturer", "The equipment supplier is Val.", "missing"),
+            ("Confirm the pump uses steam", "The pump could use steam.", "unclear"),
+        ):
+            q = self.question(label, proposal)
+            answer = advisor.compact_review({"k":f"{len(q['proposal'])} addressed"}, q)
+            self.assertEqual(answer["ratings"]["k"], expected, proposal)
+        q = self.question("Give the service length", "The service length is estimated at 4 days.")
+        self.assertEqual(advisor.compact_review({"k":"0 missing"}, q)["ratings"]["k"], "unclear")
+        self.assertEqual(advisor.compact_review({"k":"0 missing"},
+                         self.question("Service length", "Flight length may vary."))["ratings"]["k"], "missing")
+
     def test_no_competing_claim_from_other_subject(self):
         text = "The north office opens at 09:00. The south office opens at 10:00."
         self.assertEqual(advisor.countercheck.inspect(text, "North office opening time")["status"], "none")
