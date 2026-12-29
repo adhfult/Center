@@ -105,8 +105,8 @@ class API(unittest.TestCase):
         routes = {**ROUTES, "local": "updated-local"}
         for backend in ("rust", "blood"):
             self.server.center = Center(self.store, backend)
-            self.send(dict(op="routes", routes=routes))
-            self.send(dict(op="savePack", pack=self.pack))
+            self.send(dict(op="routes", routes=routes, expected=self.state()["routes"]))
+            self.send(dict(op="savePack", pack=self.pack, expected=next(iter(self.state()["packs"]), None)))
             self.send(dict(op="savePack", pack={**self.pack, "name": "../escape"}), 400)
             self.send(dict(op="savePack", pack={**self.pack, "tools": []}), 409)
             self.send(dict(op="routes", routes=dict(routes, local="")), 409)
@@ -120,6 +120,61 @@ class API(unittest.TestCase):
         self.assertEqual((self.store / ".dashboard/routes.json").stat().st_mode & 0o777, 0o600)
         self.send(dict(op="new", spec=dict(self.spec, id="n", budget_cents=str(U64 + 1)),
                        skills=[self.pack]), 400)
+
+    def test_stale_edit_and_restore(self):
+        import shutil
+        original = self.state()
+        self.send(dict(op="savePack", pack=self.pack, expected=None))
+        old = self.state()["packs"][0]
+        update = dict(old, purpose="First edit")
+        self.send(dict(op="savePack", pack=update, expected=old))
+        for expected in [None, old]:
+            self.send(dict(op="savePack", pack=dict(old, purpose="Lost update"), expected=expected), 409)
+        self.send(dict(op="savePack", pack=dict(old, name="copy"), expected=None))
+        routes = dict(ROUTES, coding="Chosen model")
+        self.send(dict(op="routes", routes=routes, expected=original["routes"]))
+        self.send(dict(op="routes", routes=ROUTES, expected=original["routes"]), 409)
+        self.create()
+        self.server.center.run("envelope", "group", "90", "brief")
+        saved = self.state()
+        self.assertEqual(saved["routes"], routes)
+        self.assertIn(update, saved["packs"])
+        # A full workspace copy includes templates, routes and the shared budget.
+        with self.server.center.serial:
+            shutil.copytree(self.store, self.root / "copy")
+            self.server.center = Center(self.root / "copy", "rust")
+        restored = self.state()
+        for field in ("packs", "routes", "tasks"):
+            self.assertEqual(restored[field], saved[field])
+
+    def test_summary_privacy_and_detail(self):
+        self.create()
+        self.event("proof", "source", "notes", "Interview", "studio", "private", "PRIVATE_SENTINEL")
+        self.event("evidence", "quote", "private", "LEGACY_SENTINEL")
+        for backend in ("blood", "rust"):
+            cli = self.server.center = Center(self.store, backend)
+            with patch.object(cli, "run", wraps=cli.run) as launch:
+                view = self.state()
+                self.assertEqual(view, self.state())
+                self.assertEqual(launch.call_count, 1)
+            self.assertEqual(view["version"], 1)
+            self.assertNotIn("SENTINEL", json.dumps(view))
+            detail = self.send(dict(op="detail", id="brief", revision=2, balance="100"))
+            self.assertEqual(detail["history"][0]["action"]["args"][-1], "PRIVATE_SENTINEL")
+            self.send(dict(op="detail", id="brief", revision=1, balance="100"), 409)
+
+    def test_sibling_changes_packet_balance(self):
+        self.create()
+        self.send(dict(op="new", spec=dict(self.spec, id="other"), skills=[self.pack]))
+        cli = Center(self.store,"rust")
+        cli.run("envelope", "group", "100", "brief", "other")
+        preview = dict(op="packet", id="brief", profile="shareable", revision=0, balance="100")
+        self.send(preview)
+        cli.run("request", "other", "briefing", "coding", "draft", "write", "notes", "70", accept=(2,))
+        cli.run("approve", "other", "1", "Only this request")
+        self.send(preview,409)
+        updated = self.send(dict(preview, balance="30"))
+        self.assertIn("free 30", updated["files"]["SPEC.md"])
 
     def test_decisions(self):
         self.create()
@@ -169,9 +224,9 @@ class API(unittest.TestCase):
         self.event("proof", "quote", "1", "TEST_PRIVATE", "line 1")
         self.event("proof", "check", "task.1", "2", "quote", "unique")
         self.assertEqual(self.state()["tasks"][0]["verify"]["criteria"][0]["status"], "checked")
-        self.send(dict(op="packet", id="brief", profile="private", revision=2), 409)
+        self.send(dict(op="packet", id="brief", profile="private", revision=2, balance="25"), 409)
         for profile in ["private", "shareable"]:
-            packet = self.send(dict(op="packet", id="brief", profile=profile, since=1, revision=3))["files"]
+            packet = self.send(dict(op="packet", id="brief", profile=profile, since=1, revision=3, balance="25"))["files"]
             self.assertEqual(set(packet), set(FILES))
             self.assertEqual("TEST_PRIVATE" in "".join(packet.values()), profile == "private")
         self.send(dict(op="packet", id="brief", profile="../../etc"), 400)

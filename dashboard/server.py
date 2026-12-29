@@ -106,8 +106,20 @@ def config_lock(store, *, create=False):
         yield folder
 
 
-def save_default(store, name, item):
+def save_default(store, name, item, expected):
     with config_lock(store, create=True) as folder:
+        dest = folder / name
+        current = ROUTES if name == "routes.json" else None
+        require(not dest.is_symlink(), "Invalid settings file.", 409)
+        if dest.exists():
+            info = dest.lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_size <= 2 * MAX_BODY,
+                    "Invalid settings file.", 409)
+            current = json.loads(dest.read_bytes(), object_pairs_hook=unique)
+        if safe_cents(current) != safe_cents(expected):
+            if name == "routes.json":
+                raise Problem("Model choices changed in another window. Refresh and review the latest choices.", 409)
+            raise Problem("This skill changed in another window. Save a copy or refresh and review the latest version.", 409)
         with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as f:
             try:
                 json.dump(item, f, ensure_ascii=False)
@@ -166,13 +178,16 @@ class Center:
         if result.returncode not in accept:
             detail = result.stderr.removeprefix("center: ").strip()[:512]
             if "v2 and a non-reserved" in detail:
-                detail = "Use a v2 task and a unique operation key. Migrate legacy tasks in the CLI."
+                detail = "This task uses an older format. Upgrade a copy before editing it."
             raise Problem(detail or "Center could not process this operation. Refresh and retry.", 409)
         return result.returncode, result.stdout
 
     def query(self, *args, accept=(0,)):
         _, text = self.run(*args, accept=accept)
-        return json.loads(text)
+        try:
+            return json.loads(text, object_pairs_hook=unique)
+        except ValueError as exc:
+            raise Problem("Center returned an unreadable report. Check the installed version.", 502) from exc
 
     def fingerprint(self):
         # Atomic file replacement changes the inode. Include every sibling and
@@ -188,46 +203,40 @@ class Center:
                 "This workspace exceeds the dashboard limit. Use the CLI for larger stores.", 413)
         return files
 
-    def task_view(self, task):
-        data = self.query("inspect", task)
-        data["verify"] = self.query("verify", task, "--json")
-        # Parse only the native integer-cent header. Free cents include group limits.
-        _, costs = self.run("costs", task)
-        match = re.match(r"cap \d+c settled (\d+)c held (\d+)c pending \d+c available (\d+)c ", costs)
-        require(match, "Unexpected cost report. Check your Center version.", 502)
-        data["spent"], data["held"], data["available"] = match.groups()
-        return data
-
     def state(self):
-        # Each native read has its own lock. If an external writer slips between
-        # commands retry the projection. Mutations always have native preconditions.
-        for attempt in range(3):
+        # The CLI builds the entire projection under its native lock. Fingerprints
+        # only decide whether a cached projection can be reused between requests.
+        for _ in range(3):
             try:
                 before = self.fingerprint()
-                inbox = self.query("inbox", "--json", accept=(0, 1))
-                tasks = {}
-                same_store = self.generation == before
-                for filename in sorted(before):
-                    if filename == ".envelopes" or filename[:-5] in inbox["errors"]:
-                        continue
-                    task = identifier(filename[:-5])
-                    unchanged = same_store or (
-                        self.generation is not None and ".envelopes" not in self.generation
-                        and ".envelopes" not in before
-                        and self.generation.get(filename) == before[filename])
-                    if unchanged and task in self.cached:
-                        tasks[task] = self.cached[task]
-                    else:
-                        tasks[task] = self.task_view(task)
+                if before == self.generation:
+                    report = self.cached
+                else:
+                    report = self.query("summary", "--json", accept=(0, 1))
+                    require(isinstance(report, dict) and report.get("version") == 1
+                            and isinstance(report.get("tasks"), list)
+                            and isinstance(report.get("inbox"), dict)
+                            and report["inbox"].get("version") == 1,
+                            "This workspace needs a matching version of Center.", 502)
                 packs, routes = defaults(self.store)
                 if before != self.fingerprint():
                     continue
-                self.cached, self.generation = tasks, before
-                return dict(backend=self.backend, demo=self.demo, tasks=list(tasks.values()),
-                            inbox=inbox, packs=packs, routes=routes)
+                self.cached, self.generation = report, before
+                return dict(report, backend=self.backend, demo=self.demo, packs=packs, routes=routes)
             except (FileNotFoundError, BlockingIOError):
                 continue
         raise Problem("Workspace changed during refresh. Try again.", 409)
+
+    def snapshot(self, task, data):
+        view = next((t for t in self.state()["tasks"] if t["spec"]["id"] == task), None)
+        require(view and len(view["history"]) == unsigned(data.get("revision"))
+                and view["available"] == str(unsigned(data.get("balance"))),
+                "The task or its available budget changed. Refresh and review it again.", 409)
+        return view
+
+    def check_snapshot(self):
+        require(self.generation == self.fingerprint(),
+                "The workspace changed. Refresh to see a new preview.", 409)
 
     def intake(self, op, data):
         with tempfile.TemporaryDirectory() as tmp:
@@ -237,7 +246,7 @@ class Center:
                 path = base / "skill.json"
                 path.write_text(json.dumps(pack))
                 self.run("pack", "diff", path, path)
-                save_default(self.store, f"pack-{pack['name']}.json", pack)
+                save_default(self.store, f"pack-{pack['name']}.json", pack, data.get("expected"))
                 return {}
             if op == "routes":
                 routes = data.get("routes")
@@ -266,7 +275,7 @@ class Center:
                 self.run("new", task, *paths)
             else:
                 self.run("validate", task, *paths)
-                save_default(self.store, "routes.json", routes)
+                save_default(self.store, "routes.json", routes, data.get("expected"))
             return {}
 
     def dispatch(self, data):
@@ -277,6 +286,11 @@ class Center:
         if op in ("new", "savePack", "routes"):
             return self.intake(op, data)
         task = identifier(data.get("id"))
+        if op == "detail":
+            summary = self.snapshot(task, data)
+            detail = self.query("inspect", task)
+            self.check_snapshot()
+            return dict(summary, history=detail["history"])
         if op == "event":
             verb = data.get("verb")
             require(isinstance(verb, str) and verb in EVENTS, "Unsupported task event.")
@@ -292,11 +306,13 @@ class Center:
         if op == "packet":
             profile = data.get("profile")
             require(profile in ("shareable", "private"), "Select a handoff profile.")
+            self.snapshot(task, data)
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "packet"
                 self.run("handoff", task, path, f"--{profile}", "--since",
                          str(unsigned(data.get("since", 0))))
-                files = {name: (path / name).read_text() for name in FILES}
+                self.check_snapshot()
+                files = {name: (path / name).read_bytes().decode("utf-8") for name in FILES}
                 revision = unsigned(data.get("revision"))
                 header = f"# Handoff\n\nPurpose: operator handoff | revision #{revision} | {profile}\n"
                 require(files["SPEC.md"].startswith(header),
@@ -443,7 +459,7 @@ def main():
             center = Center(store, args.backend, args.demo)
             if args.demo:
                 seed(store, center.binary)
-                save_default(store, "routes.json", demo_routes)
+                save_default(store, "routes.json", demo_routes, ROUTES)
             server = stack.enter_context(Dashboard(center, args.port))
             mode = "disposable demo" if args.demo else "local store"
             print(f"Center at {server.origin}  ({args.backend}, {mode})", flush=True)
