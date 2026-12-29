@@ -14,7 +14,7 @@ await build({
 })
 await copyFile('src/index.html', 'public/index.html')
 const font = 'node_modules/@fontsource-variable/dm-sans/'
-await copyFile(font + 'files/dm-sans-latin-wght-normal.woff2', 'public/dm-sans.woff2')
+await copyFile(font + 'files/dm-sans-latin-standard-normal.woff2', 'public/dm-sans.woff2')
 await copyFile(font + 'LICENSE', 'public/FONT-LICENSE.txt')
 const packages = ['react', 'react-dom', 'scheduler', 'lucide-react', 'fflate']
 const notices = await Promise.all(

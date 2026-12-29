@@ -1,5 +1,5 @@
 @font-face {
-  font-family: DM;
+  font-family: 'DM Sans';
   src: url(/dm-sans.woff2) format('woff2');
   font-weight: 100 1000;
   font-display: swap;
@@ -10,7 +10,7 @@
   --soft: #f7f9fc;
   --ink: #17213a;
   --text: #34415a;
-  --muted: #606e86;
+  --muted: #59667d;
   --subtle: #a4b0c6;
   --border: #e0e5ee;
   --line: #e9edf4;
@@ -34,14 +34,19 @@
   --pad: clamp(24px, 2.65vw, 48px);
   --gap: 20px;
   --round: 14px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
   font:
-    14px/1.5 DM,
+    14px/1.5 'DM Sans',
     system-ui,
     sans-serif;
-  letter-spacing: -0.01em;
+  font-optical-sizing: auto;
+  font-kerning: normal;
+  font-synthesis: none;
+  -webkit-text-size-adjust: 100%;
   color: var(--ink);
   background: var(--canvas);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
@@ -102,14 +107,20 @@ summary {
   cursor: pointer;
   touch-action: manipulation;
 }
+:root,
+.topbar,
+.panel,
 button,
-a {
+a,
+input,
+select,
+textarea,
+.choices label {
   transition:
-    background 0.16s,
-    color 0.16s,
-    border-color 0.16s,
-    box-shadow 0.16s,
-    transform 0.16s;
+    background-color 140ms var(--ease),
+    color 140ms var(--ease),
+    border-color 140ms var(--ease),
+    box-shadow 140ms var(--ease);
 }
 button,
 select {
@@ -117,7 +128,7 @@ select {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
-  font-weight: 550;
+  font-weight: 560;
   min-height: 38px;
   padding: 0 14px;
 }
@@ -135,7 +146,7 @@ select:hover {
   border-color: var(--subtle);
 }
 button:active:not(:disabled) {
-  transform: scale(0.98);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent);
 }
 button:disabled {
   cursor: default;
@@ -168,25 +179,25 @@ b {
 }
 strong,
 b {
-  font-weight: 640;
+  font-weight: 620;
 }
 h1 {
   font-size: 30px;
   line-height: 1.22;
-  letter-spacing: -0.045em;
-  font-weight: 720;
+  letter-spacing: -0.03em;
+  font-weight: 700;
 }
 h2 {
-  font-size: 17px;
-  letter-spacing: -0.03em;
+  font-size: 18px;
+  letter-spacing: -0.02em;
   line-height: 1.35;
-  font-weight: 680;
+  font-weight: 650;
 }
 h3 {
   font-size: 16px;
   line-height: 1.35;
   letter-spacing: -0.025em;
-  font-weight: 660;
+  font-weight: 640;
 }
 small,
 .muted {
@@ -196,12 +207,14 @@ small,
 }
 p {
   color: var(--text);
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 code,
 pre,
 kbd {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-variant-ligatures: none;
   font-size: 12px;
 }
 code {
@@ -374,7 +387,6 @@ button.primary svg {
 }
 .end {
   text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 .end b {
   font-size: 13px;
@@ -393,8 +405,11 @@ aside {
   z-index: 4;
   overflow: auto;
   transition:
-    width 0.18s,
-    transform 0.2s;
+    background-color 140ms var(--ease),
+    color 140ms var(--ease),
+    width 180ms var(--ease),
+    transform 180ms var(--ease),
+    visibility 180ms;
 }
 .brandarea {
   height: 72px;
@@ -404,8 +419,8 @@ aside {
 }
 .brand {
   font-size: 24px;
-  font-weight: 760;
-  letter-spacing: -0.05em;
+  font-weight: 720;
+  letter-spacing: -0.035em;
   gap: 10px;
 }
 nav {
@@ -414,9 +429,9 @@ nav {
 nav small {
   display: block;
   margin: 26px 14px 11px;
-  font-size: 11px;
-  font-weight: 690;
-  letter-spacing: 0.09em;
+  font-size: 12px;
+  font-weight: 660;
+  letter-spacing: 0.075em;
   text-transform: uppercase;
   color: var(--muted);
 }
@@ -429,9 +444,9 @@ nav a,
   align-items: center;
   gap: 13px;
   color: var(--muted);
-  font-weight: 550;
+  font-weight: 560;
   text-decoration: none;
-  min-height: 43px;
+  min-height: 44px;
   margin: 4px 0;
   border-radius: 9px;
   padding: 0 14px;
@@ -451,7 +466,7 @@ nav a:hover {
 nav a[aria-current] {
   background: var(--bluebg);
   color: var(--action);
-  font-weight: 670;
+  font-weight: 650;
 }
 nav a[aria-current] svg {
   stroke-width: 2.2;
@@ -512,7 +527,7 @@ nav a b {
 }
 .workspace {
   margin-left: var(--side);
-  transition: margin 0.18s;
+  transition: margin-left 180ms var(--ease);
 }
 .topbar {
   background: var(--surface);
@@ -565,7 +580,7 @@ nav a b {
   margin-left: auto;
   padding: 0 4px;
   font:
-    500 11px DM,
+    500 12px 'DM Sans',
     system-ui;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -591,7 +606,7 @@ nav a b {
   height: 34px;
   border-radius: 50%;
   font-size: 12px;
-  font-weight: 720;
+  font-weight: 700;
 }
 main {
   max-width: 1540px;
@@ -600,7 +615,7 @@ main {
   display: flex;
   flex-direction: column;
   gap: var(--gap);
-  animation: rise 0.2s ease;
+  animation: reveal 140ms var(--ease);
 }
 .heading {
   margin-bottom: 4px;
@@ -619,7 +634,7 @@ main {
   overflow: hidden;
 }
 .panelHead {
-  padding: 19px 22px 16px;
+  padding: 20px 24px 16px;
   min-height: 62px;
 }
 .metrics {
@@ -628,7 +643,7 @@ main {
   gap: var(--gap);
 }
 .metric {
-  padding: 18px 20px;
+  padding: 20px;
   display: flex;
   align-items: flex-start;
   flex-direction: column;
@@ -636,26 +651,26 @@ main {
   position: relative;
   white-space: normal;
   justify-content: center;
-  isolation: isolate;
 }
 button.metric:hover,
 button.kanban:hover {
   background: var(--surface);
   border-color: color-mix(in srgb, var(--blue) 48%, var(--border));
   box-shadow: 0 5px 16px #2138730d;
-  transform: translateY(-2px);
 }
 .metriclabel {
   color: var(--muted);
   font-size: 14px;
   font-weight: 560;
+  line-height: 1.3;
+  text-align: left;
 }
 .metricnum {
-  font-size: 29px;
-  letter-spacing: -0.04em;
-  font-weight: 690;
+  font-size: 30px;
+  letter-spacing: -0.025em;
+  font-weight: 660;
   line-height: 1.28;
-  margin: 10px 0 2px;
+  margin: 12px 0 4px;
   color: var(--ink);
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -664,12 +679,25 @@ button.kanban:hover {
   font-size: 12px;
   text-align: left;
 }
-.spark {
-  position: absolute;
-  right: 17px;
-  bottom: 24px;
-  width: min(34%, 100px);
-  z-index: -1;
+/* Give each sparkline its own cell so it can shrink without covering text. */
+button.metric {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-items: center;
+  align-content: center;
+  container-type: inline-size;
+}
+button.metric :is(.metriclabel, small) {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+button.metric > svg.spark {
+  grid-area: 2 / 2;
+  justify-self: end;
+  width: min(38cqi, 92px, max(0px, 100% - 8px));
+  height: auto;
+  max-height: 38px;
+  margin-top: 8px;
   overflow: visible;
 }
 .mark {
@@ -696,8 +724,8 @@ button.kanban:hover {
   color: var(--amber);
   background: var(--orangebg);
 }
-.mark.orange {
-  color: #c77703;
+:root[data-theme='light'] .mark.orange {
+  color: #b96b02;
 }
 .teal {
   color: var(--good);
@@ -714,6 +742,12 @@ button.kanban:hover {
 .pink {
   color: #d2588f;
   background: color-mix(in srgb, #d2588f 12%, var(--surface));
+}
+:root[data-theme='dark'] .sky {
+  color: #6ed7ff;
+}
+:root[data-theme='dark'] .pink {
+  color: #ffa4d1;
 }
 .red {
   color: var(--bad);
@@ -747,14 +781,14 @@ button.kanban:hover {
   display: flex;
   gap: 10px;
   align-items: center;
-  padding: 0 22px;
+  padding: 0 24px;
   color: var(--muted);
   font-size: 12px;
 }
 .chartCaption b {
   font-size: 24px;
-  letter-spacing: -0.04em;
-  font-weight: 670;
+  letter-spacing: -0.025em;
+  font-weight: 650;
 }
 .plotwrap {
   margin: 17px 38px 43px 65px;
@@ -762,6 +796,7 @@ button.kanban:hover {
   flex: 1;
 }
 .plot {
+  container-type: inline-size;
   flex: 1;
   position: relative;
   min-height: 160px;
@@ -779,7 +814,7 @@ button.kanban:hover {
 .xlabel {
   position: absolute;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   pointer-events: none;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -796,6 +831,17 @@ button.kanban:hover {
 .xlabel {
   top: calc(100% + 12px);
   transform: translateX(-50%);
+}
+/* Thin the date labels on narrow plots, keeping both endpoints. */
+@container (max-width: 315px) {
+  .tick0:nth-last-child(7) ~ .xlabel:nth-last-child(even) {
+    display: none;
+  }
+}
+@container (max-width: 284px) {
+  .tick0:nth-last-child(6) ~ :is(.tick1, .tick3, .tick4) {
+    display: none;
+  }
 }
 .plotpoint,
 .tooltip,
@@ -849,7 +895,6 @@ button.kanban:hover {
 .ring svg {
   width: 100%;
   height: 100%;
-  transform: rotate(-0.1deg);
 }
 .ring > div {
   position: absolute;
@@ -860,9 +905,9 @@ button.kanban:hover {
   flex-direction: column;
 }
 .ring strong {
-  font-size: 32px;
-  font-weight: 690;
-  letter-spacing: -0.045em;
+  font-size: 30px;
+  font-weight: 660;
+  letter-spacing: -0.03em;
   line-height: 1.15;
 }
 .ring span {
@@ -889,7 +934,7 @@ button.kanban:hover {
 }
 .legend b {
   margin-left: auto;
-  font-weight: 670;
+  font-weight: 650;
 }
 .counter {
   display: inline-block;
@@ -910,7 +955,7 @@ button.kanban:hover {
 .queueitem,
 .reviewlist {
   width: 100%;
-  padding: 13px 22px;
+  padding: 14px 24px;
   display: grid;
   gap: 14px;
   align-items: center;
@@ -937,7 +982,6 @@ button.kanban:hover {
 }
 .rowcost {
   text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 .status,
 .tag {
@@ -979,22 +1023,22 @@ button.kanban:hover {
   color: var(--muted);
   border-top: 1px solid var(--line);
   border-radius: 0;
-  padding: 15px 22px;
+  padding: 16px 24px;
 }
 .settle svg:last-child {
   margin-left: auto;
 }
 
-button.metric > svg.spark {
-  width: min(34%, 100px);
-  height: auto;
-  bottom: 23px;
-}
-.metricnum:where(:not(:empty)) {
+.metricnum,
+.chartCaption b,
+.facts b,
+td,
+.rowcost,
+.end {
   font-variant-numeric: tabular-nums;
 }
 .metricnum.long {
-  font-size: 20px;
+  font-size: 18px;
 }
 button.metric .metricnum.long ~ .spark {
   display: none;
@@ -1078,7 +1122,7 @@ select:hover {
   width: min(100%, 330px);
 }
 .inset {
-  margin: 0 22px 20px;
+  margin: 0 24px 20px;
 }
 .task-select {
   max-width: min(490px, 100%);
@@ -1143,17 +1187,17 @@ select:hover {
 }
 .kanban > strong {
   line-height: 1.4;
-  font-size: 15px;
+  font-size: 16px;
 }
 .kanban .person {
   color: var(--muted);
   font-size: 13px;
 }
 .kanban code {
-  font-size: 11px;
+  font-size: 12px;
 }
 .kanban .status {
-  font-size: 11px;
+  font-size: 12px;
   padding: 4px 7px;
 }
 .kanban .between {
@@ -1240,7 +1284,7 @@ progress::-moz-progress-bar {
 .entry,
 .checkrow,
 .logitem {
-  padding: 18px 22px;
+  padding: 20px 24px;
   border-top: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
@@ -1281,7 +1325,7 @@ progress::-moz-progress-bar {
   min-height: 340px;
 }
 .skillbars {
-  padding: 0 22px 18px;
+  padding: 0 24px 20px;
   display: grid;
   gap: 14px;
 }
@@ -1371,7 +1415,7 @@ td:last-child {
   padding: 10px 12px 10px 18px;
   gap: 12px;
   border-radius: 12px;
-  animation: rise 0.22s;
+  animation: rise 180ms var(--ease);
   box-shadow: 0 12px 30px #10152d21;
 }
 .toast button {
@@ -1389,7 +1433,8 @@ dialog {
   color: var(--ink);
   background: var(--surface);
   box-shadow: 0 24px 90px #060d232b;
-  animation: rise 0.16s ease;
+  animation: rise 160ms var(--ease);
+  scroll-padding-block: 76px;
   overscroll-behavior: contain;
 }
 dialog.wide {
@@ -1398,6 +1443,7 @@ dialog.wide {
 dialog::backdrop {
   background: #0b15385c;
   backdrop-filter: blur(3px);
+  animation: reveal 140ms var(--ease);
 }
 .dialogframe > header,
 dialog footer {
@@ -1415,7 +1461,7 @@ dialog footer {
   border-bottom: 1px solid var(--line);
 }
 .dialogframe > header h2 {
-  font-size: 19px;
+  font-size: 18px;
 }
 dialog footer {
   bottom: 0;
@@ -1430,7 +1476,7 @@ dialog footer {
   overflow-wrap: anywhere;
 }
 .dialogbody h2 {
-  font-size: 21px;
+  font-size: 24px;
 }
 .dialogbody .line {
   align-items: flex-start;
@@ -1481,7 +1527,7 @@ dialog footer {
   border-radius: 10px;
 }
 .facts b {
-  font-size: 15px;
+  font-size: 16px;
 }
 .decision {
   padding: 16px;
@@ -1615,10 +1661,15 @@ details p {
     background-position: -200% 0;
   }
 }
+@keyframes reveal {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes rise {
   from {
     opacity: 0.3;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
 }
 @keyframes spin {
@@ -1655,6 +1706,9 @@ details p {
   .evidenceGrid {
     grid-template-columns: minmax(0, 1.65fr) minmax(310px, 1fr);
   }
+  .chartCaption {
+    padding-inline: 16px;
+  }
   .ringContent {
     padding-inline: 16px;
     gap: 13px;
@@ -1683,6 +1737,10 @@ details p {
   }
 }
 @media (min-width: 961px) {
+  /* Keep desktop controls in place when a dialog locks page scrolling. */
+  :root {
+    scrollbar-gutter: stable;
+  }
   .compactNav {
     --side: 76px;
   }
@@ -1728,11 +1786,6 @@ details p {
   .metric .mark {
     width: 27px;
     height: 27px;
-  }
-  button.metric > svg.spark {
-    right: 10px;
-    bottom: 31px;
-    width: 27%;
   }
   .metricnum {
     font-size: 24px;
@@ -1785,6 +1838,7 @@ details p {
     inset: 0;
     z-index: 3;
     background: #0b153870;
+    animation: reveal 140ms var(--ease);
   }
   body:has(.menuOpen) {
     overflow: hidden;
@@ -1801,10 +1855,6 @@ details p {
   .topbar {
     height: 60px;
   }
-  .taskrow strong,
-  .queueitem strong {
-    font-size: 13px;
-  }
 }
 @media (max-width: 800px) {
   :root {
@@ -1817,11 +1867,6 @@ details p {
   }
   .metric {
     padding: 14px 17px;
-  }
-  button.metric > svg.spark {
-    width: 31%;
-    right: 16px;
-    bottom: 24px;
   }
   .mainGrid,
   .evidenceGrid {
@@ -1855,7 +1900,7 @@ details p {
     display: none;
   }
   .panelHead {
-    padding: 16px 18px;
+    padding: 16px;
   }
   .spend {
     min-height: 286px;
@@ -1864,6 +1909,12 @@ details p {
     padding: 17px;
     grid-template-columns: 34px minmax(0, 1fr) auto auto;
   }
+  .reviewlist .truncate strong,
+  .taskrow .truncate strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+  }
   .reviewlist > small {
     display: none;
   }
@@ -1871,13 +1922,17 @@ details p {
     padding-top: 22px;
   }
   h1 {
-    font-size: 26px;
+    font-size: 24px;
   }
 }
 @media (max-width: 580px) {
   :root {
-    --pad: 15px;
+    --pad: 16px;
     --gap: 12px;
+  }
+  .topbar :is(.icon, .find) {
+    width: 40px;
+    height: 40px;
   }
   .topbar {
     gap: 4px;
@@ -1890,14 +1945,14 @@ details p {
     display: none;
   }
   .location {
-    font-size: 15px;
+    font-size: 16px;
     margin-left: 4px;
   }
   .avatar {
     margin-left: 4px;
     width: 31px;
     height: 31px;
-    font-size: 11px;
+    font-size: 12px;
   }
   .heading {
     align-items: flex-start;
@@ -1914,22 +1969,22 @@ details p {
     font-size: 16px;
   }
   .heading .actions {
-    gap: 7px;
+    gap: 8px;
     flex-wrap: nowrap;
   }
   .heading button {
-    min-height: 35px;
+    min-height: 40px;
     font-size: 13px;
     padding: 0 10px;
     gap: 6px;
   }
   .metric {
-    padding: 13px;
-    min-height: 114px;
+    padding: 12px;
+    min-height: 120px;
   }
   .metric .mark {
-    width: 25px;
-    height: 25px;
+    width: 24px;
+    height: 24px;
     border-radius: 7px;
   }
   .metric .mark svg {
@@ -1938,17 +1993,7 @@ details p {
   }
   .metriclabel {
     font-size: 12px;
-  }
-  .metricnum {
-    font-size: 23px;
-  }
-  .metric small {
-    font-size: 11px;
-  }
-  button.metric > svg.spark {
-    width: 28%;
-    bottom: 33px;
-    right: 9px;
+    gap: 4px;
   }
   .ringContent {
     gap: 18px;
@@ -1957,23 +2002,13 @@ details p {
     font-size: 12px;
   }
   .plotwrap {
-    margin: 13px 27px 38px 47px;
-  }
-  .gridline,
-  .xlabel {
-    font-size: 10px;
+    margin: 16px 32px 40px 48px;
   }
   .gridline span {
     right: calc(100% + 7px);
   }
-  .xlabel:nth-last-child(7) ~ .xlabel:nth-last-child(even) {
-    display: none;
-  }
   .chartCaption {
-    padding-inline: 17px;
-  }
-  .chartCaption b {
-    font-size: 22px;
+    padding-inline: 16px;
   }
   .taskrow {
     padding: 13px 15px;
@@ -1984,9 +2019,6 @@ details p {
   }
   .taskrow .person {
     gap: 8px;
-  }
-  .status {
-    font-size: 11px;
   }
   .packs,
   .board {
@@ -2030,11 +2062,13 @@ details p {
     width: 100%;
   }
   .packet .tabs {
-    gap: 12px;
-    padding: 0 13px;
+    gap: 8px;
+    padding: 0 8px;
+    justify-content: space-between;
   }
   .packet .tabs button {
-    font-size: 11px;
+    padding-inline: 0;
+    font-size: 12px;
   }
   .packet pre {
     font-size: 12px;
@@ -2043,6 +2077,9 @@ details p {
   .dialogframe > header,
   dialog footer {
     padding: 12px 16px;
+  }
+  .dialogbody h2 {
+    font-size: 18px;
   }
   .dialogbody {
     padding: 16px;
@@ -2088,17 +2125,12 @@ details p {
   }
 }
 @media (max-width: 395px) {
-  .metriclabel {
-    font-size: 11.5px;
+  .topbar {
+    gap: 0;
+    padding-inline: 12px;
   }
   .metric {
-    padding: 11px 9px;
-  }
-  .metric:last-child .spark {
-    display: none;
-  }
-  .heading p {
-    font-size: 11px;
+    padding: 12px 8px;
   }
   .heading .refresh {
     display: none;
@@ -2116,10 +2148,24 @@ details p {
     gap: 10px;
   }
 }
+@media (max-width: 349px) {
+  /* Allow the approvals label and budget caption to wrap on separate rows. */
+  button.metric:nth-child(n + 3) {
+    grid-template-rows: minmax(32px, auto) auto minmax(36px, auto);
+  }
+  button.metric small {
+    align-self: start;
+  }
+  .spend .panelHead {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  dialog::backdrop {
     transition: none !important;
     animation: none !important;
     scroll-behavior: auto !important;
