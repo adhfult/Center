@@ -1,0 +1,236 @@
+nav small,
+nav small:first-child {
+  margin: 14px 14px 6px;
+}
+nav a {
+  min-height: 38px;
+  margin: 2px 0;
+}
+aside {
+  scrollbar-width: thin;
+}
+.workStack,
+.workGrid,
+.workStats,
+.workLead,
+.workNode,
+.milestone {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.workGrid,
+.workLead {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.workGrid {
+  align-items: start;
+}
+.workLead {
+  align-items: center;
+  background: linear-gradient(110deg, var(--surface) 15%, var(--bluebg));
+}
+.workStack.panel,
+.workLead {
+  padding: 22px;
+}
+.workStack h2 svg {
+  color: var(--action);
+  width: 20px;
+  margin-right: 6px;
+}
+.workLead h2 {
+  margin: 6px 0 12px;
+}
+.workStack fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.workStack .choices label {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+}
+.workStack .field,
+.workStack select,
+.workStack input,
+.workStack .actions,
+.workStack .two,
+.workStack button,
+.workStack .choices,
+.workLead button {
+  min-width: 0;
+  max-width: 100%;
+}
+.workStack select {
+  text-overflow: ellipsis;
+}
+.workStack button,
+.workLead button,
+.workStack summary {
+  height: auto;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.workStack .link {
+  justify-self: start;
+}
+.workTotals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  text-align: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.workTotals b {
+  display: block;
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.workTotals div + div {
+  border-left: 1px solid var(--border);
+}
+.workLink,
+.workLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 0;
+}
+.workLink span,
+.workLink small,
+.workLink strong {
+  display: block;
+  min-width: 0;
+}
+.workLink small {
+  margin-top: 4px;
+  color: var(--muted);
+}
+.workLink svg {
+  color: var(--action);
+}
+.workLink:hover strong,
+.workLink:hover {
+  color: var(--action);
+}
+.workStats,
+.workNode {
+  gap: 8px;
+}
+.workStats,
+.decisionPair > div,
+.excerpt {
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+.decisionPair > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  justify-items: start;
+  overflow-wrap: anywhere;
+}
+.workGroup {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.workGroup summary,
+.workNode summary {
+  cursor: pointer;
+  color: var(--action);
+  font-weight: 600;
+  padding: 8px 0;
+}
+.milestone {
+  border-left: 2px solid var(--border);
+  margin-left: 6px;
+  padding-left: 20px;
+}
+.milestone h3 {
+  position: relative;
+}
+.milestone h3::before {
+  position: absolute;
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: var(--blue);
+  border: 3px solid var(--bluebg);
+  border-radius: 50%;
+  top: 4px;
+  left: -29px;
+}
+.workNode {
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+.workNode .dependency {
+  background: var(--bluebg);
+  border-color: transparent;
+  color: var(--action);
+  font-size: 13px;
+}
+.riskText {
+  color: var(--amber);
+}
+.excerpt {
+  border-left: 3px solid var(--blue);
+}
+@media (max-width: 960px) {
+  nav a {
+    min-height: 44px;
+  }
+}
+@media (max-width: 780px) {
+  .workGrid,
+  .workLead,
+  .workStack .two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workStack.panel,
+  .workLead {
+    padding: 16px;
+  }
+  .workLine {
+    display: grid;
+  }
+  .workTotals b {
+    font-size: 24px;
+  }
+  .workStack .toolbar > .field {
+    width: 100%;
+  }
+  .workNode {
+    padding: 12px;
+  }
+  .workNode .actions {
+    display: grid;
+  }
+  .workNode button,
+  .workStack .link {
+    min-height: 36px;
+  }
+  .milestone {
+    padding-left: 14px;
+  }
+  .milestone h3::before {
+    left: -23px;
+  }
+}

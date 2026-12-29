@@ -530,6 +530,7 @@ nav a b {
   transition: margin-left 180ms var(--ease);
 }
 .topbar {
+  container: toolbar / inline-size;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   height: 68px;
@@ -539,6 +540,23 @@ nav a b {
 .topbar > .icon:first-of-type,
 .topbar .wideOnly {
   margin-left: -7px;
+}
+/* Text magnification can leave less room than the viewport breakpoint implies. */
+@container toolbar (max-width: 530px) {
+  .topbar .location :is(span, svg),
+  .topbar .vert,
+  .topbar .spacer {
+    display: none;
+  }
+  .topbar .location {
+    margin-right: auto;
+    min-width: 0;
+  }
+  .topbar .location strong {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 .vert {
   height: 20px;

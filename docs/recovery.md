@@ -8,7 +8,13 @@ Use **Workspace settings → Backups and recovery** for a complete local copy. C
 2. Select **Verify backup**. Center checks the file list and contents, then runs the native restore and replay in a disposable directory. This also checks that dashboard settings can be loaded.
 3. Copy the entire timestamped folder, including hidden files, to separate trusted storage. Preserve its exact directory name. Protect it as carefully as the active workspace. It contains plain-text records, including private evidence.
 
-Each copy includes task histories, their frozen rules and skill packs, shared budgets, an inventory, the configured model labels, saved skills and archived versions, plans, views and workflow templates. Other snapshots and previously restored workspaces are excluded. Browser theme preferences and separately exported downloads stay with the browser. A practice session loses all local copies when its server stops.
+Each copy includes task histories, their frozen rules and skill packs, shared budgets, an inventory, the configured model labels, saved skills and archived versions, plans, views, workflow templates, project facts and experiment records. Other snapshots and previously restored workspaces are excluded. Browser theme preferences and separately exported downloads stay with the browser. A practice session loses all local copies when its server stops.
+
+### What verification means
+
+Check workspace distinguishes unreadable native records, shared member mismatches and legacy groups needing migration. For a discrepancy use the native `envelope-status` report to compare expected and actual member revisions. Pause paid work until reconciled. A complete rollback that also replaces the ledger cannot be detected from local files alone.
+
+All four operations check references from plans, dependencies, templates and saved facts. Verification compares the backup with live task histories, balances, group definitions and dashboard files. The comparison can be unavailable when live files are damaged. A byte-perfect snapshot can still contain dangling references. Such a copy is labeled incomplete. Restoring it requires explicit inspection confirmation and always uses a fresh directory. A corrupt native ledger cannot be captured this way. Preserve the original separately and check a known good copy.
 
 ## Restore without overwriting
 

@@ -1,4 +1,5 @@
 // Exercise real browser controls, loopback transport and both native engines.
+import { testExperiment } from './experiment.browser.mjs'
 import { chromium } from 'playwright-core'
 import { unzipSync, strFromU8 } from 'fflate'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
@@ -14,6 +15,12 @@ const browser = await chromium.launch({
 const errors = []
 const pages = [
   'Overview',
+  'Today',
+  'Projects',
+  'Simulation',
+  'Budgets',
+  'Knowledge',
+  'Experiments',
   'Task board',
   'Approvals',
   'Skill library',
@@ -80,7 +87,7 @@ async function planningWorkflow(page, click, snap) {
   await click('Create task')
   await wait()
   const other = page.locator('.kanban').filter({ hasText: 'New launch review' })
-  await other.getByText('0 of 1 subtasks done').waitFor()
+  await other.getByText('0 of 1 subtask done').waitFor()
   await other.click()
   await page
     .getByText('Draft “draft” must have at most 79 words.')
@@ -281,13 +288,58 @@ async function exercise(backend, demo) {
       await page.keyboard.press('Escape')
       await nav('Analytics')
       await wait('$200.37')
+      await page.getByLabel('Group results by').selectOption('Model route')
+      await page.locator('.workGroup summary').first().click()
+      await page.locator('.workGroup[open] .workStats').waitFor()
+      await nav('Knowledge')
+      await click('Add fact')
+      await page.getByLabel('Project', { exact: true }).fill('International launch')
+      await page.getByLabel('Fact', { exact: true }).fill('Confirmation is required')
+      await page.getByLabel('Source', { exact: true }).fill('Review notes')
+      await page
+        .getByLabel('Supporting quote or evidence')
+        .fill('Freigabeberechtigungsanforderungen'.repeat(8))
+      await click('Save fact')
+      await click('Verify')
+      await click('Confirm verification')
+      await page.getByText('Reviewed', { exact: true }).waitFor()
+      await click('Replace')
+      await page.getByLabel('Fact', { exact: true }).fill('A second review is required')
+      await click('Save replacement')
+      await wait('Superseded')
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await page.getByLabel('Search facts').fill('second review')
+      await click('Remove')
+      await click('Confirm removal')
+      await wait('Superseded')
+      await nav('Simulation')
+      await page.getByLabel('Select task').selectOption('checkout-a11y')
+      await page.getByLabel('Task limit ($)').fill('0.01')
+      await click('Run simulation')
+      await page
+        .getByText(/Over budget/i)
+        .first()
+        .waitFor()
+      await nav('Today')
+      // Reflow at a 700 CSS pixel window with a doubled text/layout scale.
+      await page.setViewportSize({ width: 700, height: 960 })
+      await page.evaluate(() => (document.documentElement.style.zoom = '2'))
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await page.evaluate(() => (document.documentElement.style.zoom = ''))
+      await page.setViewportSize({ width: 350, height: 844 })
+      await page.locator('main .workLink').first().focus()
+      await page.keyboard.press('Enter')
+      await page.locator('dialog').waitFor()
+      await page.keyboard.press('Escape')
+      await nav('Experiments')
+      await testExperiment(page)
       await page.getByText('Evaluation lab', { exact: true }).click()
       await click('Compare results')
-      await page.getByText(/Advisory choice · candidate/).waitFor()
+      await page.getByText(/Unbound historical results/).waitFor()
       await page.getByLabel('Comparison', { exact: true }).selectOption('policy')
       await click('Compare results')
       await page
-        .getByText(/No recommendation/)
+        .getByText(/Inconclusive/)
         .first()
         .waitFor()
       await snap('lab')
@@ -613,6 +665,16 @@ async function exercise(backend, demo) {
       await click('Review selected steps')
       await click('Add 1 to plan')
       await page.locator('dialog').waitFor({ state: 'hidden' })
+      await nav('Task board')
+      await page.locator('.kanban').filter({ hasText: 'Plan unfinished' }).first().waitFor()
+      await nav('Overview')
+      await page.getByText('Plan unfinished', { exact: true }).first().waitFor()
+      await nav('Handoffs')
+      await page.getByLabel('Select task').selectOption('launch')
+      await page
+        .getByText(/1 open subtask\b/)
+        .first()
+        .waitFor()
       await page.keyboard.press('Control+k')
       await page.getByPlaceholder('Find a task, skill or page…').fill('Keep on hold')
       await click('Search history')
@@ -653,7 +715,7 @@ async function exercise(backend, demo) {
     console.log(
       backend,
       demo
-        ? 'demo, seven pages, five widths, themes, approval and settlement'
+        ? 'demo, thirteen pages, five widths, themes, approval and settlement'
         : 'empty, configuration, intake, budget, rejection, proofs, exports and outcome',
       'passed',
     )

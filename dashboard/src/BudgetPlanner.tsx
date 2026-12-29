@@ -2,12 +2,14 @@ import { useState } from 'react'
 import { api, cents, ErrorBox, Field, money, sum, useCenter } from './core'
 import { lookup } from './Planning'
 
-export function BudgetPlanner() {
-  const { data, taskName, refresh, notice } = useCenter()
+export function BudgetPlanner({ expanded = false }: { expanded?: boolean }) {
+  const { data, taskName, refresh, notice, open } = useCenter()
   const [name, setName] = useState('')
   const [limit, setLimit] = useState('')
   const [members, choose] = useState<string[]>([])
-  const [review, confirm] = useState(false)
+  const [snapshot, freeze] = useState('')
+  const review = !!snapshot
+  const [prior, remember] = useState('')
   const [error, fail] = useState('')
   const [busy, setBusy] = useState(false)
   const enrolled = new Set(data.groups.flatMap((g) => g.members))
@@ -26,28 +28,95 @@ export function BudgetPlanner() {
         throw Error('Choose one or more eligible tasks.')
       if (BigInt(cap) < spent + held)
         throw Error('The shared limit must cover existing spending and reservations.')
+      const reviewed = tasks.map((t) => ({
+        id: t.spec.id,
+        revision: t.history.length,
+        held: t.held,
+        spent: t.spent,
+        cap: t.spec.budget_cents,
+      }))
       if (!review) {
-        confirm(true)
+        freeze(JSON.stringify(reviewed))
         return
       }
       setBusy(true)
-      await api({ op: 'envelope', name, cap, members, confirm: true })
+      if (JSON.stringify(reviewed) !== snapshot)
+        throw Error('The selected tasks changed. Review their balances again.')
+      await api({ op: 'envelope', name, cap, members: reviewed, confirm: true })
       setName('')
       setLimit('')
       choose([])
-      confirm(false)
+      freeze('')
       await refresh()
+      remember('')
       notice('Shared budget created')
     } catch (e) {
       fail((e as Error).message)
-      confirm(false)
+      if (review) {
+        remember(snapshot)
+        await refresh()
+      }
+      freeze('')
     } finally {
       setBusy(false)
     }
   }
   return (
-    <details className="panel budget-detail">
+    <details open={expanded} className="panel budget-detail">
       <summary>Estimates and shared budgets</summary>
+      {expanded &&
+        data.groups.map((g) => {
+          const entries = data.tasks.filter((t) => g.members.includes(t.spec.id))
+          const used = sum(entries.map((t) => t.spent)) + sum(entries.map((t) => t.held))
+          return (
+            <section key={g.name}>
+              <h3>
+                {g.name} · {money(g.cap)} shared
+              </h3>
+              <p>
+                {data.inbox.incomplete
+                  ? 'Check workspace before proceeding'
+                  : money(BigInt(g.cap) - used) + ' uncommitted'}{' '}
+                · {g.members.join(', ')}
+              </p>
+              <details>
+                <summary>Member history and balances</summary>
+                {entries.map((t) => (
+                  <div key={t.spec.id}>
+                    <button className="link" onClick={() => open({ kind: 'task', task: t })}>
+                      {t.spec.id} · revision {t.history.length} · {money(t.spent)} spent ·{' '}
+                      {money(t.held)} held
+                    </button>
+                    {t.history.map(({ action: a, verdict }, i) => {
+                      if (
+                        a.op === 'request' ||
+                        a.op === 'approve' ||
+                        a.op === 'reject' ||
+                        a.op === 'settle' ||
+                        (a.op === 'record' && ['incident', 'refund', 'resolve'].includes(a.kind))
+                      ) {
+                        const amount =
+                          a.op === 'request'
+                            ? a.ceiling_cents
+                            : a.op === 'settle'
+                              ? a.actual_cents
+                              : a.op === 'record'
+                                ? a.args[1]
+                                : undefined
+                        return (
+                          <p key={i}>
+                            #{i + 1} · {a.kind || a.op} {verdict} {amount && money(amount)}
+                          </p>
+                        )
+                      }
+                      return null
+                    })}
+                  </div>
+                ))}
+              </details>
+            </section>
+          )
+        })}
       <h3>Planned and actual costs</h3>
       {!estimated.length && (
         <p>Add an estimated cost in a task’s project plan to compare it with actual spending.</p>
@@ -88,6 +157,26 @@ export function BudgetPlanner() {
               />
             </Field>
           </div>
+          {prior && (
+            <div className="callout">
+              <strong>Previously reviewed</strong>
+              {(
+                JSON.parse(prior) as {
+                  id: string
+                  revision: number
+                  spent: string
+                  held: string
+                  cap: string
+                }[]
+              ).map((x) => (
+                <p key={x.id}>
+                  {x.id} · revision {x.revision} · {money(x.cap)} cap · {money(x.spent)} spent ·{' '}
+                  {money(x.held)} reserved
+                </p>
+              ))}
+              <small>Check the current values below before confirming again.</small>
+            </div>
+          )}
           {(review ? tasks : eligible).map((t) => (
             <label key={t.spec.id} className="guideStep">
               <input
@@ -102,7 +191,8 @@ export function BudgetPlanner() {
                   )
                 }
               />
-              {taskName(t)} · {money(t.spec.budget_cents)} cap
+              {taskName(t)} · {t.spec.id} · {money(t.spec.budget_cents)} cap · {money(t.spent)}{' '}
+              spent · {money(t.held)} reserved · revision {t.history.length}
             </label>
           ))}
           <small>
@@ -110,7 +200,7 @@ export function BudgetPlanner() {
           </small>
           <div className="actions">
             {review && (
-              <button disabled={busy} onClick={() => confirm(false)}>
+              <button disabled={busy} onClick={() => freeze('')}>
                 Change selection
               </button>
             )}

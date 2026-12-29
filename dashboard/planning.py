@@ -78,7 +78,16 @@ def validate(state):
             check(isinstance(item["steps"], list) and len(item["steps"]) <= 100,
                   "Use up to 100 subtasks.")
             for step in item["steps"]:
-                shape(step, "title done")
+                if kind == "plan" and isinstance(step, dict) and "origin" in step:
+                    shape(step, "title done origin")
+                    origin = step["origin"]
+                    shape(origin, "source model revision version")
+                    text(origin["model"], 128, required=True)
+                    check(origin["source"] in ("guide", "local") and origin["version"] == "1")
+                    check(origin["source"] != "guide" or origin["model"] == "offline")
+                    check(type(origin["revision"]) is int and 0 <= origin["revision"] < 2**53)
+                else:
+                    shape(step, "title done")
                 text(step["title"], 240, required=True)
                 check(type(step["done"]) is bool and (kind == "plan" or not step["done"]))
     graph = {key: item["depends"] for key, item in state["plan"].items()}
@@ -125,6 +134,7 @@ def change(folder, data, tasks, problem):
             raise problem("Plans changed in another window. Refresh and review the changes.", 409)
         kind, name, value = data["kind"], data["name"], data["value"]
         check(data["op"] == "planning" and kind in KINDS and isinstance(name, str))
+        old = state[kind].get(name, {})
         if value is None:
             check(name in state[kind], "That item no longer exists. Refresh and retry.")
             del state[kind][name]
@@ -136,17 +146,31 @@ def change(folder, data, tasks, problem):
         if value is not None and kind in ("template", "plan"):
             refs = [value["source"]] if kind == "template" else [name, *value["depends"]]
             check(all(i in ids for i in refs), "One of these tasks is unavailable. Refresh and check it.")
+            if kind == "plan":
+                revision = next(len(t["history"]) for t in tasks if t["spec"]["id"] == name)
+                existing = [s["origin"] for s in old.get("steps", []) if "origin" in s]
+                for step in value["steps"]:
+                    if "origin" in step:
+                        if step["origin"] in existing:
+                            existing.remove(step["origin"])
+                        elif step["origin"]["revision"] != revision:
+                            raise problem("This suggestion is out of date. Review the task again.", 409)
         raw = json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8")
         check(len(raw) <= MAX_FILE, "The plan file is full. Remove unused templates or views.")
     except ValueError as exc:
         raise problem(str(exc)) from exc
 
+    save(folder, "planning.json", raw)
+    return {"revision": state["revision"]}
+
+
+def save(folder, name, raw):
     with tempfile.NamedTemporaryFile(dir=folder, delete=False) as out:
         try:
             out.write(raw)
             out.flush()
             os.fsync(out.fileno())
-            os.replace(out.name, folder / "planning.json")
+            os.replace(out.name, folder / name)
             fd = os.open(folder, os.O_DIRECTORY | os.O_RDONLY)
             try:
                 os.fsync(fd)
@@ -154,4 +178,26 @@ def change(folder, data, tasks, problem):
                 os.close(fd)
         finally:
             Path(out.name).unlink(missing_ok=True)
-    return {"revision": state["revision"]}
+
+
+def coordinate(state, tasks, incomplete):
+    """Propagate invalidated proof through the whole dependency graph in one pass."""
+    views = {t["spec"]["id"]: t for t in tasks}
+    graph = {key: item["depends"] for key, item in state["plan"].items()}
+    for key in views:
+        graph.setdefault(key, [])
+    completed = set()
+    for key in graphlib.TopologicalSorter(graph).static_order():
+        if key not in views:
+            continue
+        task = views[key]
+        plan = state["plan"].get(key, {})
+        waiting = [other for other in graph[key] if other not in completed]
+        steps = sum(not step["done"] for step in plan.get("steps", []))
+        unavailable = incomplete or "error" in state
+        ready = task["verify"]["readiness"] == "verified" and not (steps or waiting or unavailable)
+        shipped = task["verify"]["shipment"] == "shipped"
+        if ready and shipped:
+            completed.add(key)
+        yield dict(task, work=dict(waiting=waiting, incomplete=steps, ready=ready,
+                                   complete=ready and shipped, unavailable=unavailable))

@@ -380,18 +380,17 @@ function Spark({ values, color }: { values: number[]; color: string }) {
   )
 }
 import { PlanAlerts } from './Planning'
-import { Lab } from './Lab'
+
 import { BudgetPlanner } from './BudgetPlanner'
 export function missingChecks(tasks: Task[]) {
   return tasks.filter((t) =>
-    t.verify.criteria.some((c) =>
-      ['missing', 'corrected', 'reported', 'legacy_report'].includes(c.status),
-    ),
+    t.verify.criteria.some((c) => ['missing', 'reported', 'legacy_report'].includes(c.status)),
   )
 }
 export function checkProblems(tasks: Task[]) {
   return tasks.filter(
     (t) =>
+      (t.verify.shipment === 'shipped' && t.verify.readiness !== 'verified') ||
       t.verify.objections.some((o) => !o.resolution) ||
       t.verify.criteria.some((c) =>
         [
@@ -399,6 +398,7 @@ export function checkProblems(tasks: Task[]) {
           'reported_fail',
           'legacy_fail',
           'conflict',
+          'corrected',
           'ambiguous_quote',
           'missing_quote',
           'stale_source',
@@ -847,7 +847,7 @@ export function Analytics() {
         )}
       </section>
       <BudgetPlanner />
-      <Lab />
+
       <p className="muted">
         Results include direct costs. Hourly returns use only tasks with recorded time. Spend charts
         cover all tasks and assign costs and refunds to the skill that requested the work.

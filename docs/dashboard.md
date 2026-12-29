@@ -24,6 +24,12 @@ Use `--port 4318` for a separate instance or `--port 0` to choose a free port. N
 | Screen | What to try |
 |---|---|
 | Overview | Open **Needs your attention** to see approvals, held funds, overruns or evidence that needs a fresh check. Select **Assigned skills** to see where they are used. Change the chart period or focus the chart and use the left and right arrows. |
+| Today | Start with the oldest decision in the highest-priority category. Follow links to deadlines, at-risk work or proof reviews. |
+| Projects | Follow milestones and dependencies to the tasks, model labels, outcomes and supporting evidence. |
+| Budgets | Compare estimates with spending and holds. Review all members before confirming a permanent shared limit. |
+| Knowledge | Keep a project fact with supporting material, verify it, supersede it or remove it. |
+| Experiments | Freeze a dataset and configurations, collect results, review an anonymous ballot and compare repeat runs. |
+| Simulation | Replay a task, project or milestone with changed limits, stricter gates, another recorded skill version or different routing labels. |
 | Task board | Choose **New task**, define a goal and checks, enter a dollar cap and grant specific actions per tool. No tool is granted automatically. Filter by progress or remaining budget. Open a card to record a first step and preview a request. The budget bar separates final costs and holds. Shared budgets can limit what is available. |
 | Approvals | Compare the available funds then and now. Review what changed, the exact target, maximum and permissions. History links decisions back to their original requests. Choose a decision, supply a reason and confirm. **Reserved** lets you settle actual costs, report overruns and resolve an incident. |
 | Skill library | Configure the four model labels. Review changes to a template or choose **Save as copy**. If another window has saved changes, reopen the latest settings before trying again. Granting a permission to a skill still requires an explicit grant on each task. |
@@ -64,7 +70,7 @@ To try model suggestions, first start your own trusted llama.cpp server on this 
 python3 -B dashboard/server.py --demo --local-model center-test --model-port 8080
 ```
 
-Open **Task guide → Local model suggestions → Review model input**. Inspect the exact task fields, then choose whether to send them. Center sends the goal, skill names, requirement labels and statuses, and balances to `127.0.0.1` only. A goal or label can itself contain private information. History, proof payloads, expected values and feedback stay out of the request. The server receives those reviewed fields with a fixed system prompt asking for structured suggestions. Use a model that supports JSON responses. If generation is slow or includes thinking text, try launching llama-server with `--reasoning off` if supported. A rejected suggestion changes nothing. Review proposed steps for errors before adding them. Neither the frozen task nor its policies change. Restart Center without the model flag to turn suggestions off.
+Open **Task guide → Local model suggestions → Review model input**. Inspect the exact fields before sending. The default preview includes effective grants, review gates, skill names, numeric bounds, constraint hints and task status. Sharing goals, individual constraint texts, requirement labels or literal test expectations requires selection. History and proof payloads stay out. Use a trusted local server that supports structured replies. The model ranks a fixed list of checks. Center supplies the text, flags possible conflicts independently and records the origin of selected steps. You can cancel generation and continue with the offline guide. See [local review](advisor.md) for timing, limitations and removal controls.
 
 ## Storage and builds
 

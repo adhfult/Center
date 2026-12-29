@@ -49,9 +49,19 @@ import {
   checkProblems,
   RowButton,
 } from './overview'
-import { Board, Approvals, Create, TaskAction, TaskDetail } from './tasks'
-import { Skills, Evidence, Handoffs, PackEditor, RouteEditor, ProofForm } from './library'
+import { Board, TaskDetail } from './tasks'
+import { Create } from './Intake'
+import { Approvals, TaskAction } from './Approvals'
+import { Skills, PackEditor, RouteEditor } from './library'
+import { Evidence, ProofForm } from './Evidence'
+import { Handoffs } from './Handoffs'
 import './style.css'
+import './workspace.css'
+import { Today, Projects, Cohorts } from './Operations'
+import { Simulation } from './Simulation'
+import { Knowledge } from './Knowledge'
+import { BudgetPlanner } from './BudgetPlanner'
+import { Lab } from './Lab'
 import { Guide, SearchHistory } from './Guide'
 import { Recovery } from './Recovery'
 import { PlanAlerts, plans } from './Planning'
@@ -328,6 +338,12 @@ function currentPage() {
 }
 const subtitles: Record<Page, string> = {
   Overview: '',
+  Today: 'Decisions, deadlines and work that needs a second look.',
+  Projects: 'Follow milestones, dependencies and the evidence behind delivery.',
+  Budgets: 'Compare estimates and set shared spending limits.',
+  Knowledge: 'Keep project facts with the sources you reviewed.',
+  Experiments: 'Compare recorded answers and review results without seeing model names.',
+  Simulation: 'Explore changes without updating your tasks.',
   'Task board': 'Find work that needs a decision or is ready to close.',
   Approvals: 'Decide what to allow and confirm final costs.',
   'Skill library': 'Choose tools, permissions and checks for new tasks.',
@@ -521,9 +537,11 @@ function App() {
         </div>
         <nav aria-label="Workspace">
           <small>Workspace</small>
-          {nav(['Overview', 'Task board', 'Approvals'])}
+          {nav(['Overview', 'Today', 'Task board', 'Projects', 'Approvals', 'Budgets'])}
           <small>Resources</small>
-          {nav(['Skill library', 'Evidence', 'Analytics', 'Handoffs'])}
+          {nav(['Skill library', 'Evidence', 'Knowledge', 'Handoffs'])}
+          <small>Analysis</small>
+          {nav(['Analytics', 'Experiments', 'Simulation'])}
         </nav>
         <div className="sidebottom">
           <button className="plain" title="Task guide" onClick={() => open({ kind: 'guide' })}>
@@ -661,7 +679,15 @@ function App() {
                   >
                     <RefreshCw className={busy ? 'spin' : ''} /> <span>Refresh</span>
                   </button>
-                  {!['Handoffs', 'Analytics', 'Approvals'].includes(page) && (
+                  {![
+                    'Handoffs',
+                    'Analytics',
+                    'Approvals',
+                    'Experiments',
+                    'Simulation',
+                    'Knowledge',
+                    'Budgets',
+                  ].includes(page) && (
                     <button className="primary" onClick={create}>
                       <Plus />
                       {button}
@@ -678,7 +704,37 @@ function App() {
                   }
                 />
               )}
-              {page === 'Overview' ? (
+              {(data.usage.size >= data.usage.limit * 0.75 || data.usage.tasks >= 1500) && (
+                <div className="callout">
+                  Approaching the dashboard limit · {data.usage.tasks} of 2,000 tasks ·{' '}
+                  {(data.usage.size / 1048576).toFixed(1)} of 32 MiB. Back up before adding more
+                  work.{' '}
+                  <button className="link" onClick={() => open({ kind: 'settings' })}>
+                    Check workspace
+                  </button>
+                </div>
+              )}
+              {page === 'Today' ? (
+                <Today />
+              ) : page === 'Projects' ? (
+                <Projects />
+              ) : page === 'Knowledge' ? (
+                <Knowledge />
+              ) : page === 'Experiments' ? (
+                <Lab />
+              ) : page === 'Budgets' ? (
+                <BudgetPlanner expanded />
+              ) : page === 'Simulation' && task ? (
+                <Simulation
+                  key={[
+                    task.spec.id,
+                    task.history.length,
+                    task.available,
+                    data.planning.revision,
+                  ].join('/')}
+                  t={task}
+                />
+              ) : page === 'Overview' ? (
                 <Overview />
               ) : page === 'Task board' ? (
                 <Board />
@@ -687,7 +743,10 @@ function App() {
               ) : page === 'Skill library' ? (
                 <Skills />
               ) : page === 'Analytics' ? (
-                <Analytics />
+                <>
+                  <Analytics />
+                  <Cohorts />
+                </>
               ) : task ? (
                 page === 'Evidence' ? (
                   <Evidence key={task.spec.id} t={task} />

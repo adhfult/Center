@@ -8,6 +8,6 @@ python3 -B dashboard/server.py --demo
 
 Open [Center](http://127.0.0.1:4317/) on the same machine. The demo uses Blood with disposable data. Ctrl+C stops the demo. For persistent tasks use `python3 -B dashboard/server.py --store .center`. Add `--backend rust` to choose Rust. Reload the page whenever you restart the server.
 
-Explore **Task guide** and **Analytics → Estimates and shared budgets** in the demo. For persistent work, use **Workspace settings → Backups and recovery**. See the [upgrade guide](docs/upgrade.md) before opening a workspace with older shared budgets.
+Explore **Today**, **Projects**, **Budgets** and **Task guide** in the demo. Follow the [workspace guide](docs/workspace.md) to replay an alternative decision. For persistent work, use **Workspace settings → Backups and recovery**. See the [upgrade guide](docs/upgrade.md) before opening a workspace with older shared budgets.
 
 Keep the port private. Local processes can read and change the workspace. Review the [dashboard guide](docs/dashboard.md) and [security model](docs/security.md) before recording your own work. Development instructions apply to the separate source checkout.

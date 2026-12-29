@@ -8,13 +8,17 @@ import {
   Field,
   isActive,
   money,
-  status,
   Task,
+  countLabel,
   useCenter,
   Workspace,
 } from './core'
 
-type Step = { title: string; done: boolean }
+type Step = {
+  title: string
+  done: boolean
+  origin?: { source: 'guide' | 'local'; model: string; revision: number; version: string }
+}
 type Workflow = {
   project: string
   milestone: string
@@ -38,7 +42,7 @@ export function lookup<T>(rows: Record<string, T>, name: string) {
   return Object.hasOwn(rows, name) ? rows[name] : undefined
 }
 export function plans(data: Workspace) {
-  const shipped = new Set(data.tasks.filter((t) => status(t) === 'Shipped').map((t) => t.spec.id))
+  const work = new Map(data.tasks.map((t) => [t.spec.id, t.work]))
   const today = new Date()
   const localDay = (d: Date) =>
     [
@@ -51,8 +55,7 @@ export function plans(data: Workspace) {
   const end = localDay(today)
   return (id: string) => {
     const plan = lookup(data.planning.plan, id)
-    const waiting = plan?.depends.filter((other) => !shipped.has(other)) || []
-    const incomplete = plan?.steps.filter((step) => !step.done).length || 0
+    const { waiting, incomplete } = work.get(id) ?? { waiting: [], incomplete: 0 }
     const date = !plan?.due
       ? ''
       : plan.due < start
@@ -122,7 +125,7 @@ export function PlanBadge({
       )}
       {!!plan.steps.length && (
         <small>
-          {plan.steps.length - incomplete} of {plan.steps.length} subtasks done
+          {plan.steps.length - incomplete} of {countLabel(plan.steps.length, 'subtask')} done
         </small>
       )}
       {plan.estimate && (
@@ -359,7 +362,8 @@ export function PlanEditor({ t }: { t: Task }) {
                     className="link"
                     onClick={() => open({ kind: 'task', task: other })}
                   >
-                    {status(other) === 'Shipped' ? 'Shipped' : 'Waiting on'} · {taskName(other)}
+                    {other.work.complete ? 'Shipped and verified' : 'Waiting on'} ·{' '}
+                    {taskName(other)}
                   </button>
                 ) : (
                   <strong>Unavailable task · {id}</strong>
@@ -409,6 +413,10 @@ export function PlanEditor({ t }: { t: Task }) {
                 aria-label={'Subtask ' + (i + 1)}
                 required
                 maxLength={240}
+                title={
+                  step.origin &&
+                  'Suggested by ' + step.origin.model + ' at revision ' + step.origin.revision
+                }
                 value={step.title}
                 onChange={(e) => change(i, { title: e.target.value })}
               />
@@ -456,7 +464,7 @@ export function PlanEditor({ t }: { t: Task }) {
                 project: original?.project || '',
                 milestone: original?.milestone || '',
                 estimate: original?.estimate || '',
-                steps: original?.steps.map((s) => ({ ...s, done: false })) || [],
+                steps: original?.steps.map((s) => ({ title: s.title, done: false })) || [],
               })
               if (ok) close()
             }}
@@ -515,10 +523,9 @@ export function WorkflowPicker({ choose }: { choose: (t: Task, template: Templat
                 ? 'From ' +
                   t.spec.id +
                   ' · ' +
-                  t.skills.length +
-                  ' skills · ' +
-                  template.steps.length +
-                  ' subtasks'
+                  countLabel(t.skills.length, 'skill') +
+                  ' · ' +
+                  countLabel(template.steps.length, 'subtask')
                 : 'The original task is unavailable.'}
             </small>
             <small>

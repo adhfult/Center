@@ -150,6 +150,8 @@ def history(name, skill, role, day, amounts, note, now):
         revenue, minutes, stars, feedback = SHIPPED[name]
         event(end + 3600, "outcome", status="shipped", revenue_cents=revenue,
               minutes=minutes, stars=stars, feedback=feedback)
+        if name == "billing-faq":
+            proof(4200, "correct", len(events) - 1, "Review the word count after the editor's changes")
     elif name in ("invites", "reports"):
         parked = name == "invites"
         event(end + 1800, "outcome", status="parked" if parked else "killed",
@@ -210,3 +212,27 @@ def seed(store: Path, binary: Path) -> None:
             task["history"] = history(name, skill, role, day, amounts, note, now)
             task_path.write_text(json.dumps(task))
     run("doctor")
+
+    # Prepare advisory metadata in this unused demo directory before serving it.
+    import planning
+    config = store / ".dashboard"
+    config.mkdir(mode=0o700)
+    plans = planning.load(config)
+    today = datetime.fromtimestamp(now).date()
+    for key, project, milestone, days, estimate, dependencies in [
+        ("signup", "Onboarding", "Measure conversion", None, 1600, []),
+        ("user-research", "Onboarding", "Interview review", 0, 1800, ["signup"]),
+        ("retention", "Onboarding", "Measure conversion", 4, 1450, ["signup"]),
+        ("search-quality", "Onboarding", "Interview review", 6, 1750, []),
+        ("billing-faq", "Spring release", "Help center", None, 1300, []),
+        ("mobile-nav", "Spring release", "Navigation", None, 2200, []),
+        ("design-tokens", "Spring release", "Navigation", -1, 950, ["mobile-nav"]),
+        ("api-review", "Spring release", "Developer tools", 2, 2300, []),
+        ("release-notes", "Spring release", "Help center", 3, 1200, []),
+    ]:
+        due = (today + timedelta(days=days)).isoformat() if days is not None else ""
+        plans["plan"][key] = dict(project=project, milestone=milestone, due=due, estimate=str(estimate),
+                                   depends=dependencies, steps=[])
+    plans["revision"] = 1
+    planning.validate(plans)
+    planning.save(config, "planning.json", json.dumps(plans, indent=2).encode())

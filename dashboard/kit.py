@@ -7,20 +7,20 @@ import tarfile
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ("index.html", "app.css", "app.js", "dm-sans.woff2", "app.js.LEGAL.txt",
           "FONT-LICENSE.txt", "THIRD-PARTY.txt")
-DOCS = ("dashboard", "architecture", "security", "operations", "qualification", "proof", "insights", "planning", "recovery", "upgrade", "results")
+DOCS = ("advisor", "workspace", "dashboard", "architecture", "security", "operations", "qualification", "proof", "insights", "planning", "recovery", "upgrade", "results")
 
 
 def kit(arch):
-    files = {f"dashboard/{name}.py": f"dashboard/{name}.py" for name in ("server", "demo", "planning", "recovery", "advisor", "evaluation")}
+    files = {f"dashboard/{name}.py": f"dashboard/{name}.py" for name in ("server", "demo", "planning", "recovery", "advisor", "evaluation", "experiments", "knowledge", "simulation")}
     files.update({f"docs/{name}.md": f"docs/{name}.md" for name in DOCS})
     files["README.md"] = "dashboard/START.md"
-    for name in ("comparison/lab.py", "comparison/repair_text.py", "comparison/pilot.py",
+    for name in ("comparison/lab.py", "comparison/repair_text.py", "comparison/pilot.py", "comparison/human_trial.py", "dashboard/advisor_trial.py",
                  "examples/evaluation/cases.json", "examples/evaluation/results.json",
                  "examples/evaluation/pilot.json"):
         files[name] = name
     for name in ("examples/task.json", "examples/required-tests.json", "examples/skill.json", "examples/preview.json",
                  "comparison/results/qualification-main.json",
-                 "comparison/results/groups.txt", "comparison/results/upgraded.json",
+                 "comparison/results/groups.txt", "comparison/results/writes.txt", "comparison/results/upgraded.json",
                  "comparison/results/arm64-emulated.txt"):
         files[name] = name
     for example in ["quality", "policy"]:

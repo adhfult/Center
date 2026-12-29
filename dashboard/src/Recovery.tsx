@@ -11,8 +11,16 @@ type Health = {
   size: number | null
   warnings: number | null
   copies: string[]
+  issues: string[]
 }
-type Result = { id: string; path: string; tasks: number; size: number }
+type Result = {
+  id: string
+  path: string
+  tasks: number
+  size: number
+  issues: string[]
+  changes?: string[]
+}
 type Action = 'backup' | 'verify' | 'restore'
 const stamp = (id: string) => {
   const [day, clock] = id.split('T')
@@ -63,6 +71,7 @@ export function Recovery() {
           op: 'recovery',
           action,
           ...(action !== 'backup' && { id }),
+          ...(action === 'restore' && done?.issues.length && { inspection: true }),
           ...(action !== 'verify' && { confirm: true }),
         })
         if (action === 'backup') {
@@ -111,14 +120,22 @@ export function Recovery() {
             )}
             {health.healthy ? (
               <small>
-                Includes tasks, shared budgets, skills, saved versions, plans, views and model
-                choices. Copies contain private evidence in plain text.
+                Includes tasks, shared budgets, skills, saved versions, plans, views, experiments,
+                project facts and model choices. Copies contain private evidence in plain text.
               </small>
             ) : (
               <p>
                 Pause approvals. Check workspace files and permissions, then verify a known backup.
                 You can restore a separate copy below.
               </p>
+            )}
+            {health.issues.map((line, i) => (
+              <p key={i} className="callout">
+                {line}
+              </p>
+            ))}
+            {health.size !== null && health.size >= 24 * 1024 * 1024 && (
+              <p>Approaching the dashboard limit. Back up before adding more records.</p>
             )}
             {!!health.warnings && (
               <p>Older reservations to review in Approvals · {health.warnings}</p>
@@ -130,7 +147,10 @@ export function Recovery() {
             <RefreshCw />
             Check workspace
           </button>
-          <button disabled={busy || !health?.healthy} onClick={() => confirm('backup')}>
+          <button
+            disabled={busy || !health || (!health.healthy && !health.issues.length)}
+            onClick={() => confirm('backup')}
+          >
             <Archive />
             Create backup
           </button>
@@ -189,6 +209,10 @@ export function Recovery() {
                   stamp(id) +
                   ' to a new directory? The active workspace stays unchanged.'}
             </p>
+            {((confirming === 'restore' && !!done?.issues.length) ||
+              (confirming === 'backup' && !health?.healthy)) && (
+              <strong>Incomplete workspace. Use this copy only for inspection.</strong>
+            )}
             <div className="actions">
               <button onClick={() => confirm(undefined)}>Go back</button>
               <button className="primary" onClick={() => run(confirming)}>
@@ -204,12 +228,35 @@ export function Recovery() {
               {done.action === 'backup'
                 ? 'Backup created'
                 : done.action === 'verify'
-                  ? 'Files and history verified'
+                  ? done.issues.length
+                    ? 'File integrity verified'
+                    : 'Files and history verified'
                   : 'Copy restored'}
             </strong>
             <small>
               {taskCount(done.tasks)} · {bytes(done.size)}
             </small>
+            {done.issues.length ? (
+              <strong>Incomplete workspace · inspection only</strong>
+            ) : (
+              <small>
+                All known task references are present. Confirm recency against a trusted record.
+              </small>
+            )}
+            {done.issues.map((issue, i) => (
+              <p key={i}>{issue}</p>
+            ))}
+            {done.changes && (
+              <details open={!!done.changes.length}>
+                <summary>Compare with active workspace · {done.changes.length} differences</summary>
+                <small>
+                  Task histories, shared budgets and dashboard files at verification time
+                </small>
+                {done.changes.map((line, i) => (
+                  <p key={i}>{line}</p>
+                ))}
+              </details>
+            )}
             <code>{done.path}</code>
             <small>
               {done.action === 'restore'

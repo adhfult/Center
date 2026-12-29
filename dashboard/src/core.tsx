@@ -1,6 +1,11 @@
 import { createContext, useContext, ReactNode, useState, useEffect, useRef } from 'react'
 import {
   LayoutDashboard,
+  CalendarDays,
+  GitBranch,
+  NotebookText,
+  FlaskConical,
+  SlidersHorizontal,
   Columns3,
   Inbox,
   Blocks,
@@ -30,6 +35,12 @@ import {
 
 export const pages = {
   Overview: LayoutDashboard,
+  Today: CalendarDays,
+  Projects: GitBranch,
+  Budgets: Wallet,
+  Knowledge: NotebookText,
+  Experiments: FlaskConical,
+  Simulation: SlidersHorizontal,
   'Task board': Columns3,
   Approvals: Inbox,
   'Skill library': Blocks,
@@ -140,6 +151,13 @@ export type Check = {
   conflict: string
 }
 export type Task = {
+  work: {
+    waiting: string[]
+    incomplete: number
+    ready: boolean
+    complete: boolean
+    unavailable: boolean
+  }
   version: number
   spec: Spec
   skills: Pack[]
@@ -176,6 +194,7 @@ export type Row = {
   revision: number
 }
 export type Workspace = {
+  usage: { size: number; limit: number; tasks: number }
   skillsHistory: Pack[]
   planning: import('./Planning').Planning
   groups: { name: string; cap: string; members: string[]; enrolled_at?: number[] }[]
@@ -267,7 +286,7 @@ export async function api<T>(body: object): Promise<T> {
         'X-Center-Instance': instance,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(40000),
+      signal: AbortSignal.timeout('op' in body && body.op === 'advise' ? 135000 : 40000),
     })
   } catch {
     throw Error('Cannot reach Center. Check the local server, then refresh before retrying.')
@@ -282,6 +301,7 @@ export async function api<T>(body: object): Promise<T> {
   if (op === 'state') {
     if (
       payload.version !== 1 ||
+      !payload.usage ||
       !payload.planning ||
       !Array.isArray(payload.groups) ||
       !Array.isArray(payload.skillsHistory) ||
@@ -295,6 +315,8 @@ export async function api<T>(body: object): Promise<T> {
     for (const task of payload.tasks) {
       if (
         !validTask(task, false) ||
+        !Array.isArray(task.work?.waiting) ||
+        typeof task.work?.ready !== 'boolean' ||
         !Array.isArray(task.verify.objections) ||
         tasks.has(task.spec.id)
       )
@@ -384,7 +406,8 @@ function validTask(t: Task, full: boolean) {
 
 export function useTaskDetail(t: Task | undefined) {
   const [attempt, setAttempt] = useState(0)
-  const source = t && [t.spec.id, t.history.length, t.available, attempt].join('/')
+  const source =
+    t && [t.spec.id, t.history.length, t.available, JSON.stringify(t.work), attempt].join('/')
   const [view, set] = useState<{ source?: string; task?: Task; error: string }>({ error: '' })
   useEffect(() => {
     if (!t) return
@@ -434,6 +457,9 @@ export const dollars = (x: string | bigint | number = 0) => {
     n = v < 0n ? -v : v
   return (v < 0n ? '-' : '') + (n / 100n).toString() + '.' + (n % 100n).toString().padStart(2, '0')
 }
+export const countLabel = (n: number, noun: string, plural = noun + 's') =>
+  n + ' ' + (n === 1 ? noun : plural)
+
 export const money = (x: string | bigint | number = 0) =>
   dollars(x).replace(/^(-?)(\d+)/, (_, sign, p) => sign + '$' + BigInt(p).toLocaleString('en-US'))
 export const sum = (values: (bigint | string | number)[]) =>
@@ -493,7 +519,9 @@ export function status(t: Task) {
   if (!isActive(t)) return label(t.verify.shipment)
   if (Number(t.verify.incidents)) return 'Incident'
   if (Number(t.verify.approvals)) return 'Awaiting approval'
-  if (t.verify.readiness === 'verified') return 'Ready to close'
+  if (t.work.unavailable) return 'Review workspace'
+  if (t.work.ready) return 'Ready to close'
+  if (t.verify.readiness === 'verified') return 'Plan unfinished'
   return t.history.length ? 'In progress' : 'Queued'
 }
 export function describe(a: Action) {

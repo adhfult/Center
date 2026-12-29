@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { ArrowRight, ListChecks, Search } from 'lucide-react'
 import {
   api,
@@ -18,9 +18,17 @@ import {
 } from './core'
 import { lookup, plans } from './Planning'
 
-type Advice = { summary: string; skill: string; requirements: string[]; steps: string[] }
-
-function Checklist({ task, steps }: { task: Task; steps: string[] }) {
+type Origin = { source: 'local' | 'guide'; model: string; revision: number; version: string }
+type Advice = {
+  skill: string
+  steps: string[]
+  omitted: string[]
+  warnings: string[]
+  version: string
+  timing: Timing
+}
+const seconds = (ms: number | null) => (ms === null ? 'unknown' : (ms / 1000).toFixed(1) + 's')
+function Checklist({ task, steps, origin }: { task: Task; steps: string[]; origin: Origin }) {
   const { data, commit } = useCenter()
   const [selected, set] = useState<string[]>([])
   const [confirm, review] = useState(false)
@@ -49,7 +57,7 @@ function Checklist({ task, steps }: { task: Task; steps: string[] }) {
           revision: data.planning.revision,
           value: {
             ...plan,
-            steps: [...plan.steps, ...selected.map((title) => ({ title, done: false }))],
+            steps: [...plan.steps, ...selected.map((title) => ({ title, done: false, origin }))],
           },
         },
         'Added the selected subtasks to your plan',
@@ -112,28 +120,179 @@ function Checklist({ task, steps }: { task: Task; steps: string[] }) {
   )
 }
 
-function ModelGuide({ task: t }: { task: Task }) {
-  const { data } = useCenter()
-  const [context, preview] = useState<object>()
-  const [result, show] = useState<Advice>()
-  const [waiting, set] = useState(false)
+function SavedSuggestions({ task }: { task: Task }) {
+  const { data, commit } = useCenter()
+  const plan = lookup(data.planning.plan, task.spec.id)
+  const [removing, setRemoving] = useState<number>()
+  const [saving, setSaving] = useState(false)
   const [error, fail] = useState('')
-  async function ask() {
-    set(true)
-    fail('')
-    const snapshot = { id: t.spec.id, revision: t.history.length, balance: t.available }
+  if (!plan?.steps.some((step) => step.origin)) return null
+  async function remove(index: number) {
+    if (!plan) return
+    setSaving(true)
     try {
-      if (!context) preview(await api<object>({ op: 'advicePreview', ...snapshot }))
-      else show(await api<Advice>({ op: 'advise', ...snapshot, context, confirm: true }))
+      await commit(
+        {
+          op: 'planning',
+          kind: 'plan',
+          name: task.spec.id,
+          revision: data.planning.revision,
+          value: { ...plan, steps: plan.steps.filter((_, i) => i !== index) },
+        },
+        'Removed the selected step from your plan',
+      )
     } catch (e) {
       fail((e as Error).message)
-      preview(undefined)
-    } finally {
-      set(false)
+      setSaving(false)
     }
   }
   return (
     <details className="guideSection">
+      <summary>Saved suggestions ({plan.steps.filter((s) => s.origin).length})</summary>
+      <small>These are the current checklist entries. You can edit them in the task plan.</small>
+      {plan.steps.map(
+        ({ title, done, origin }, i) =>
+          origin && (
+            <div key={i}>
+              <strong>{title}</strong>
+              <p>
+                {done ? 'Done' : 'Open'} ·{' '}
+                {origin.source === 'guide' ? 'Offline guide' : 'Local model · ' + origin.model} ·
+                Guide v{origin.version} · Task revision {origin.revision}
+                {origin.revision !== task.history.length ? ' · Task changed since review' : ''}
+              </p>
+              {removing === i ? (
+                <div className="actions">
+                  <button disabled={saving} onClick={() => setRemoving(undefined)}>
+                    Keep step
+                  </button>
+                  <button disabled={saving} onClick={() => remove(i)}>
+                    Confirm removal
+                  </button>
+                </div>
+              ) : (
+                <button disabled={saving} onClick={() => setRemoving(i)}>
+                  Remove step
+                </button>
+              )}
+            </div>
+          ),
+      )}
+      <ErrorBox error={error} />
+    </details>
+  )
+}
+
+type Timing = { stage: string; first_ms: number | null; elapsed_ms: number; deadline_s: number }
+type PolicyPreview = {
+  policy: {
+    grants: { skill: string; tool: string; actions: string[] }[]
+    one_time_approval: string[]
+    missing_external_grants: string[]
+  }
+  limitations: string[]
+  requirements: { id: string; max_words?: string }[]
+}
+function ModelGuide({ task: t }: { task: Task }) {
+  const { data } = useCenter()
+  const [context, preview] = useState<PolicyPreview>()
+  const [include, select] = useState<string[]>([])
+  const [result, show] = useState<Advice>()
+  const [waiting, set] = useState(false)
+  const [error, fail] = useState('')
+  const [progress, report] = useState<Timing>()
+  const current = useRef('')
+  const fields = [
+    { key: 'goal', name: 'Goal', text: t.spec.goal },
+    ...t.spec.constraints.map((text, i) => ({
+      key: 'constraint.' + (i + 1),
+      name: 'Constraint ' + (i + 1),
+      text,
+    })),
+    ...t.verify.criteria.map((r) => ({
+      key: 'label.' + r.criterion,
+      name: 'Requirement ' + r.criterion,
+      text: r.label,
+    })),
+    ...(t.spec.required_tests?.tests || [])
+      .filter((r) => r.method !== 'max_words')
+      .map((r) => ({
+        key: 'expected.' + r.criterion,
+        name: 'Exact text for ' + r.criterion,
+        text: r.expected,
+      })),
+  ]
+  function cancel() {
+    const job = current.current
+    if (!job) return
+    current.current = ''
+    set(false)
+    report(undefined)
+    fail('Suggestion cancelled. No changes were saved.')
+    api({ op: 'adviceCancel', job }).catch(() =>
+      fail('Center could not confirm cancellation. The local model may still be running.'),
+    )
+  }
+  useEffect(
+    () => () => {
+      const job = current.current
+      current.current = ''
+      if (job) void api({ op: 'adviceCancel', job }).catch(() => {})
+    },
+    [],
+  )
+  async function ask() {
+    set(true)
+    fail('')
+    report(undefined)
+    const snapshot = { id: t.spec.id, revision: t.history.length, balance: t.available, include }
+    const job = crypto.randomUUID()
+    current.current = job
+    let timer: number | undefined
+    async function poll() {
+      try {
+        const state = await api<Timing>({ op: 'adviceStatus', job })
+        if (current.current === job && state.stage !== 'idle') report(state)
+      } catch {
+        /* The original request still reports its outcome. */
+      }
+      if (current.current === job) timer = window.setTimeout(poll, 1000)
+    }
+    try {
+      if (!context) {
+        const payload = await api<PolicyPreview>({ op: 'advicePreview', ...snapshot })
+        if (current.current === job) preview(payload)
+      } else {
+        timer = window.setTimeout(poll, 500)
+        const response = await api<Advice>({
+          op: 'advise',
+          ...snapshot,
+          context,
+          job,
+          confirm: true,
+        })
+        if (current.current === job) show(response)
+      }
+    } catch (e) {
+      if (current.current === job) {
+        fail((e as Error).message)
+        preview(undefined)
+      }
+    } finally {
+      window.clearTimeout(timer)
+      if (current.current === job) {
+        current.current = ''
+        set(false)
+      }
+    }
+  }
+  return (
+    <details
+      className="guideSection"
+      onToggle={(e) => {
+        if (!e.currentTarget.open) cancel()
+      }}
+    >
       <summary>Local model suggestions · {data.localModel || 'Off'}</summary>
       {!data.localModel ? (
         <p>
@@ -143,33 +302,146 @@ function ModelGuide({ task: t }: { task: Task }) {
       ) : (
         <>
           <p>
-            Inspect exactly which task fields will go to the model on this computer. The model may
-            retain prompts. Its suggestions can be wrong. Center keeps no chat history.
+            Ask the model on this computer to rank review steps. It may retain the input. Center
+            keeps no chat history. Only steps you choose and confirm enter your plan.
           </p>
-          {context && <pre>{JSON.stringify(context, null, 2)}</pre>}
-          {waiting && (
-            <div role="status" className="skeleton">
-              Preparing suggestions…
-            </div>
-          )}
           {!result && (
-            <button disabled={waiting} onClick={ask}>
+            <details>
+              <summary>Optional text to share ({include.length} selected)</summary>
+              <p>
+                Leave these unchecked to withhold the exact wording. Check each selection for
+                private details.
+              </p>
+              {fields.map(({ key, name, text }) => (
+                <label className="guideStep" key={key}>
+                  <input
+                    type="checkbox"
+                    checked={include.includes(key)}
+                    disabled={waiting}
+                    onChange={(e) => {
+                      select(
+                        e.target.checked ? [...include, key] : include.filter((k) => k !== key),
+                      )
+                      preview(undefined)
+                      fail('')
+                    }}
+                  />
+                  <span>
+                    <strong>{name}</strong> · {text}
+                  </span>
+                </label>
+              ))}
+            </details>
+          )}
+          {context && (
+            <>
+              <strong>What the model can see</strong>
+              <div>
+                {context.policy.grants.length ? (
+                  context.policy.grants.map(({ skill, tool, actions }) => (
+                    <p key={skill + '/' + tool}>
+                      {skill} · {tool} · {actions.join(', ')}
+                    </p>
+                  ))
+                ) : (
+                  <p>No tools are allowed.</p>
+                )}
+                <p>
+                  Requires approval · {context.policy.one_time_approval.join(', ')} and every
+                  positive cost.
+                </p>
+                {context.policy.missing_external_grants.length > 0 && (
+                  <p>Unavailable · {context.policy.missing_external_grants.join(', ')}</p>
+                )}
+                {context.requirements.map(
+                  (r) =>
+                    r.max_words && (
+                      <p key={r.id}>
+                        {r.id} · At most {r.max_words} words.
+                      </p>
+                    ),
+                )}
+              </div>
+              <div className="callout">
+                <div>
+                  {context.limitations.map((s) => (
+                    <p key={s}>{s}</p>
+                  ))}
+                </div>
+              </div>
+              <details open={!result}>
+                <summary>Exact task fields</summary>
+                <pre>{JSON.stringify(context, null, 2)}</pre>
+              </details>
+            </>
+          )}
+          {waiting && (
+            <>
+              <div role="status" className="skeleton">
+                {!context
+                  ? 'Preparing the preview…'
+                  : !progress
+                    ? 'Connecting to the model…'
+                    : progress.stage === 'generating'
+                      ? 'Ranking steps…'
+                      : 'Waiting for the first response…'}
+              </div>
+              {progress && (
+                <small>
+                  {Math.round(progress.elapsed_ms / 1000)}s elapsed · {progress.deadline_s}s limit
+                </small>
+              )}
+              {context && <button onClick={cancel}>Cancel suggestion</button>}
+            </>
+          )}
+          {!result && !waiting && (
+            <button onClick={ask}>
               {context ? 'Send these fields to the local model' : 'Review model input'}
             </button>
           )}
           <ErrorBox error={error} />
           {result && (
             <>
-              <h3>Suggested by {data.localModel}</h3>
-              <p>{result.summary}</p>
+              <h3>Priorities suggested by {data.localModel}</h3>
+              <small>
+                First response in {seconds(result.timing.first_ms)} · Total{' '}
+                {seconds(result.timing.elapsed_ms)}
+              </small>
               {result.skill && <p>Suggested skill · {title(result.skill)}</p>}
-              <strong>Consider for your next task</strong>
-              <ul>
-                {result.requirements.map((item, i) => (
-                  <li key={i}>{item}</li>
-                ))}
-              </ul>
-              <Checklist task={t} steps={result.steps} />
+              {result.warnings.map((s, i) => (
+                <p className="callout" key={i}>
+                  {s}
+                </p>
+              ))}
+              {result.omitted.length > 0 && (
+                <div>
+                  <strong>Outside the model’s list</strong>
+                  <ul>
+                    {result.omitted.map((s) => (
+                      <li key={s}>{s}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <Checklist
+                task={t}
+                steps={result.steps}
+                origin={{
+                  model: data.localModel,
+                  source: 'local',
+                  version: result.version,
+                  revision: t.history.length,
+                }}
+              />
+              <button
+                onClick={() => {
+                  show(undefined)
+                  preview(undefined)
+                  select([])
+                }}
+              >
+                Start a new review
+              </button>
             </>
           )}
         </>
@@ -215,6 +487,9 @@ function Brief({ task: t }: { task: Task }) {
     ...pending.map(
       (r) => 'Review request #' + r.event + ' and its ' + money(r.ceiling_cents) + ' maximum.',
     ),
+    ...t.spec.constraints.map(
+      (_, i) => 'Review constraint ' + (i + 1) + ' against the planned work.',
+    ),
     ...ideas,
     'Inspect the handoff and record what shipped or why work stopped.',
   ]
@@ -237,6 +512,28 @@ function Brief({ task: t }: { task: Task }) {
           </button>
         </div>
       </section>
+      <SavedSuggestions task={t} key={data.planning.revision} />
+      <details className="guideSection" open={t.spec.constraints.length > 0}>
+        <summary>Constraints and permissions</summary>
+        {t.spec.constraints.map((c, i) => (
+          <p key={i}>
+            {i + 1}. {c}
+          </p>
+        ))}
+        {!Object.keys(t.spec.allowed_tools).length && <p>No tools are allowed.</p>}
+        {Object.entries(t.spec.allowed_tools).map(([tool, actions]) => (
+          <p key={tool}>
+            {tool} · {actions.join(', ')}
+          </p>
+        ))}
+        <small>
+          Each skill must also allow the tool and action. Approval is required for{' '}
+          {[...new Set([...t.spec.approval_gates, 'delete', 'send', 'spend', 'publish'])].join(
+            ', ',
+          )}{' '}
+          and every positive cost.
+        </small>
+      </details>
       <section className="guideSection">
         <h3>Budget forecast</h3>
         <div className="guideAmounts">
@@ -288,8 +585,14 @@ function Brief({ task: t }: { task: Task }) {
           <p>Consider an independent check that the result answers the original question.</p>
         )}
       </section>
-      {isActive(t) && <Checklist task={t} steps={next} />}
-      <ModelGuide task={t} />
+      {isActive(t) && (
+        <Checklist
+          task={t}
+          steps={next}
+          origin={{ source: 'guide', model: 'offline', revision: t.history.length, version: '1' }}
+        />
+      )}
+      {isActive(t) && <ModelGuide task={t} />}
     </div>
   )
 }
@@ -321,7 +624,12 @@ export function Guide() {
             </button>
           </>
         )}
-        {t && <Brief task={t} key={t.spec.id} />}
+        {t && (
+          <Brief
+            task={t}
+            key={[t.spec.id, t.history.length, t.available, data.planning.revision].join('/')}
+          />
+        )}
       </div>
     </Overlay>
   )

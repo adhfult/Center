@@ -10,10 +10,12 @@ import tempfile
 import uuid
 
 import planning
+import knowledge
+import evaluation
 
 
 SNAPSHOT = re.compile(r"[0-9]{8}T[0-9]{12}Z-[0-9a-f]{64}")
-SETTING = re.compile(r"(?:pack-[a-zA-Z0-9_-]{1,64}|routes|planning|revision-[0-9a-f]{64})\.json")
+SETTING = re.compile(r"(?:pack-[a-zA-Z0-9_-]{1,64}|routes|planning|knowledge|experiments|revision-[0-9a-f]{64})\.json")
 TASK = re.compile(r"[a-zA-Z0-9_-]{1,64}\.json")
 LIMIT = 64 * 1024 * 1024
 
@@ -65,7 +67,8 @@ def settings(folder):
     for path in folder.iterdir():
         require(SETTING.fullmatch(path.name),
                 "An unexpected dashboard file needs review before backup.")
-        total += regular(path, planning.MAX_FILE if path.name == "planning.json" else 512 * 1024)
+        total += regular(path, {"planning": planning.MAX_FILE, "knowledge": knowledge.LIMIT,
+                                "experiments": evaluation.MAX_FILE}.get(path.stem, 512 * 1024))
         require(total <= LIMIT, "The saved dashboard settings exceed the backup limit.")
         if path.name.startswith("revision-"):
             require(path.stem[9:] == hashlib.sha256(path.read_bytes()).hexdigest(),
@@ -125,9 +128,80 @@ def verify_files(root):
     return count, size
 
 
+def references(folder, lengths):
+    plans = planning.load(folder)
+    book = knowledge.load(folder)
+    evaluation.load(folder)
+    issues = []
+    for name, plan in plans["plan"].items():
+        if name not in lengths:
+            issues.append(f"Plan owner {name} is missing.")
+        for dep in plan["depends"]:
+            if dep not in lengths:
+                issues.append(f"Task {name} needs missing task {dep}.")
+        if name in lengths and any(s.get("origin", {}).get("revision", 0) > lengths[name]
+                                   for s in plan["steps"]):
+            issues.append(f"Plan for {name} refers to a later revision.")
+    for item in plans["template"].values():
+        if item["source"] not in lengths:
+            issues.append(f'Template source {item["source"]} is missing.')
+    for fact in book["facts"]:
+        if fact["task"] and lengths.get(fact["task"], -1) < fact["event"]:
+            issues.append(f'Fact {fact["id"]} refers to missing work on {fact["task"]}.')
+    return issues
+
+
+def lengths(root):
+    return {path.stem: len(json.loads(path.read_bytes())["history"])
+            for path in root.iterdir() if TASK.fullmatch(path.name) and regular(path)}
+
+
 def validate_settings(root, defaults):
     defaults(root)
-    planning.load(root / ".dashboard")
+    return references(root / ".dashboard", lengths(root))
+
+
+def comparison(center, result, lock):
+    """Use independently replayed balances. A longer history need not be a continuation."""
+    saved = type(center)(result, center.backend).state()
+    try:
+        live = center.state()
+    except (RuntimeError, ValueError, OSError, RecursionError, KeyError):
+        return ["The live workspace cannot be compared. Inspect it separately."]
+    old = {t["spec"]["id"]: t for t in saved["tasks"]}
+    new = {t["spec"]["id"]: t for t in live["tasks"]}
+    changes = []
+    if live["inbox"]["incomplete"]:
+        changes.append("Live records are incomplete. Missing tasks may also be unreadable.")
+    def balance(t):
+        return f'revision {len(t["history"])}, {t["spent"]}¢ spent, {t["held"]}¢ held'
+    def settings_index(folder):
+        return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in settings(folder)}
+    with lock(center.store) as config:
+        center.check_snapshot()
+        source, current = settings_index(result / ".dashboard"), settings_index(config)
+        for prefix, label in (("knowledge.", "Project facts"), ("experiments.", "Experiment records"),
+                              ("pack-", "Skill templates"), ("revision-", "Archived skills"),
+                              ("routes.", "Model choices"), ("planning.", "Plans, templates or views")):
+            if any(source.get(k) != current.get(k) for k in source.keys() | current.keys()
+                   if k.startswith(prefix)):
+                changes.append(label + " differ.")
+        different = {name for name in old.keys() & new.keys() if
+                     json.loads((result / (name + ".json")).read_bytes()) !=
+                     json.loads((center.store / (name + ".json")).read_bytes())}
+    for name in sorted(old.keys() | new.keys()):
+        if name not in old:
+            changes.append(f"{name} appears only in the live workspace.")
+        elif name not in new:
+            changes.append(f"{name} appears only in the backup.")
+        else:
+            a, b = old[name], new[name]
+            if a != b or name in different:
+                changes.append(f"{name} changed. Backup {balance(a)}. Live {balance(b)}.")
+    if saved["groups"] != live["groups"]:
+        changes.append("Shared budget membership, limits or commitments differ.")
+    center.check_snapshot()
+    return changes
 
 
 def capture(center, lock, defaults, snapshots):
@@ -141,7 +215,7 @@ def capture(center, lock, defaults, snapshots):
         with lock(center.store) as config:
             require(before == center.fingerprint(), "The workspace changed during backup. Try again.")
             copy_settings(config, source / ".dashboard")
-        validate_settings(source, defaults)
+        issues = validate_settings(source, defaults)
         raw, count, size = manifest(source)
         write(source / ".manifest", raw)
         sync_dir(source)
@@ -150,10 +224,10 @@ def capture(center, lock, defaults, snapshots):
         require(not os.path.lexists(dest), "Choose a fresh backup and try again.")
         source.rename(dest)
         sync_dir(snapshots)
-        return dict(id=name, path=str(dest), tasks=count, size=size)
+        return dict(id=name, path=str(dest), tasks=count, size=size, issues=issues)
 
 
-def recover(center, defaults, source, restore):
+def recover(center, defaults, source, restore, problem, inspection, lock):
     """Both verify and restore replay the native inventory in a new staging directory."""
     count, size = verify_files(source)
     parent = center.store / ".recovered" if restore else source.parent
@@ -162,18 +236,24 @@ def recover(center, defaults, source, restore):
         result = Path(stage) / "workspace"
         center.run("restore", source, result)
         copy_settings(source / ".dashboard", result / ".dashboard")
-        validate_settings(result, defaults)
+        issues = validate_settings(result, defaults)
         verify_files(source)
         if not restore:
-            return dict(id=source.name, path=str(source), tasks=count, size=size)
+            try:
+                changes = comparison(center, result, lock)
+            except (problem, OSError, ValueError, RecursionError):
+                changes = ["Live comparison unavailable. Recheck the active workspace separately."]
+            return dict(id=source.name, path=str(source), tasks=count, size=size, issues=issues, changes=changes)
+        require(not issues or inspection, "Incomplete workspace. Confirm an inspection copy first.")
         dest = parent / (source.name[:21] + "-" + uuid.uuid4().hex)
         require(not os.path.lexists(dest), "The recovery location already exists. Try again.")
         result.rename(dest)
         sync_dir(parent)
-        return dict(id=source.name, path=str(dest), tasks=count, size=size)
+        return dict(id=source.name, path=str(dest), tasks=count, size=size, issues=issues)
 
 
 def status(center, lock, defaults, snapshots, problem):
+    issues = []
     names = []
     if directory(snapshots):
         names = sorted((path.name for path in snapshots.iterdir()
@@ -181,19 +261,32 @@ def status(center, lock, defaults, snapshots, problem):
     try:
         before = center.fingerprint()
         code, report = center.run("doctor", accept=(0, 1))
+        if ".envelopes" in before:
+            try:
+                for row in center.query("envelope-status", "--json")["members"]:
+                    if row["status"] == "legacy":
+                        warning = f'{row["group"]} is read-only. Migrate a verified copy before editing.'
+                        if warning not in issues:
+                            issues.append(warning)
+                    elif row["status"] != "ok":
+                        issues.append(f'{row["group"]} / {row["id"]} · {row["status"]}. '
+                                      f'Expected revision {row["expected"]}, found {row["found"]}.')
+            except problem:
+                issues.append("Unable to reconcile shared budgets. Check a complete backup.")
         defaults(center.store)
         with lock(center.store) as config:
             size = sum(info[-1] for info in before.values())
             size += sum(regular(path) for path in settings(config))
-            planning.load(config)
+            if code == 0:
+                issues.extend(references(config, lengths(center.store)))
             require(before == center.fingerprint())
-        healthy = code == 0 and report.rstrip().endswith("OK")
+        healthy = not issues and code == 0 and report.rstrip().endswith("OK")
         tasks = sum(1 for name in before if TASK.fullmatch(name))
         warnings = sum(line.startswith("REVIEW ") for line in report.splitlines())
     except (problem, ValueError, OSError, RecursionError):
         healthy = False
         tasks = size = warnings = None
-    return dict(workspace=str(center.store.resolve()), demo=center.demo, healthy=healthy, tasks=tasks,
+    return dict(issues=issues, workspace=str(center.store.resolve()), demo=center.demo, healthy=healthy, tasks=tasks,
                 size=size, warnings=warnings, copies=names)
 
 
@@ -209,6 +302,8 @@ def dispatch(center, data, lock, defaults, problem):
             require(data.get("confirm") is True, "Review and confirm this operation first.")
         if command in ("verify", "restore"):
             fields.add("id")
+        if command == "restore" and data.get("inspection") is True:
+            fields.add("inspection")
         require(data.keys() == fields, "Unexpected recovery fields.")
         if command == "status":
             return status(center, lock, defaults, snapshots, problem)
@@ -218,7 +313,7 @@ def dispatch(center, data, lock, defaults, problem):
         require(isinstance(name, str) and SNAPSHOT.fullmatch(name)
                 and directory(snapshots) and directory(snapshots / name),
                 "Choose a backup from this workspace.")
-        return recover(center, defaults, snapshots / name, command == "restore")
+        return recover(center, defaults, snapshots / name, command == "restore", problem, data.get("inspection") is True, lock)
     except (ValueError, RecursionError) as exc:
         raise problem(str(exc) if isinstance(exc, ValueError) and type(exc) is ValueError
                       else "Unreadable backup. Choose a complete copy.", 409) from exc

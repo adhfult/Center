@@ -274,7 +274,11 @@ class Center:
                 if before != self.fingerprint():
                     continue
                 self.cached, self.generation = report, before
-                return dict(report, backend=self.backend, demo=self.demo, packs=packs, routes=routes, planning=plans, skillsHistory=history,
+                indexed = {t["spec"]["id"]: t for t in planning.coordinate(
+                    plans, report["tasks"], report["inbox"]["incomplete"])}
+                projected = [indexed[t["spec"]["id"]] for t in report["tasks"]]
+                return dict(report, tasks=projected, usage=dict(size=sum(x[-1] for x in before.values()),
+                            limit=MAX_STORE, tasks=len(projected)), backend=self.backend, demo=self.demo, packs=packs, routes=routes, planning=plans, skillsHistory=history,
                             localModel=self.assistant.model if self.assistant else None)
             except (FileNotFoundError, BlockingIOError):
                 continue
@@ -335,7 +339,10 @@ class Center:
     def advice_input(self, data):
         require(self.assistant, "Local suggestions are off for this session.", 409)
         view = self.snapshot(identifier(data.get("id")), data)
-        return advisor.context(view, [s["name"] for s in view["skills"]])
+        try:
+            return advisor.context(view, [s["name"] for s in view["skills"]], data.get("include", []))
+        except ValueError:
+            raise Problem("Choose fields from this task and review the input again.") from None
 
     def suggest(self, data):
         with self.serial:
@@ -343,7 +350,7 @@ class Center:
             require(data.get("context") == payload and data.get("confirm") is True,
                     "Review the current model input before asking.", 409)
         # Network inference holds neither the adapter mutex nor the native lock.
-        result = self.assistant.suggest(payload, Problem)
+        result = self.assistant.suggest(payload, Problem, identifier(data.get("job")))
         with self.serial:
             require(self.advice_input(data) == payload, "Task changed. Review it and ask again.", 409)
         return result
@@ -355,6 +362,17 @@ class Center:
             return self.state()
         if op == "advicePreview":
             return self.advice_input(data)
+        if op == "simulate":
+            import simulation
+            if data.get("skill") is not None:
+                data["skill"] = pack_input(data["skill"])
+            return simulation.replay(self, data, identifier, unsigned, Problem)
+        if op == "knowledge":
+            import knowledge
+            return knowledge.dispatch(self, data, config_lock, Problem)
+        if op == "experiment":
+            import evaluation
+            return evaluation.experiment(self, data, config_lock, Problem)
         if op == "evaluate":
             import evaluation
             return evaluation.run(self, data, Problem)
@@ -362,8 +380,14 @@ class Center:
             members = data.get("members")
             require(isinstance(members, list) and 1 <= len(members) <= 2000 and
                     data.get("confirm") is True, "Review and confirm all members first.")
-            self.run("envelope", identifier(data.get("name")), str(unsigned(data.get("cap"))),
-                     *(identifier(member) for member in members))
+            checked = []
+            for member in members:
+                require(isinstance(member, dict) and member.keys() == {"id", "revision", "held", "spent", "cap"},
+                        "Refresh the dashboard and review each member again.")
+                checked.append(":".join([identifier(member["id"]), *(str(unsigned(member[key]))
+                                    for key in ("revision", "held", "spent", "cap"))]))
+            self.run("envelope-checked", identifier(data.get("name")), str(unsigned(data.get("cap"))),
+                     *checked)
             return {}
         if op == "recovery":
             import recovery
@@ -381,6 +405,7 @@ class Center:
         if op == "planning":
             tasks = self.state()["tasks"]
             with config_lock(self.store, create=True) as folder:
+                self.check_snapshot()
                 return planning.change(folder, data, tasks, Problem)
         if op in ("new", "savePack", "routes"):
             return self.intake(op, data)
@@ -523,6 +548,9 @@ class Handler(BaseHTTPRequestHandler):
             center = self.server.center
             if isinstance(data, dict) and data.get("op") == "advise":
                 result = center.suggest(data)
+            elif isinstance(data, dict) and data.get("op") in ("adviceStatus", "adviceCancel"):
+                require(center.assistant, "Local suggestions are off for this session.", 409)
+                result = center.assistant.status(identifier(data.get("job")), data["op"] == "adviceCancel")
             else:
                 with center.serial:
                     result = center.dispatch(data)

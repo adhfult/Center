@@ -10,7 +10,7 @@ from server import Center, HERE, Problem, config_lock
 
 
 def task(task_id):
-    return {"spec": {"id": task_id}}
+    return {"spec": {"id": task_id}, "history": []}
 
 
 def plan(*dependencies):

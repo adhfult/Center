@@ -14,7 +14,7 @@ Use **Add skill** for more than one skill. Each name can appear once and each sk
 4. Use the board to filter by project, dependencies, unfinished subtasks or upcoming deadlines. **Saved views** remembers the current search and filters for the workspace. Search includes projects, milestones and subtasks. A task's history search can filter to decisions.
 5. The overview links to active tasks with unresolved dependencies or a date no later than seven days from today. Calendar days use the browser's local date. No notifications leave this device.
 
-A dependency clears when the other task is recorded as shipped. Paused, stopped and missing dependencies stay visible. Remove an obsolete link explicitly. A cycle is rejected. Dependencies and checklists affect board organization and remind you before recording shipment. Only the native acceptance checks determine verified status.
+A dependency clears when the other task is shipped with verified evidence, reconciled costs, all its subtasks complete and its own dependencies satisfied. A later dispute or withdrawal can reopen the dependency. Paused, stopped and missing dependencies stay visible. Remove an obsolete link explicitly. A cycle is rejected. Dependencies and checklists affect board organization and remind you before recording shipment. Only the native acceptance checks determine verified status.
 
 ## Reuse a workflow
 

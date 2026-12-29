@@ -74,8 +74,7 @@ class API(unittest.TestCase):
         snapshot = dict(id="brief",revision=1,balance="100")
         self.send(dict(op="advicePreview",**snapshot),409)
         calls = []
-        reply = dict(summary="Review the draft.", steps=["Confirm the length"],
-                     requirements=["Include a quote"], skill="briefing")
+        reply = dict(ranked=["task.1", "local"], skill="briefing")
 
         class Fixture(BaseHTTPRequestHandler):
             def log_message(self,*a):
@@ -96,11 +95,11 @@ class API(unittest.TestCase):
                 self.server.center.assistant=advisor.Advisor("fixture",model.server_port)
                 context=self.send(dict(op="advicePreview",**snapshot))
                 self.assertNotIn("PRIVATE_SENTINEL",json.dumps(context))
-                suggestion=dict(op="advise",**snapshot,context=context,confirm=True)
+                suggestion=dict(op="advise",job="fixture",**snapshot,context=context,confirm=True)
                 self.send(dict(suggestion,confirm=False),409)
                 self.send(dict(suggestion,context={}),409)
                 self.assertEqual(calls,[])
-                self.assertEqual(self.send(suggestion),reply)
+                self.assertEqual(self.send(suggestion)["ranked"],reply["ranked"])
                 self.assertEqual(calls[0][0],"/v1/chat/completions")
                 self.assertEqual(json.loads(calls[0][1]["messages"][1]["content"]),context)
                 reply["tool_calls"]=["write"]
@@ -122,6 +121,14 @@ class API(unittest.TestCase):
         self.send(dict(op="new",spec=dict(self.spec,id="other"),skills=[self.pack]))
         group=dict(op="envelope",name="week",cap="50",members=["brief","other"])
         self.send(group,400)
+        self.send(dict(group,confirm=True),400)
+        def members():
+            return [dict(id=t["spec"]["id"], revision=len(t["history"]), held=t["held"],
+                         spent=t["spent"], cap=t["spec"]["budget_cents"]) for t in self.state()["tasks"]]
+        group["members"]=members()
+        self.event("evidence","decision","review","Changed after preview")
+        self.send(dict(group,confirm=True),409)
+        group["members"]=members()
         self.send(dict(group,confirm=True))
         for backend in ("blood","rust"):
             self.server.center = Center(self.store, backend)
