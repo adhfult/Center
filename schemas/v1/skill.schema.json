@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Center skill",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "purpose",
+    "inputs",
+    "outputs",
+    "tools",
+    "permissions",
+    "tests",
+    "cost_estimate_cents"
+  ],
+  "properties": {
+    "name": {
+      "$ref": "#/$defs/identifier"
+    },
+    "purpose": {
+      "$ref": "#/$defs/text"
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      },
+      "minItems": 0
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      },
+      "minItems": 0
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/identifier"
+      },
+      "minItems": 1
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/permission"
+      },
+      "minItems": 1
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      },
+      "minItems": 1
+    },
+    "cost_estimate_cents": {
+      "$ref": "#/$defs/cents"
+    },
+    "metadata": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/metadata"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+    },
+    "text": {
+      "type": "string",
+      "pattern": "^(?=.*\\S)[^\\u0000-\\u001F\\u007F-\\u009F]+$",
+      "maxLength": 8192
+    },
+    "cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "permission": {
+      "enum": [
+        "read",
+        "write",
+        "delete",
+        "send",
+        "spend",
+        "publish"
+      ]
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "audience",
+        "input_types",
+        "output_checks",
+        "max_cost_cents",
+        "source_note"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/text"
+        },
+        "audience": {
+          "$ref": "#/$defs/text"
+        },
+        "input_types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "minItems": 1
+        },
+        "output_checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "output",
+              "test"
+            ],
+            "properties": {
+              "output": {
+                "$ref": "#/$defs/text"
+              },
+              "test": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          },
+          "minItems": 1
+        },
+        "max_cost_cents": {
+          "$ref": "#/$defs/cents"
+        },
+        "source_note": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    }
+  }
+}

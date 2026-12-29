@@ -1,0 +1,35 @@
+{
+  "name": "review",
+  "purpose": "Review one supplied code change",
+  "inputs": [
+    "diff"
+  ],
+  "outputs": [
+    "review"
+  ],
+  "tools": [
+    "supplied"
+  ],
+  "permissions": [
+    "execute"
+  ],
+  "tests": [
+    "Locate each finding in the diff"
+  ],
+  "cost_estimate_cents": 0,
+  "metadata": {
+    "version": "1",
+    "audience": "Local operator",
+    "input_types": [
+      "text/plain"
+    ],
+    "output_checks": [
+      {
+        "output": "review",
+        "test": "Locate each finding in the diff"
+      }
+    ],
+    "max_cost_cents": 0,
+    "source_note": "Built-in review template"
+  }
+}

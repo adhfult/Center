@@ -1,0 +1,10 @@
+[
+  {"tool":"notes","permission":"read","amount":"0","rule":"granted"},
+  {"tool":"draft","permission":"write","amount":"0","rule":"review_required"},
+  {"tool":"draft","permission":"delete","amount":"0","rule":"task_missing_permission"},
+  {"tool":"draft","permission":"send","amount":"0","rule":"task_missing_permission"},
+  {"tool":"draft","permission":"spend","amount":"0","rule":"review_required"},
+  {"tool":"draft","permission":"publish","amount":"0","rule":"task_missing_permission"},
+  {"tool":"notes","permission":"read","amount":"1","rule":"spend_missing"},
+  {"tool":"draft","permission":"write","amount":"18446744073709551615","rule":"review_required"}
+]

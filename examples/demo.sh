@@ -2,7 +2,7 @@
 # Fixed, synthetic scenario. No tool named in a request is invoked.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-case "${1:-rust}" in
+case "${1:-blood}" in
     rust)
         cargo build --release --locked --bin center
         bin=target/release/center

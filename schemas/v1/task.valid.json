@@ -1,0 +1,26 @@
+{
+  "id": "tiny",
+  "goal": "Review this one-line change",
+  "constraints": [
+    "Use only supplied material",
+    "Keep all work local"
+  ],
+  "budget_cents": 0,
+  "allowed_tools": {
+    "supplied": [
+      "read"
+    ]
+  },
+  "approval_gates": [
+    "read"
+  ],
+  "acceptance": [
+    "Identify unresolved questions"
+  ],
+  "routes": {
+    "triage": "local",
+    "coding": "local",
+    "red_team": "local",
+    "local": "local"
+  }
+}

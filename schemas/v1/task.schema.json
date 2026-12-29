@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Center task",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "goal",
+    "constraints",
+    "budget_cents",
+    "allowed_tools",
+    "approval_gates",
+    "acceptance",
+    "routes"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "goal": {
+      "$ref": "#/$defs/text"
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      },
+      "minItems": 0
+    },
+    "budget_cents": {
+      "$ref": "#/$defs/cents"
+    },
+    "allowed_tools": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/identifier"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/permission"
+        },
+        "minItems": 0
+      }
+    },
+    "approval_gates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/permission"
+      },
+      "minItems": 0
+    },
+    "acceptance": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      },
+      "minItems": 1
+    },
+    "routes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "triage",
+        "coding",
+        "red_team",
+        "local"
+      ],
+      "properties": {
+        "triage": {
+          "$ref": "#/$defs/text"
+        },
+        "coding": {
+          "$ref": "#/$defs/text"
+        },
+        "red_team": {
+          "$ref": "#/$defs/text"
+        },
+        "local": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+    },
+    "text": {
+      "type": "string",
+      "pattern": "^(?=.*\\S)[^\\u0000-\\u001F\\u007F-\\u009F]+$",
+      "maxLength": 8192
+    },
+    "cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "permission": {
+      "enum": [
+        "read",
+        "write",
+        "delete",
+        "send",
+        "spend",
+        "publish"
+      ]
+    }
+  }
+}

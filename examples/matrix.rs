@@ -20,12 +20,22 @@ fn main() {
                                     ceiling,
                                     available,
                                 };
-                                out.push(match g.decide() {
-                                    Forbidden => 'F',
-                                    OverBudget => 'B',
-                                    Pending => 'P',
-                                    Allowed => 'A',
-                                });
+                                for incident in flags {
+                                    for max_cost in [1, u64::MAX] {
+                                        let result =
+                                            if (incident && ceiling > 0) || ceiling > max_cost {
+                                                Forbidden
+                                            } else {
+                                                g.decide()
+                                            };
+                                        out.push(match result {
+                                            Forbidden => 'F',
+                                            OverBudget => 'B',
+                                            Pending => 'P',
+                                            Allowed => 'A',
+                                        });
+                                    }
+                                }
                             }
                         }
                     }
