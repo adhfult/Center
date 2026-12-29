@@ -459,6 +459,38 @@ try {
       await page.locator('.workNode').nth(23).waitFor()
       await click('Close activity')
       assert.equal(await panel.count(), 0)
+      await page.setViewportSize({ width: 1440, height: 900 })
+      const backgroundRefresh = async () => {
+        const reply = page.waitForResponse(
+          (r) =>
+            r.url() === origin + '/api' &&
+            r.request().postDataJSON()?.op === 'state' &&
+            r.request().postDataJSON()?.ifCurrent,
+        )
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        return (await reply).json()
+      }
+      assert.deepEqual(await backgroundRefresh(), { unchanged: true })
+      assert.throws(
+        () => cli('request', 'test1', 'briefing', 'local', 'draft', 'write', 'document.md', '1'),
+        (err) => err.status === 2,
+      )
+      assert.equal((await backgroundRefresh()).tasks.length, 500)
+      await overview.click()
+      const age = page.locator('.queueitem .end small').first()
+      await age.waitFor()
+      const originalAge = await age.textContent()
+      // A clock tick on an unchanged snapshot must still update relative times.
+      await page.evaluate(() => {
+        const now = Date.now
+        Date.now = () => now() + 7200000
+      })
+      assert.deepEqual(await backgroundRefresh(), { unchanged: true })
+      await page.waitForFunction(
+        (old) => document.querySelector('.queueitem .end small')?.textContent !== old,
+        originalAge,
+      )
+      assert.match(await age.textContent(), /h ago/)
       assert.deepEqual(errors, [])
       console.log(backend, 'warm project navigation ms', results)
     } finally {

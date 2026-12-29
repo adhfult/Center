@@ -23,6 +23,7 @@ import {
   statusLabel,
   Mark,
   ago,
+  useRefreshClock,
   Status,
   ActionMark,
   Empty,
@@ -304,6 +305,11 @@ function Ring() {
     </section>
   )
 }
+function Elapsed({ since }: { since: number }) {
+  useRefreshClock()
+  return <small>{ago(since)}</small>
+}
+
 export function RowButton({ row: r }: { row: Row }) {
   const { data, open, taskName } = useCenter(),
     t = data.tasks.find((t) => t.spec.id === r.task)!
@@ -337,7 +343,7 @@ export function RowButton({ row: r }: { row: Row }) {
       </span>
       <span className="end">
         <b>{money(r.ceiling_cents)}</b>
-        <small>{ago(r.since)}</small>
+        <Elapsed since={r.since} />
       </span>
       <ChevronRight size={15} />
     </button>

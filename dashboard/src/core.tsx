@@ -283,6 +283,9 @@ type Context = ReturnType<typeof displayNames> & {
   selected: string
   setSelected: (id: string) => void
 }
+// Consumers of wall time can refresh without invalidating all workspace views.
+export const RefreshClock = createContext(0)
+export const useRefreshClock = () => useContext(RefreshClock)
 export const AppContext = createContext<Context>(null!)
 export const useCenter = () => useContext(AppContext)
 const instance = document.querySelector<HTMLMetaElement>('meta[name="center-instance"]')!.content

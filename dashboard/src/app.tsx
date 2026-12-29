@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import {
   AppContext,
+  RefreshClock,
   displayNames,
   TaskSelect,
   Modal,
@@ -464,8 +465,8 @@ function App() {
       })
       if (n !== sequence.current) return
       if ('unchanged' in v) {
-        // Independent notebook and clock views still need a refresh.
-        setData((old) => old && { ...old })
+        // Keep the snapshot identity. The separate clock already notified
+        // relative timestamps and the independently stored notebook.
         error('')
         return
       }
@@ -611,7 +612,10 @@ function App() {
   useEffect(() => {
     if (blocked && modal && modal.kind !== 'settings') show(null)
   }, [blocked, modal])
-  const count = (!blocked && data?.inbox.rows.filter((r) => r.need === 'approval').length) || 0
+  const count = useMemo(
+    () => (!blocked && data?.inbox.rows.filter((r) => r.need === 'approval').length) || 0,
+    [blocked, data],
+  )
   const alerts = useMemo(() => {
     const planState = data && plans(data)
     return (
@@ -630,7 +634,7 @@ function App() {
     )
   }, [data, blocked, day])
   const landing = data && data.tasks.length > 24 && (page === 'Projects' || page === 'Overview')
-  const task = data?.tasks.find((t) => t.spec.id === selected)
+  const task = useMemo(() => data?.tasks.find((t) => t.spec.id === selected), [data, selected])
   const create = () =>
     open(
       page === 'Skill library'
@@ -645,6 +649,67 @@ function App() {
       : page === 'Evidence' && task
         ? 'Add evidence'
         : 'New task'
+  // Stable workspace controls have no route-dependent state. Keep their
+  // buttons and icons intact when only the active navigation link changes.
+  const sideTools = useMemo(
+    () => (
+      <div className="sidebottom">
+        <button
+          className="plain"
+          title="Activity"
+          aria-label="Activity"
+          aria-pressed={inspect}
+          disabled={blocked || !data?.tasks.length}
+          onClick={() => {
+            inspectActivity(!inspect)
+            mob(false)
+          }}
+        >
+          <Clock3 />
+          <span>Activity</span>
+        </button>
+        <button
+          disabled={blocked}
+          className="plain"
+          title="Task guide"
+          onClick={() => open({ kind: 'guide' })}
+        >
+          <ListChecks />
+          <span>Task guide</span>
+        </button>
+        <button title="Settings" className="plain" onClick={() => open({ kind: 'settings' })}>
+          <Settings />
+          <span>Settings</span>
+        </button>
+        <button
+          className="engine plain"
+          title="Workspace details"
+          aria-label="Workspace details"
+          disabled={!data}
+          data-offline={blocked}
+          onClick={() => open({ kind: 'settings' })}
+        >
+          <div className="engineIcon">
+            <Laptop size={17} />
+          </div>
+          <span>
+            <strong>{data?.demo ? 'Practice mode' : 'On this device'}</strong>
+            <small>
+              <i />
+              {blocked
+                ? 'Refresh needed'
+                : !data
+                  ? 'Opening…'
+                  : data.demo
+                    ? 'Temporary data'
+                    : 'Local workspace'}
+            </small>
+          </span>
+        </button>
+      </div>
+    ),
+    [blocked, data, inspect, open],
+  )
   const nav = (names: Page[]) =>
     names.map((name) => (
       <PageLink
@@ -696,60 +761,7 @@ function App() {
           <small>Analysis</small>
           {nav(['Analytics', 'Experiments', 'Simulation'])}
         </nav>
-        <div className="sidebottom">
-          <button
-            className="plain"
-            title="Activity"
-            aria-label="Activity"
-            aria-pressed={inspect}
-            disabled={blocked || !data?.tasks.length}
-            onClick={() => {
-              inspectActivity(!inspect)
-              mob(false)
-            }}
-          >
-            <Clock3 />
-            <span>Activity</span>
-          </button>
-          <button
-            disabled={blocked}
-            className="plain"
-            title="Task guide"
-            onClick={() => open({ kind: 'guide' })}
-          >
-            <ListChecks />
-            <span>Task guide</span>
-          </button>
-          <button title="Settings" className="plain" onClick={() => open({ kind: 'settings' })}>
-            <Settings />
-            <span>Settings</span>
-          </button>
-          <button
-            className="engine plain"
-            title="Workspace details"
-            aria-label="Workspace details"
-            disabled={!data}
-            data-offline={blocked}
-            onClick={() => open({ kind: 'settings' })}
-          >
-            <div className="engineIcon">
-              <Laptop size={17} />
-            </div>
-            <span>
-              <strong>{data?.demo ? 'Practice mode' : 'On this device'}</strong>
-              <small>
-                <i />
-                {blocked
-                  ? 'Refresh needed'
-                  : !data
-                    ? 'Opening…'
-                    : data.demo
-                      ? 'Temporary data'
-                      : 'Local workspace'}
-              </small>
-            </span>
-          </button>
-        </div>
+        {sideTools}
       </aside>
       <div className="workspace" inert={mobile}>
         <header className="topbar">
@@ -911,16 +923,18 @@ function App() {
                       </div>
                     )}
                     {landing ? (
-                      <div className="landingViews">
-                        <LandingView View={ProjectTimeline} active={page === 'Projects'} />
-                        <LandingView View={WorkspaceOverview} active={page === 'Overview'} />
-                      </div>
+                      <RefreshClock.Provider value={clock}>
+                        <div className="landingViews">
+                          <LandingView View={ProjectTimeline} active={page === 'Projects'} />
+                          <LandingView View={WorkspaceOverview} active={page === 'Overview'} />
+                        </div>
+                      </RefreshClock.Provider>
                     ) : page === 'Today' ? (
                       <Today />
                     ) : page === 'Projects' ? (
                       <Projects />
                     ) : page === 'Knowledge' ? (
-                      <Knowledge />
+                      <Knowledge clock={clock} />
                     ) : page === 'Experiments' ? (
                       <Lab />
                     ) : page === 'Budgets' ? (

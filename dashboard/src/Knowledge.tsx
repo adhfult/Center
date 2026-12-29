@@ -17,7 +17,7 @@ type Fact = {
 }
 const recheck = (f: Fact) => f.support === 'review' || f.support === 'missing'
 type Book = { revision: number; facts: Fact[] }
-export function Knowledge() {
+export function Knowledge({ clock }: { clock: number }) {
   const { data, taskName, go, notice, open } = useCenter()
   const [book, set] = useState<Book>()
   const [query, search] = useState('')
@@ -39,7 +39,7 @@ export function Knowledge() {
     return () => {
       alive = false
     }
-  }, [retry, data])
+  }, [retry, data, clock])
   const facts = book?.facts || []
   const past = new Set(facts.filter((f) => f.superseded).map((f) => f.id))
   const [reviewsOnly, filter] = useState(false)
