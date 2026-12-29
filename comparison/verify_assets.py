@@ -5,7 +5,7 @@ from pathlib import Path
 import tarfile
 
 ROOT = Path(__file__).resolve().parent.parent
-report = json.loads((ROOT / "comparison/results/v031.json").read_bytes())
+report = json.loads((ROOT / "comparison/results/v032.json").read_bytes())
 native = json.loads((ROOT / "comparison/results/v02-native.json").read_bytes())
 for arch in ("x86_64", "arm64"):
     path = ROOT / "dist" / f"center-dashboard-linux-{arch}.tar.gz"
@@ -41,6 +41,8 @@ for arch in ("x86_64", "arm64"):
                          "target/release/center-blood", "target/release/center", "comparison/results/v02.json",
                          "comparison/results/v021.json", "docs/v021.md",
                          "comparison/results/v022.json", "docs/v022.md",
+                         "comparison/results/v032.json", "docs/v032.md",
+                         "comparison/v032_cases.json", "comparison/v032_labels.json",
                          "comparison/results/v031.json", "docs/v031.md",
                          "comparison/v031_conflicts.json", "comparison/v031_labels.json", "comparison/v031_cases.json",
                          "comparison/results/v03.json", "docs/v03.md", "dashboard/reviews.py",

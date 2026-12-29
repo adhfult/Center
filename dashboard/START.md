@@ -1,4 +1,6 @@
-# Center 0.3.1 for Linux
+# Center 0.3.2 for Linux
+
+[Local model limits and navigation results](docs/v032.md)
 
 [What changed in proposal review and large workspaces](docs/v031.md)
 
