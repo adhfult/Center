@@ -2,7 +2,7 @@
 
 **Blood remains the default.** Both implementations passed the same functional checks. The tables compare local builds on this host. They include process startup and filesystem waits. The dashboard is shared between the engines.
 
-The browser and release rehearsal results below describe the earlier 7590a80 build. The [software qualification report](software-qualification.md) covers the revised dashboard, experiment protocol and recovery comparison. Native code and release binaries are unchanged.
+The browser and release rehearsal results below describe the earlier 7590a80 build. The [software qualification report](software-qualification.md) covers the revised dashboard, experiment protocol and recovery comparison. See the [subsequent controlled navigation comparison](navigation.md) for the latest dashboard. Native code and release binaries are unchanged.
 
 ## Native Linux x86-64
 

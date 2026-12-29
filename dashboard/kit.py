@@ -7,7 +7,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ("index.html", "app.css", "app.js", "dm-sans.woff2", "app.js.LEGAL.txt",
           "FONT-LICENSE.txt", "THIRD-PARTY.txt")
-DOCS = ("advisor", "workspace", "dashboard", "architecture", "security", "operations", "qualification", "proof", "insights", "planning", "recovery", "upgrade", "results", "software-qualification")
+DOCS = ("advisor", "workspace", "dashboard", "architecture", "security", "operations", "qualification", "proof", "insights", "planning", "recovery", "upgrade", "results", "software-qualification", "navigation")
 
 
 def kit(arch):
@@ -20,6 +20,8 @@ def kit(arch):
         files[name] = name
     for name in ("examples/task.json", "examples/required-tests.json", "examples/skill.json", "examples/preview.json",
                  "comparison/results/qualification-main.json", "comparison/results/software.json",
+                 "comparison/results/navigation.json", "comparison/results/navigation-first.json",
+                 "comparison/results/navigation-routing.json",
                  "comparison/results/groups.txt", "comparison/results/writes.txt", "comparison/results/upgraded.json",
                  "comparison/results/release.txt", "comparison/results/arm64-emulated.txt"):
         files[name] = name

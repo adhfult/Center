@@ -4,7 +4,7 @@ A local command center for agent work. Open tasks, choose a skill and model role
 
 Use [Today and Projects](docs/workspace.md) to follow deadlines and dependencies. Review [shared budgets](docs/operations.md#upgrading-a-shared-budget), [local suggestions](docs/advisor.md) and [blinded experiments](docs/insights.md) before relying on them. The notebook is manual. Simulation opens on recorded history. Proposed changes run in temporary copies.
 
-Start with the [operator guide](docs/operations.md), [implementation record](docs/implementation.md), [software checks](docs/software-qualification.md), [native comparison](docs/results.md) or [research and roadmap](docs/roadmap.md).
+Start with the [operator guide](docs/operations.md), [implementation record](docs/implementation.md), [software checks](docs/software-qualification.md), [large workspace performance](docs/navigation.md), [native comparison](docs/results.md) or [research and roadmap](docs/roadmap.md).
 
 **An approval is a recorded decision.** You operate any external tools yourself. Neither CLI executes commands, calls models, publishes or pays. The optional dashboard advisor sends reviewed fields only to a local model you configure. It cannot act on suggestions.
 

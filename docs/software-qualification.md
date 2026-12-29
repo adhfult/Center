@@ -4,6 +4,8 @@
 
 The strongest improvement is the ability to tell two internally valid backups apart. A trusted checkpoint made before an incident lets an operator check the restored workspace against a separate record. The second improvement concerns model comparisons. Related or previously exposed cases can no longer support a recommendation in a new study when their relationship is recorded.
 
+The [follow-up comparison](navigation.md) measures the same 500-task route with a fixed competing workload. This report records the earlier results.
+
 ## What changed
 
 - **Recovery.** Save a [checkpoint](recovery.md#keep-an-independent-checkpoint) in Workspace settings. Keep it separately from the workspace and its backups. The comparison checks native histories and shared funding. It gives before and after amounts, including loss and holds. It cannot establish the origin of a file, uncover charges after capture or verify continuity from a longer history. Treat every difference as a reason to reconcile.
