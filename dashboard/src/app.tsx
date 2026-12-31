@@ -403,6 +403,7 @@ function focusHeading() {
 // Keep at most the two read-only landing views while switching between them.
 // A filter, page change or disclosure makes the view disposable on departure,
 // preserving the initial state on return. Inert removes it from tab order.
+const Brand = memo(Logo)
 const ProjectTimeline = memo(Projects)
 const WorkspaceOverview = memo(Overview)
 const ActivityPanel = memo(Inspector)
@@ -440,6 +441,7 @@ const PageLink = memo(function PageLink({
   go: (page: Page) => void
 }) {
   const Icon = pages[name]
+  const icon = useMemo(() => <Icon />, [Icon])
   return (
     <a
       title={name}
@@ -452,7 +454,7 @@ const PageLink = memo(function PageLink({
         go(name)
       }}
     >
-      <Icon />
+      {icon}
       <span>{name}</span>
       {!!count && <b>{count}</b>}
     </a>
@@ -662,20 +664,34 @@ function App() {
   }, [data, blocked, day])
   const landing = data && data.tasks.length > 24 && (page === 'Projects' || page === 'Overview')
   const task = useMemo(() => data?.tasks.find((t) => t.spec.id === selected), [data, selected])
-  const create = () =>
-    open(
-      page === 'Skill library'
-        ? { kind: 'pack' }
-        : page === 'Evidence' && task
-          ? { kind: 'proof', task }
-          : { kind: 'create' },
-    )
-  const button =
-    page === 'Skill library'
-      ? 'New skill'
-      : page === 'Evidence' && task
-        ? 'Add evidence'
-        : 'New task'
+  // Overview and Projects have the same actions. Keep the controls mounted
+  // across a route change, but replace handlers when their target changes.
+  const evidenceTask = page === 'Evidence' ? task : undefined
+  const newSkill = page === 'Skill library'
+  const create = useCallback(() =>
+    open(newSkill ? { kind: 'pack' } : evidenceTask
+      ? { kind: 'proof', task: evidenceTask }
+      : { kind: 'create' }),
+    [newSkill, evidenceTask, open],
+  )
+  const canCreate = !blocked && ![
+    'Handoffs', 'Analytics', 'Approvals', 'Experiments',
+    'Simulation', 'Knowledge', 'Budgets',
+  ].includes(page)
+  const headingActions = useMemo(() => (
+    <div className="actions">
+      <button className="refresh" aria-label="Refresh workspace"
+        onClick={() => refresh()} disabled={busy}>
+        <RefreshCw className={busy ? 'spin' : ''} /> <span>Refresh</span>
+      </button>
+      {canCreate && (
+        <button className="primary" onClick={create}>
+          <Plus />
+          {newSkill ? 'New skill' : evidenceTask ? 'Add evidence' : 'New task'}
+        </button>
+      )}
+    </div>
+  ), [busy, refresh, create, canCreate, newSkill, evidenceTask])
   // Stable workspace controls have no route-dependent state. Keep their
   // buttons and icons intact when only the active navigation link changes.
   const sideTools = useMemo(
@@ -737,6 +753,81 @@ function App() {
     ),
     [blocked, data, inspect, open],
   )
+  // Navigation only changes the breadcrumb. Keep the other topbar controls
+  // and the localized overview date stable across route changes.
+  const menuControls = useMemo(() => (
+    <>
+      <button
+        className="icon narrow"
+        aria-label="Open menu"
+        aria-expanded={mobile}
+        aria-controls="sidebar"
+        onClick={() => mob(true)}
+      >
+        <Menu />
+      </button>
+      <button
+        aria-label="Toggle sidebar"
+        aria-expanded={!compact}
+        aria-controls="sidebar"
+        className="icon wideOnly"
+        onClick={() => collapse(!compact)}
+      >
+        <PanelLeft />
+      </button>
+      <span className="vert" />
+    </>
+  ), [mobile, compact])
+  const workspaceActions = useMemo(
+    () => (
+      <>
+        <div className="spacer" />
+        <button
+          disabled={!data || blocked}
+          className="find"
+          aria-label="Search"
+          onClick={() => open({ kind: 'search' })}
+        >
+          <Search />
+          <span>Search workspace</span>
+          <kbd>{navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>
+        </button>
+        <button
+          aria-label={'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode'}
+          title="Toggle appearance"
+          className="icon"
+          onClick={toggle}
+        >
+          {theme === 'light' ? <Moon /> : <Sun />}
+        </button>
+        <button
+          disabled={!data || blocked}
+          className="icon bell"
+          aria-label="Notifications"
+          onClick={() => open({ kind: 'alerts' })}
+        >
+          <Bell />
+          {alerts && <i />}
+        </button>
+        <span className="vert" />
+        <button
+          className="avatar"
+          aria-label="Workspace settings"
+          disabled={!data}
+          onClick={() => open({ kind: 'settings' })}
+        >
+          <UserRound size={17} />
+        </button>
+      </>
+    ),
+    [alerts, blocked, data, open, theme, toggle],
+  )
+  const overviewDate = useMemo(
+    () => new Date(clock).toLocaleDateString('en-US', {
+      weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+    }),
+    [clock],
+  )
   const nav = (names: Page[]) =>
     names.map((name) => (
       <PageLink
@@ -775,7 +866,7 @@ function App() {
         }}
       >
         <div className="brandarea">
-          <Logo />
+          <Brand />
           <button aria-label="Close menu" className="icon narrow" onClick={() => mob(false)}>
             <X />
           </button>
@@ -792,25 +883,7 @@ function App() {
       </aside>
       <div className="workspace" inert={mobile}>
         <header className="topbar">
-          <button
-            className="icon narrow"
-            aria-label="Open menu"
-            aria-expanded={mobile}
-            aria-controls="sidebar"
-            onClick={() => mob(true)}
-          >
-            <Menu />
-          </button>
-          <button
-            aria-label="Toggle sidebar"
-            aria-expanded={!compact}
-            aria-controls="sidebar"
-            className="icon wideOnly"
-            onClick={() => collapse(!compact)}
-          >
-            <PanelLeft />
-          </button>
-          <span className="vert" />
+          {menuControls}
           <button
             className="plain location"
             disabled={!data}
@@ -820,86 +893,21 @@ function App() {
             <ChevronRight size={15} />
             <strong>{page}</strong>
           </button>
-          <div className="spacer" />
-          <button
-            disabled={!data || blocked}
-            className="find"
-            aria-label="Search"
-            onClick={() => open({ kind: 'search' })}
-          >
-            <Search />
-            <span>Search workspace</span>
-            <kbd>{navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>
-          </button>
-          <button
-            aria-label={'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode'}
-            title="Toggle appearance"
-            className="icon"
-            onClick={toggle}
-          >
-            {theme === 'light' ? <Moon /> : <Sun />}
-          </button>
-          <button
-            disabled={!data || blocked}
-            className="icon bell"
-            aria-label="Notifications"
-            onClick={() => open({ kind: 'alerts' })}
-          >
-            <Bell />
-            {alerts && <i />}
-          </button>
-          <span className="vert" />
-          <button
-            className="avatar"
-            aria-label="Workspace settings"
-            disabled={!data}
-            onClick={() => open({ kind: 'settings' })}
-          >
-            <UserRound size={17} />
-          </button>
+          {workspaceActions}
         </header>
         {data && context ? (
           <AppContext.Provider value={context}>
             <div className={inspect && !blocked ? 'withInspector' : undefined}>
-              <main key={landing ? 'landing' : page}>
+              <main
+                key={landing ? 'landing' : page}
+                className={landing && !blocked ? 'largeLanding' : undefined}
+              >
                 <div className="heading">
                   <div>
                     <h1 tabIndex={-1}>{page}</h1>
-                    <p>
-                      {subtitles[page] ||
-                        new Date(clock).toLocaleDateString('en-US', {
-                          weekday: 'long',
-                          month: 'long',
-                          day: 'numeric',
-                          year: 'numeric',
-                        })}
-                    </p>
+                    <p>{subtitles[page] || overviewDate}</p>
                   </div>
-                  <div className="actions">
-                    <button
-                      className="refresh"
-                      aria-label="Refresh workspace"
-                      onClick={() => refresh()}
-                      disabled={busy}
-                    >
-                      <RefreshCw className={busy ? 'spin' : ''} /> <span>Refresh</span>
-                    </button>
-                    {!blocked &&
-                      ![
-                        'Handoffs',
-                        'Analytics',
-                        'Approvals',
-                        'Experiments',
-                        'Simulation',
-                        'Knowledge',
-                        'Budgets',
-                      ].includes(page) && (
-                        <button className="primary" onClick={create}>
-                          <Plus />
-                          {button}
-                        </button>
-                      )}
-                  </div>
+                  {headingActions}
                 </div>
                 {blocked ? (
                   <section className="panel workStack">

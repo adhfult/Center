@@ -1,6 +1,6 @@
 """First-attempt collector. Never open the answer key during model inference."""
 import argparse
-from v031_reference import load_reference, trial
+from v031_reference import ROOT, install, load_reference, trial
 
 
 def main():
@@ -16,8 +16,17 @@ def main():
         p.error("Use a loopback port")
     reference = args.version == "v031"
     first032 = args.version == "v032"
-    if reference or first032:
-        load_reference(release=reference, first032=first032)
+    if args.version == "followup":
+        root = ROOT / "target/baseline-v032"
+        install(root, trial.V032_RELEASE)
+        if args.pressure:
+            trial.collect_batch(args.engine, "center-review", args.port, 4, 6 if args.engine == "blood" else 5,
+                                trial.V032_RELEASE_KNOWN, root, "v031")
+        else:
+            trial.collect_batch(args.engine, "center-review", args.port, args.first, args.first + 3,
+                                trial.V032_RELEASE, root, "v032")
+        return
+    load_reference(release=reference, first032=first032)
     if args.pressure:
         if reference:
             p.error("Replay only registered 0.3.2 reviewers")

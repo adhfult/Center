@@ -147,6 +147,14 @@ class NavigationReport(unittest.TestCase):
         for rows in self.logs.values():
             rows[0]['release'] = 'v031'
         self.assertEqual(self.report()['baseline'], 'v031')
+        (results / 'v032.json').write_bytes((results / 'navigation.json').read_bytes())
+        for rows in self.logs.values():
+            rows[0]['release'] = 'v032'
+        self.assertEqual(self.report()['baseline'], 'v032')
+        (results / 'v033.json').write_bytes((results / 'navigation.json').read_bytes())
+        for rows in self.logs.values():
+            rows[0]['release'] = 'v033'
+        self.assertEqual(self.report()['baseline'], 'v033')
         self.open_rust['traces'].pop()
         with self.assertRaisesRegex(ValueError, 'traces'):
             self.report()
@@ -173,6 +181,11 @@ class NavigationReport(unittest.TestCase):
         self.assertFalse(report['passed'])
         with self.assertRaisesRegex(ValueError, 'Repeated engine'):
             navigation_report.qualification(paths[:4] * 2)
+        with self.assertRaisesRegex(ValueError, 'Repeated engine'):
+            navigation_report.qualification(paths, previous=report)
+        report["rounds"][0]["chrome"] = "different"
+        with self.assertRaisesRegex(ValueError, 'Chrome'):
+            navigation_report.qualification(paths, previous=report)
         with self.assertRaisesRegex(ValueError, 'in order'):
             navigation_report.qualification(paths[2:] + paths[:2])
 

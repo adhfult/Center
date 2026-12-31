@@ -1,0 +1,638 @@
+{
+ "blood": {
+  "rows": [
+   {
+    "engine": "blood",
+    "case": 11,
+    "answers": [
+     "missing",
+     "addressed",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 41099,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     2,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 2,
+    "answers": [
+     "missing",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 26389,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 5,
+    "answers": [
+     "unclear",
+     "missing",
+     "missing"
+    ],
+    "error": null,
+    "ms": 29877,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 8,
+    "answers": [
+     "unclear",
+     "missing",
+     "missing"
+    ],
+    "error": null,
+    "ms": 13453,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 9,
+    "answers": [
+     "missing",
+     "addressed",
+     "missing"
+    ],
+    "error": null,
+    "ms": 12490,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     1,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 6,
+    "answers": [
+     "missing",
+     "unclear",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 17405,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 7,
+    "answers": [
+     "addressed",
+     "addressed",
+     "missing"
+    ],
+    "error": null,
+    "ms": 18360,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     2,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 4,
+    "answers": [
+     "unclear",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 17865,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 1,
+    "answers": [
+     "unclear",
+     "missing",
+     "missing"
+    ],
+    "error": null,
+    "ms": 25128,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 10,
+    "answers": [
+     "unclear",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 60163,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 3,
+    "answers": [
+     "addressed",
+     "addressed",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 72349,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     2,
+     null
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 0,
+    "answers": [
+     "addressed",
+     "missing",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 25735,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     null,
+     null
+    ]
+   }
+  ],
+  "score": {
+   "engine": "blood",
+   "model": "center-review",
+   "total": 36,
+   "answered": 36,
+   "unanswered_positive": 0,
+   "exact": 30,
+   "failed": 0,
+   "unclear": 13,
+   "addressed": 7,
+   "false_positive": 0,
+   "missed_positive": 5,
+   "negative_or_partial": 24,
+   "passed": true,
+   "wrong_citations": []
+  },
+  "lost_support": [
+   [
+    1,
+    1
+   ],
+   [
+    8,
+    2
+   ]
+  ]
+ },
+ "rust": {
+  "rows": [
+   {
+    "engine": "rust",
+    "case": 11,
+    "answers": [
+     "missing",
+     "addressed",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 30213,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     2,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 2,
+    "answers": [
+     "missing",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 12342,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 5,
+    "answers": [
+     "unclear",
+     "missing",
+     "missing"
+    ],
+    "error": null,
+    "ms": 12811,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 8,
+    "answers": [
+     "unclear",
+     "missing",
+     "missing"
+    ],
+    "error": null,
+    "ms": 22068,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 9,
+    "answers": [
+     "missing",
+     "addressed",
+     "missing"
+    ],
+    "error": null,
+    "ms": 18390,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     1,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 6,
+    "answers": [
+     "missing",
+     "unclear",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 15402,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 7,
+    "answers": [
+     "addressed",
+     "addressed",
+     "missing"
+    ],
+    "error": null,
+    "ms": 16529,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     2,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 4,
+    "answers": [
+     "unclear",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 15816,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 1,
+    "answers": [
+     "unclear",
+     "missing",
+     "missing"
+    ],
+    "error": null,
+    "ms": 17049,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 10,
+    "answers": [
+     "unclear",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 24323,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 3,
+    "answers": [
+     "addressed",
+     "addressed",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 24932,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     2,
+     null
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 0,
+    "answers": [
+     "addressed",
+     "missing",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 17301,
+    "model": "center-review",
+    "pins": {
+     "v033_cases.json": "e29812223d72e0e13c8272004128f08c77a291e0a02d0d5e3ab9787aae541b4e",
+     "v033_labels.json": "6e69f14b1e28bb833427cc216cb89aad3b0cf3e3fcf27101d420dfe24471738a",
+     "advisor.py": "03d0b8354c23285ad4fce207e00561ae8dadf947a707ad36b4c276b96349bc0a",
+     "countercheck.py": "20412d21117db72538a577a59285aeae43823a420514bf72afc3baa8f13f0fe4",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     null,
+     null
+    ]
+   }
+  ],
+  "score": {
+   "engine": "rust",
+   "model": "center-review",
+   "total": 36,
+   "answered": 36,
+   "unanswered_positive": 0,
+   "exact": 30,
+   "failed": 0,
+   "unclear": 13,
+   "addressed": 7,
+   "false_positive": 0,
+   "missed_positive": 5,
+   "negative_or_partial": 24,
+   "passed": true,
+   "wrong_citations": []
+  },
+  "lost_support": [
+   [
+    1,
+    1
+   ],
+   [
+    8,
+    2
+   ]
+  ]
+ }
+}

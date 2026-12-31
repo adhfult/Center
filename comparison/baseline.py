@@ -31,6 +31,56 @@ def main():
         sys.path.insert(0, str(dashboard))
         import review_holdout
         subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
+                        ROOT / "comparison/v034-first.patch"], cwd=stage, check=True, timeout=12)
+        first = TARGET / "baseline-v034-first"
+        first.mkdir(exist_ok=True)
+        for name in review_holdout.MODULES:
+            review_holdout.pinned(stage / name, review_holdout.V034)
+            shutil.copyfile(stage / name, first / name)
+        # The 0.3.3 control was local. Recover it from its verified source
+        # snapshot before applying the older reverse patches.
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
+                        ROOT / "comparison/v033-baseline.patch"], cwd=stage, check=True, timeout=12)
+        subprocess.run(["node", "build.mjs"], cwd=stage, check=True, timeout=90)
+        report = json.loads((ROOT / "comparison/results/v033.json").read_bytes())
+        dest = TARGET / "baseline-v033"
+        dest.mkdir(exist_ok=True)
+        for name in ("app.js", "app.css", *review_holdout.MODULES):
+            browser = name.startswith("app.")
+            path = (stage / "public" if browser else stage) / name
+            expected = report["hashes"]["current/" + name] if browser else report["release_pins"][name]
+            if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                raise ValueError("0.3.3 reference mismatch for " + name)
+            if not (dest / name).exists() or (dest / name).read_bytes() != path.read_bytes():
+                shutil.copyfile(path, dest / name)
+        print("Verified 0.3.3 reviewer and browser assets.")
+        for suffix, pins in (("first", review_holdout.V033), ("prompt", review_holdout.V033_PROMPT)):
+            destination = TARGET / f"baseline-v033-{suffix}"
+            destination.mkdir(exist_ok=True)
+            for name in review_holdout.MODULES:
+                review_holdout.pinned(stage / name, review_holdout.V033_RELEASE)
+                shutil.copyfile(stage / name, destination / name)
+            subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
+                            ROOT / f"comparison/v033-{suffix}.patch"], cwd=destination, check=True, timeout=12)
+            for name in review_holdout.MODULES:
+                review_holdout.pinned(destination / name, pins)
+        # Recover the exact v0.3.2 release before replaying its historical patches.
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
+                        ROOT / "comparison/v032-baseline.patch"], cwd=stage, check=True, timeout=12)
+        subprocess.run(["node", "build.mjs"], cwd=stage, check=True, timeout=90)
+        report = json.loads((ROOT / "comparison/results/v032.json").read_bytes())
+        dest = TARGET / "baseline-v032"
+        dest.mkdir(exist_ok=True)
+        for name in ("app.js", "app.css", *review_holdout.MODULES):
+            browser = name.startswith("app.")
+            path = (stage / "public" if browser else stage) / name
+            expected = report["hashes"]["current/" + name] if browser else report["release_pins"][name]
+            if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                raise ValueError("0.3.2 reference mismatch for " + name)
+            if not (dest / name).exists() or (dest / name).read_bytes() != path.read_bytes():
+                shutil.copyfile(path, dest / name)
+        print("Verified shipped reviewer and browser assets for v032.")
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
                         ROOT / "comparison/v032-first.patch"], cwd=stage, check=True, timeout=12)
         first = TARGET / "baseline-v032-first"
         first.mkdir(exist_ok=True)

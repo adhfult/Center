@@ -1,0 +1,33 @@
+--- a/advisor.py
++++ b/advisor.py
+@@ -408,18 +408,4 @@
+     right = "" if quote[-1] in ".!?" else re.split(r"[.!?]", proposal[start+len(quote):], 1)[0]
+     return left + quote + right
+-
+-
+-def review_prompt(contract):
+-    """Only decimal passage IDs from the schema enter the system instruction."""
+-    groups = []
+-    for field in contract["properties"].values():
+-        if field["type"] == "object":
+-            field = field["properties"]["decision"]
+-        lines = {int(option.split()[0]) for option in field["enum"]}
+-        groups.append(sorted(lines - {0}))
+-    return (REVIEW_SYSTEM + " For each criterion in order, compare these sentence numbers: "
+-            + json.dumps(groups, separators=(",", ":"))
+-            + ". Judge equivalent wording by meaning. A different verb can describe the same action. "
+-              "Check the rest for contradictions. A suggested sentence alone proves nothing.")
+ 
+ 
+@@ -840,9 +826,7 @@
+                 output_limit = min(3072, 72 + sum(160 if len(details(label)) > 1 else 28
+                                                   for label in payload["criteria"].values()))
+-            contract = schema(payload, wire=review)
+-            system = review_prompt(contract) if review else countercheck.SYSTEM if challenge else SYSTEM
+             body = dict(model=self.model, temperature=0, stream=True, max_tokens=output_limit,
+-                        response_format=dict(type="json_schema", json_schema=dict(name="review", schema=contract)),
+-                        messages=[dict(role="system", content=system), dict(role="user", content=message)])
++                        response_format=dict(type="json_schema", json_schema=dict(name="review", schema=schema(payload, wire=review))),
++                        messages=[dict(role="system", content=countercheck.SYSTEM if challenge else REVIEW_SYSTEM if review else SYSTEM), dict(role="user", content=message)])
+             conn.request("POST", "/v1/chat/completions", json.dumps(body), {"Content-Type": "application/json"})
+             with conn.getresponse() as response:

@@ -1,0 +1,104 @@
+--- a/advisor.py
++++ b/advisor.py
+@@ -174,13 +174,7 @@
+         criteria = {key: f"{key} · {label}" for key, label in criteria.items()}
+     # IDs keep decoding short, prevent fabricated excerpts and preserve every byte.
+-    return dict(mode="critique", reviewer=reviewer, proposal=passage_map(proposal), criteria=criteria)
+-
+-
+-def passage_map(proposal):
+-    """Use identical passage IDs for legacy plain text and numbered previews."""
+-    if isinstance(proposal, dict):
+-        return proposal
+     parts = re.split(r"(?<=[.!?;])(?=\s)|(?<=\n)(?=\S)", proposal, maxsplit=63)
+-    return {str(i): part for i, part in enumerate(parts, 1)}
++    passages = {str(i): part for i, part in enumerate(parts, 1)}
++    return dict(mode="critique", reviewer=reviewer, proposal=passages, criteria=criteria)
+ 
+ 
+@@ -190,10 +184,9 @@
+     if payload.get("mode") == "critique":
+         items = {}
+-        passages = passage_map(payload["proposal"])
+         for key, label in payload["criteria"].items():
+             choices = details(label)
+             # One short string per decision. A compound requirement still
+             # needs an explicit focus. Neither format can invent quotations.
+-            lines = candidates(label, passages)
++            lines = candidates(label, payload["proposal"])
+             decision = dict(type="string", enum=[
+                 f"{line} {rating}" for line in lines for rating in RATINGS
+@@ -242,5 +235,5 @@
+                     r"unknown|either|planned|possibly|sometime|subject to|at least|up to|between|"
+                     r"provisional|proposed|expected|nearly|tbd|tentatively|might|may(?!\s+\d)|could|should|"
+-                    r"usually|estimates|if|depend(?:s|ing)? on|likely|approx|potentially|tba|not yet|soon|aims? to)\b", re.I)
++                    r"usually|estimates|if|depending|likely|approximately|approx|potentially|tba|not yet)\b", re.I)
+ _NUMBER = re.compile(r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|dozen|hundred)\b", re.I)
+ _DATE = re.compile(
+@@ -388,5 +381,5 @@
+ 
+ def numbered_review(reply, payload):
+-    passages = passage_map(payload["proposal"])
++    passages = payload["proposal"]
+     if type(reply) is not dict or reply.keys() != payload["criteria"].keys():
+         raise ValueError
+@@ -405,41 +398,4 @@
+         expanded[key] = dict(focus=focus, quote=quote if len(quote) <= 160 else "", rating=item["rating"])
+     return grounded_review(expanded, dict(payload, proposal="".join(passages.values())))
+-
+-
+-_COLOR = r"(red|orange|yellow|green|blue|purple|white|black|gr[ae]y|brown|pink)"
+-_COLOR_OBJECT = re.compile(r"\b" + _COLOR + r"\s+([a-z]+)\b", re.I)
+-_OBJECT_COLOR = re.compile(r"\b([a-z]+)\s+(?:is|are|was|were|will be)\s+" + _COLOR + r"\b", re.I)
+-
+-
+-def colors(text):
+-    text = text.casefold().replace("grey", "gray")
+-    return set(_COLOR_OBJECT.findall(text)) | {
+-        (color, noun) for noun, color in _OBJECT_COLOR.findall(text)
+-    }
+-
+-
+-_ALLOCATION = re.compile(
+-    r"\b(\d+(?:\.\d+)?)\s+([a-z]+(?:\s+of\s+[a-z]+)?)\s+(?:to|for|at|in)\s+(?:the\s+)?"
+-    r"([a-z]+(?:\s+(?!(?:and|or|but)\b)[a-z]+){0,3})\b", re.I)
+-_DEADLINE = re.compile(r"\bwithin\s+(\w+)\s+(minute|hour|day|week|month|year)s?\b", re.I)
+-
+-
+-def claim_gap(label, quote, proposal):
+-    """A matching word or number may belong to a different fact. Only withhold support."""
+-    for color, noun in colors(label):
+-        if any(other != color and item == noun for other, item in colors(proposal)):
+-            return "unclear", "The proposal describes different colors for this item."
+-    if not set(_DEADLINE.findall(label.casefold())) <= set(_DEADLINE.findall(quote.casefold())):
+-        return "unclear", "Check whether the passage guarantees the requested time limit."
+-    allocations = _ALLOCATION.findall(quote.casefold())
+-    for amount, unit, target in _ALLOCATION.findall(label.casefold()):
+-        matching = {n for n, item, place in allocations if item == unit and place == target}
+-        if not matching or len(matching) != 1:
+-            return "unclear", "Check the item and destination for this quantity."
+-        if amount not in matching:
+-            return "missing", "The quantity shown for this destination differs from the requested amount."
+-    if not set(re.findall(r"\b\d+\b", label)) <= set(re.findall(r"\b\d+\b", quote)):
+-        return "unclear", "Check that all requested numbers appear in this passage."
+-    return None
+ 
+ 
+@@ -517,8 +473,4 @@
+                 elif re.search(r"\b(?:exact|full|calendar)\b.*\bdate\b", label, re.I) and not full_date(sentence):
+                     rating, reason = "unclear", "Check that the date is complete."
+-        if rating == "addressed":
+-            gap = claim_gap(_SCOPE.sub("", label), quote, proposal)
+-            if gap:
+-                rating, reason = gap
+         if rating == "missing" and re.search(r"\b(?:time|date|hour)\b", label, re.I) and re.search(
+                 r"\b(?:morning|afternoon|evening|night|sometime|around noon|early|late)\b", proposal, re.I):
+@@ -532,7 +484,5 @@
+             # A reference to one requested detail is evidence of a partial answer.
+             if any(concepts(part) and concepts(part) <= concepts(proposal)
+-                   for part in details(label)) or any(
+-                       len(concepts(label) & concepts(part)) >= 2 and not countercheck.rival_subject(label, part)
+-                       for part in passage_map(proposal).values()):
++                   for part in details(label)):
+                 rating, reason = "unclear", "Check every part of this requirement separately."
+         if rating == "missing" and not lacks_role(label, proposal):

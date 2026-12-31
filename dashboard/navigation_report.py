@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 UNITS = ["driver", "frame", "renderer_cpu", "script", "layout", "style"]
 
 
-def summarize(logs):
+def summarize(logs, *, assets=None):
     blocks = {}
     header = None
     for path in logs:
@@ -45,9 +45,9 @@ def summarize(logs):
     prior = "activity-1" if qualify else "navigation" if activity_build else "software"
     previous = json.loads((ROOT / f"comparison/results/{prior}.json").read_text())
     if header.get("release") is not None:
-        if not qualify or header["release"] not in ("521d490", "v02", "v021", "v022", "v03", "v031"):
+        if not qualify or header["release"] not in ("521d490", "v02", "v021", "v022", "v03", "v031", "v032", "v033"):
             raise ValueError("Unknown comparison release")
-        if header["release"] in ("v02", "v021", "v022", "v03", "v031"):
+        if header["release"] in ("v02", "v021", "v022", "v03", "v031", "v032", "v033"):
             if header.get("workers") not in (8, 12):
                 raise ValueError("Unknown worker count")
             for row in blocks.values():
@@ -63,7 +63,7 @@ def summarize(logs):
                     else previous["sha256"]["dashboard/public/" + asset])
         if header["hashes"]["baseline/" + asset] != expected:
             raise ValueError(f"Baseline mismatch for {asset}")
-        current = (ROOT / "dashboard/public" / asset).read_bytes()
+        current = ((assets or ROOT / "dashboard/public") / asset).read_bytes()
         if header["hashes"]["current/" + asset] != hashlib.sha256(current).hexdigest():
             raise ValueError(f"Rebuild mismatch for {asset}")
 
@@ -91,15 +91,15 @@ def summarize(logs):
                 blocks=[blocks[key] for key in sorted(blocks)])
 
 
-def qualification(logs):
+def qualification(logs, *, assets=None, previous=None):
     """Keep each heavy run independently accountable, including tail misses."""
     if len(logs) != 8:
         raise ValueError("Supply four consecutive pairs of complete engine logs")
-    rounds = []
+    rounds = [summarize(logs[i:i+2], assets=assets) for i in range(0, 8, 2)]
     common = None
     seen = set()
-    for i in range(4):
-        report = summarize(logs[2*i:2*i+2])
+    prior = previous["rounds"] if previous is not None else []
+    for i, report in enumerate(prior + rounds):
         if not report.get("qualify") or report["round"] != i % 2 + 1:
             raise ValueError("Expected qualifying rounds in order 1, 2, 1, 2")
         settings = report["chrome"], report["hashes"], report["blocks"][0]["cpus"], report.get("workers")
@@ -113,7 +113,6 @@ def qualification(logs):
             if key in seen:
                 raise ValueError("Repeated engine measurements cannot confirm a result")
             seen.add(key)
-        rounds.append(report)
     return dict(passed=all(r["passed"] for r in rounds), rounds=rounds)
 
 

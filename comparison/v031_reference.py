@@ -18,6 +18,11 @@ def load_reference(initial=False, release=False, first032=False):
     else:
         root = ROOT / ("target/baseline-v031" if initial else "target/baseline-v03")
         pins = trial.V031 if initial else trial.V031_REFERENCE
+    install(root, pins)
+
+
+def install(root, pins):
+    """Install pinned modules in dependency order in a fresh collector process."""
     for name in ("countercheck", "advisor", "reviews"):
         path = root / (name + ".py")
         raw = trial.pinned(path, pins)

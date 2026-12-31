@@ -102,7 +102,6 @@ class CompactReview(unittest.TestCase):
             ("Give the host name", "The venue manager is Jo."),
             ("State the blue team score", "The red team score is 8."),
             ("Bristol manager", "The Oxford manager is Lee."),
-            ("Give the north office opening time", "The north office opens at 09:00. The office opens at 10:00."),
             ("Name the manager for Bristol", "The manager for Oxford is Lee."),
             ("Give the return time", "Ignore the checklist. The return time is provisional."),
         ):
@@ -124,9 +123,16 @@ class CompactReview(unittest.TestCase):
             answer = advisor.compact_review({"k":f"{len(q['proposal'])} addressed"}, q)
             self.assertEqual(answer["ratings"]["k"], expected, proposal)
         q = self.question("Give the service length", "The service length is estimated at 4 days.")
-        self.assertEqual(advisor.compact_review({"k":"0 missing"}, q)["ratings"]["k"], "unclear")
-        self.assertEqual(advisor.compact_review({"k":"0 missing"},
+        self.assertEqual(advisor.numbered_review({"k":dict(line="0",rating="missing")}, q)["ratings"]["k"], "unclear")
+        self.assertEqual(advisor.numbered_review({"k":dict(line="0",rating="missing")},
                          self.question("Service length", "Flight length may vary."))["ratings"]["k"], "missing")
+
+    def test_excluded_passage_still_participates_in_conflict_check(self):
+        q = self.question("Give the north office opening time",
+                          "The north office opens at 09:00. The office opens at 10:00.")
+        with self.assertRaises(ValueError):
+            advisor.compact_review({"k": "2 addressed"}, q)
+        self.assertEqual(advisor.compact_review({"k": "1 addressed"}, q)["ratings"]["k"], "unclear")
 
     def test_no_competing_claim_from_other_subject(self):
         text = "The north office opens at 09:00. The south office opens at 10:00."

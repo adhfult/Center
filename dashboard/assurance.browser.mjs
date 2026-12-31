@@ -378,6 +378,7 @@ try {
       // Both landing views have been visited. The inactive view must never be
       // actionable, or serve an old summary once the workspace changes.
       const heading = async (name) => {
+        assert.equal(await page.locator('main.largeLanding').count(), 1)
         await page.locator('main h1:focus').filter({ hasText: name }).waitFor()
         assert.equal(new URL(page.url()).hash, '#' + name.toLowerCase())
         assert.equal(await page.evaluate(() => window.scrollY), 0)
@@ -390,11 +391,14 @@ try {
       const projects = page.getByRole('link', { name: 'Projects', exact: true })
       const timeline = page.getByRole('combobox', { name: 'Project timeline' })
       await page.locator('.bell i').waitFor()
+      const refreshButton = await page.locator('.heading .refresh').elementHandle()
       assert.equal(await page.locator('.workNode:visible').count(), 24)
       await page.evaluate(() => window.scrollTo(0, 450))
       await overview.focus()
       await page.keyboard.press('Enter')
       await heading('Overview')
+      assert(await refreshButton.evaluate((el) => el === document.querySelector('.heading .refresh')))
+      await refreshButton.dispose()
       assert.equal(await timeline.count(), 0)
       assert.equal(await page.locator('.workNode:visible').count(), 0)
       await page.goBack()

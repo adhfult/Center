@@ -71,9 +71,32 @@
   display: flex;
   flex-direction: column;
 }
+/* Keep the list width independent of card contents. Offscreen cards
+   retain their last measured height as the user moves between pages. */
+.projectGroup > .milestone,
+.projectGroup .workNode {
+  contain: inline-size layout style;
+  min-inline-size: 0;
+}
+/* The first few cards return inside or near the viewport. Laying them out
+   directly avoids waking another set of skipped subtrees on a route change.
+   Keep skipping distant cards, including those in subsequent groups. */
 .workNode {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 240px;
+}
+.projectGroup .workNode:nth-of-type(-n + 3) {
+  content-visibility: visible;
+}
+.projectGroup ~ .projectGroup .workNode,
+.milestone ~ .milestone .workNode {
+  content-visibility: auto;
+}
+/* These two panels follow the charts. Preserve their measured height when
+   offscreen so a long Overview need not lay out every row on return. */
+.landingView .mainGrid > :is(.taskbox, .queuebox) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 400px;
 }
 .path {
   padding: 12px 16px;
@@ -119,8 +142,11 @@
 }
 /* The two columns have definite widths. Do not measure the entire timeline
    and every task option to find a new intrinsic width on each switch. */
+/* A large landing page also has a definite width with Activity closed.
+   Contain the main column once, outside the heading and both views. */
 .withInspector > .inspector,
-.withInspector > main {
+.withInspector > main,
+main.largeLanding {
   contain: inline-size layout style;
 }
 /* Keep the bounded sticky history on its own layer while the timeline
