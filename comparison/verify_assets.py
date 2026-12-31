@@ -5,7 +5,7 @@ from pathlib import Path
 import tarfile
 
 ROOT = Path(__file__).resolve().parent.parent
-report = json.loads((ROOT / "comparison/results/v034.json").read_bytes())
+report = json.loads((ROOT / "comparison/results/v035-release.json").read_bytes())
 native = json.loads((ROOT / "comparison/results/v02-native.json").read_bytes())
 for arch in ("x86_64", "arm64"):
     path = ROOT / "dist" / f"center-dashboard-linux-{arch}.tar.gz"
@@ -41,8 +41,14 @@ for arch in ("x86_64", "arm64"):
                          "target/release/center-blood", "target/release/center", "comparison/results/v02.json",
                          "comparison/results/v021.json", "docs/v021.md",
                          "comparison/results/v022.json", "docs/v022.md",
-                         "comparison/results/v034.json", "comparison/results/v034-initial-navigation.json", "comparison/results/v034-development.json", "comparison/v034_cases.json", "comparison/v034_labels.json",
-                         "comparison/v034_support.json", "comparison/results/v033.json", "docs/v034.md", "docs/v033.md",
+                         "comparison/results/v035-release.json", "comparison/results/v035c.json", "comparison/results/v035-replay.json",
+                 "comparison/v035c_cases.json", "comparison/v035c_labels.json", "comparison/v035c_support.json",
+                 "comparison/results/v035b.json", "comparison/v035b_cases.json",
+                 "comparison/v035b_labels.json", "comparison/v035b_support.json",
+                 "comparison/results/v035.json", "comparison/results/v035-development.json",
+                 "comparison/v035_cases.json", "comparison/v035_labels.json", "comparison/v035_support.json",
+                 "comparison/results/v034.json", "comparison/results/v034-initial-navigation.json", "comparison/results/v034-development.json", "comparison/v034_cases.json", "comparison/v034_labels.json",
+                         "comparison/v034_support.json", "comparison/results/v033.json", "docs/v035.md", "docs/v034.md", "docs/v033.md",
                          "comparison/results/v033-initial-navigation.json", "comparison/results/v033-interrupted.json",
                          "comparison/v033_cases.json", "comparison/v033_labels.json", "comparison/v033_support.json",
                          "comparison/results/v032.json", "docs/v032.md",

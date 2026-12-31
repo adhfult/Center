@@ -1,4 +1,6 @@
-# Center 0.3.4 for Linux
+# Center 0.3.5 for Linux
+
+[Reviewer decisions and navigation under load](docs/v035.md)
 
 [Review accuracy, limitations and navigation results](docs/v034.md)
 

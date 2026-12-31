@@ -1,6 +1,6 @@
 # Center
 
-**Center 0.3.4** · [Reviewer accuracy, navigation and audit](docs/v034.md) · [0.3.3 results](docs/v033.md) · [0.3.2 results](docs/v032.md) · [0.3.1 audit](docs/v031.md) · [0.3 results](docs/v03.md) · [0.2.2 results](docs/v022.md) · [Gambit design comparison](docs/gambit.md) · [0.2.1 results](docs/v021.md) · [Walk through the new workspace](docs/v02.md) · [Read the 0.2 engineering review](docs/v02-audit.md)
+**Center 0.3.5** · [Reviewer decisions and navigation under load](docs/v035.md) · [0.3.4 results](docs/v034.md) · [0.3.3 results](docs/v033.md) · [0.3.2 results](docs/v032.md) · [0.3.1 audit](docs/v031.md) · [0.3 results](docs/v03.md) · [0.2.2 results](docs/v022.md) · [Gambit design comparison](docs/gambit.md) · [0.2.1 results](docs/v021.md) · [Walk through the new workspace](docs/v02.md) · [Read the 0.2 engineering review](docs/v02-audit.md)
 
 A local command center for agent work. Open tasks, choose a skill and model role, review individual actions, track a fixed budget and leave an evidence-backed handoff. Blood is the primary native CLI. Rust independently implements the same commands, locking and JSON histories. New tasks use v2. Both CLIs still replay and update v1.
 

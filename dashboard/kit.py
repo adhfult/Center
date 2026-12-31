@@ -7,7 +7,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ("index.html", "app.css", "app.js", "dm-sans.woff2", "app.js.LEGAL.txt",
           "FONT-LICENSE.txt", "THIRD-PARTY.txt")
-DOCS = ("advisor", "workspace", "dashboard", "architecture", "security", "operations", "qualification", "proof", "insights", "planning", "recovery", "upgrade", "results", "software-qualification", "navigation", "activity", "response", "v02", "v02-audit", "v021", "v022", "v03", "v031", "v032", "v033", "v034", "gambit")
+DOCS = ("advisor", "workspace", "dashboard", "architecture", "security", "operations", "qualification", "proof", "insights", "planning", "recovery", "upgrade", "results", "software-qualification", "navigation", "activity", "response", "v02", "v02-audit", "v021", "v022", "v03", "v031", "v032", "v033", "v034", "v035", "gambit")
 
 
 def kit(arch):
@@ -16,7 +16,13 @@ def kit(arch):
     files["README.md"] = "dashboard/START.md"
     for name in ("comparison/lab.py", "comparison/repair_text.py", "comparison/pilot.py", "comparison/human_trial.py", "dashboard/advisor_trial.py", "dashboard/critique_trial.py",
                  "dashboard/review_holdout.py", "comparison/v033_cases.json", "comparison/v033_labels.json",
-                 "comparison/v033_support.json", "comparison/results/v034.json", "comparison/results/v034-initial-navigation.json", "comparison/results/v034-development.json", "comparison/v034_cases.json", "comparison/v034_labels.json",
+                 "comparison/v033_support.json", "comparison/results/v035-release.json", "comparison/results/v035c.json", "comparison/results/v035-replay.json",
+                 "comparison/v035c_cases.json", "comparison/v035c_labels.json", "comparison/v035c_support.json",
+                 "comparison/results/v035b.json", "comparison/v035b_cases.json",
+                 "comparison/v035b_labels.json", "comparison/v035b_support.json",
+                 "comparison/results/v035.json", "comparison/results/v035-development.json",
+                 "comparison/v035_cases.json", "comparison/v035_labels.json", "comparison/v035_support.json",
+                 "comparison/results/v034.json", "comparison/results/v034-initial-navigation.json", "comparison/results/v034-development.json", "comparison/v034_cases.json", "comparison/v034_labels.json",
                  "comparison/v034_support.json", "comparison/results/v033.json",
                  "comparison/results/v033-initial-navigation.json", "comparison/results/v033-interrupted.json", "comparison/v032_cases.json", "comparison/v032_labels.json",
                  "comparison/results/v032.json", "comparison/v031_cases.json", "comparison/v031_labels.json", "comparison/v031_conflicts.json",
