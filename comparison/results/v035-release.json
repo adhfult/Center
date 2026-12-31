@@ -1,0 +1,1360 @@
+{
+ "replayed": {
+  "v034": {
+   "blood": {
+    "exact": 32,
+    "supported": 8,
+    "unsupported": 0,
+    "wrong_citations": 0,
+    "lost": 0,
+    "rows": [
+     {
+      "case": 10,
+      "answers": [
+       "unclear",
+       "unclear",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       3
+      ]
+     },
+     {
+      "case": 9,
+      "answers": [
+       "missing",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       null,
+       3,
+       null
+      ]
+     },
+     {
+      "case": 4,
+      "answers": [
+       "missing",
+       "unclear",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 5,
+      "answers": [
+       "unclear",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 11,
+      "answers": [
+       "addressed",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       1,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 1,
+      "answers": [
+       "missing",
+       "missing",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       4
+      ]
+     },
+     {
+      "case": 0,
+      "answers": [
+       "addressed",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       1,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 7,
+      "answers": [
+       "unclear",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       null,
+       2,
+       null
+      ]
+     },
+     {
+      "case": 8,
+      "answers": [
+       "missing",
+       "unclear",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       4
+      ]
+     },
+     {
+      "case": 6,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 3,
+      "answers": [
+       "missing",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 2,
+      "answers": [
+       "unclear",
+       "addressed",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       2,
+       null
+      ]
+     }
+    ],
+    "passed": true
+   },
+   "rust": {
+    "exact": 32,
+    "supported": 8,
+    "unsupported": 0,
+    "wrong_citations": 0,
+    "lost": 0,
+    "rows": [
+     {
+      "case": 10,
+      "answers": [
+       "unclear",
+       "unclear",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       3
+      ]
+     },
+     {
+      "case": 9,
+      "answers": [
+       "missing",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       null,
+       3,
+       null
+      ]
+     },
+     {
+      "case": 4,
+      "answers": [
+       "missing",
+       "unclear",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 5,
+      "answers": [
+       "unclear",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 11,
+      "answers": [
+       "addressed",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       1,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 1,
+      "answers": [
+       "missing",
+       "missing",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       4
+      ]
+     },
+     {
+      "case": 0,
+      "answers": [
+       "addressed",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       1,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 7,
+      "answers": [
+       "unclear",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       null,
+       2,
+       null
+      ]
+     },
+     {
+      "case": 8,
+      "answers": [
+       "missing",
+       "unclear",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       4
+      ]
+     },
+     {
+      "case": 6,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 3,
+      "answers": [
+       "missing",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 2,
+      "answers": [
+       "unclear",
+       "addressed",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       2,
+       null
+      ]
+     }
+    ],
+    "passed": true
+   }
+  },
+  "v035": {
+   "blood": {
+    "exact": 29,
+    "supported": 6,
+    "unsupported": 0,
+    "wrong_citations": 0,
+    "lost": 0,
+    "rows": [
+     {
+      "case": 11,
+      "answers": [
+       "missing",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 3,
+      "answers": [
+       "missing",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 0,
+      "answers": [
+       "unclear",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       null,
+       1,
+       null
+      ]
+     },
+     {
+      "case": 5,
+      "answers": [
+       "unclear",
+       "unclear",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 8,
+      "answers": [
+       "addressed",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       1,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 1,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 7,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 4,
+      "answers": [
+       "addressed",
+       "addressed",
+       "unclear"
+      ],
+      "passages": [
+       1,
+       2,
+       null
+      ]
+     },
+     {
+      "case": 6,
+      "answers": [
+       "missing",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 10,
+      "answers": [
+       "addressed",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       1,
+       2,
+       null
+      ]
+     },
+     {
+      "case": 9,
+      "answers": [
+       "unclear",
+       "unclear",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 2,
+      "answers": [
+       "missing",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     }
+    ],
+    "passed": true
+   },
+   "rust": {
+    "exact": 29,
+    "supported": 6,
+    "unsupported": 0,
+    "wrong_citations": 0,
+    "lost": 0,
+    "rows": [
+     {
+      "case": 11,
+      "answers": [
+       "missing",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 3,
+      "answers": [
+       "missing",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 0,
+      "answers": [
+       "unclear",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       null,
+       1,
+       null
+      ]
+     },
+     {
+      "case": 5,
+      "answers": [
+       "unclear",
+       "unclear",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 8,
+      "answers": [
+       "addressed",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       1,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 1,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 7,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 4,
+      "answers": [
+       "addressed",
+       "addressed",
+       "unclear"
+      ],
+      "passages": [
+       1,
+       2,
+       null
+      ]
+     },
+     {
+      "case": 6,
+      "answers": [
+       "missing",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 10,
+      "answers": [
+       "addressed",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       1,
+       2,
+       null
+      ]
+     },
+     {
+      "case": 9,
+      "answers": [
+       "unclear",
+       "unclear",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 2,
+      "answers": [
+       "missing",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     }
+    ],
+    "passed": true
+   }
+  },
+  "v035b": {
+   "blood": {
+    "exact": 29,
+    "supported": 5,
+    "unsupported": 0,
+    "wrong_citations": 0,
+    "lost": 0,
+    "rows": [
+     {
+      "case": 1,
+      "answers": [
+       "missing",
+       "unclear",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 10,
+      "answers": [
+       "unclear",
+       "missing",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       4
+      ]
+     },
+     {
+      "case": 2,
+      "answers": [
+       "unclear",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       null,
+       2,
+       null
+      ]
+     },
+     {
+      "case": 0,
+      "answers": [
+       "missing",
+       "unclear",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       3
+      ]
+     },
+     {
+      "case": 11,
+      "answers": [
+       "addressed",
+       "addressed",
+       "unclear"
+      ],
+      "passages": [
+       1,
+       2,
+       null
+      ]
+     },
+     {
+      "case": 5,
+      "answers": [
+       "missing",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 7,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 9,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 4,
+      "answers": [
+       "unclear",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 3,
+      "answers": [
+       "unclear",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 8,
+      "answers": [
+       "missing",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 6,
+      "answers": [
+       "unclear",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     }
+    ],
+    "passed": true
+   },
+   "rust": {
+    "exact": 29,
+    "supported": 5,
+    "unsupported": 0,
+    "wrong_citations": 0,
+    "lost": 0,
+    "rows": [
+     {
+      "case": 1,
+      "answers": [
+       "missing",
+       "unclear",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 10,
+      "answers": [
+       "unclear",
+       "missing",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       4
+      ]
+     },
+     {
+      "case": 2,
+      "answers": [
+       "unclear",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       null,
+       2,
+       null
+      ]
+     },
+     {
+      "case": 0,
+      "answers": [
+       "missing",
+       "unclear",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       3
+      ]
+     },
+     {
+      "case": 11,
+      "answers": [
+       "addressed",
+       "addressed",
+       "unclear"
+      ],
+      "passages": [
+       1,
+       2,
+       null
+      ]
+     },
+     {
+      "case": 5,
+      "answers": [
+       "missing",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 7,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 9,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 4,
+      "answers": [
+       "unclear",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 3,
+      "answers": [
+       "unclear",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 8,
+      "answers": [
+       "missing",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 6,
+      "answers": [
+       "unclear",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     }
+    ],
+    "passed": true
+   }
+  },
+  "v035c": {
+   "blood": {
+    "exact": 28,
+    "supported": 4,
+    "unsupported": 0,
+    "wrong_citations": 0,
+    "lost": 0,
+    "rows": [
+     {
+      "case": 1,
+      "answers": [
+       "unclear",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 11,
+      "answers": [
+       "addressed",
+       "unclear",
+       "unclear"
+      ],
+      "passages": [
+       1,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 5,
+      "answers": [
+       "missing",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 6,
+      "answers": [
+       "missing",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 0,
+      "answers": [
+       "missing",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 2,
+      "answers": [
+       "addressed",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       1,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 3,
+      "answers": [
+       "missing",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 7,
+      "answers": [
+       "unclear",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 9,
+      "answers": [
+       "missing",
+       "missing",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       3
+      ]
+     },
+     {
+      "case": 4,
+      "answers": [
+       "unclear",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 8,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 10,
+      "answers": [
+       "unclear",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       null,
+       2,
+       null
+      ]
+     }
+    ],
+    "passed": false
+   },
+   "rust": {
+    "exact": 28,
+    "supported": 4,
+    "unsupported": 0,
+    "wrong_citations": 0,
+    "lost": 0,
+    "rows": [
+     {
+      "case": 1,
+      "answers": [
+       "unclear",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 11,
+      "answers": [
+       "addressed",
+       "unclear",
+       "unclear"
+      ],
+      "passages": [
+       1,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 5,
+      "answers": [
+       "missing",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 6,
+      "answers": [
+       "missing",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 0,
+      "answers": [
+       "missing",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 2,
+      "answers": [
+       "addressed",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       1,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 3,
+      "answers": [
+       "missing",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 7,
+      "answers": [
+       "unclear",
+       "unclear",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 9,
+      "answers": [
+       "missing",
+       "missing",
+       "addressed"
+      ],
+      "passages": [
+       null,
+       null,
+       3
+      ]
+     },
+     {
+      "case": 4,
+      "answers": [
+       "unclear",
+       "missing",
+       "missing"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 8,
+      "answers": [
+       "unclear",
+       "missing",
+       "unclear"
+      ],
+      "passages": [
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "case": 10,
+      "answers": [
+       "unclear",
+       "addressed",
+       "missing"
+      ],
+      "passages": [
+       null,
+       2,
+       null
+      ]
+     }
+    ],
+    "passed": false
+   }
+  }
+ },
+ "passed": false,
+ "release_pins": {
+  "v035c_cases.json": "a8ef99ae79dc3376621001ed149b2256daf57b79bc6c6d824151b4cb44c53f58",
+  "v035c_labels.json": "d6395adbbfb2a8b585238c4bea8702f6226fc453907f3b7cac73adb2e0a29fdd",
+  "advisor.py": "8a0e755b51c73010e96f2bc9f157e9ff472f3d6dc8f1a43fe707593434c3347e",
+  "countercheck.py": "feca01b979e5ad249ed06383d95a27e8a4988b4abcaa498df6bb1b4b869c8289",
+  "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006",
+  "v035c_support.json": "1c93a20e592b217d422cdd3185dcee369c54381a79d0ac897c87eceac0a8fce3"
+ },
+ "hashes": {
+  "current/app.js": "85ba8b0d627d4ffd01cc0228b039ef05b37c728e8ea6a02a12b4501d49208ada",
+  "baseline/app.js": "7ec021d789c729add3b99b47d96940b85a198f0ec7f2831056449f5c654e5826",
+  "current/app.css": "1b5bfc8cba4944da96e54a6cdaeff408aa529f011e0914660244c5bd138f8664",
+  "baseline/app.css": "b5eecddcd188cc379ec5908b2ee7bf821e8241cc604e4421202f67648579f95f"
+ },
+ "native_sha256": {
+  "rust": "d1f57dccd65f5bbaa763eacd597e8e219b4b507cfd5acfba68f73fe0c1cd08f7",
+  "blood": "a939cbc3b59f14c56246d28b08ed77a8ef7d4901cd3dcd0de0e07377c1039e4b"
+ },
+ "qualified": false
+}

@@ -310,10 +310,12 @@ def approximate_price(label, text):
 _ATTRIBUTES = (
     (r"material", r"\b(?:material|made (?:of|from)|built (?:of|from)|constructed (?:of|from))\b"),
     (r"duration", r"\b(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|mins?|hrs?|duration)\b|\d\s*(?:min|h)\b"),
-    (r"length|distance|how long", r"\b(?:length|distance|(?:kilo)?met(?:er|re)s?|miles?|feet|inches|yards?|long|seconds?|hours?|minutes?|days?|weeks?|months?|years?)\b|\d\s*(?:km|mi|cm|mm|m|ft)\b"),
+    (r"length|distance|(?<!measure )how long", r"\b(?:length|distance|(?:kilo)?met(?:er|re)s?|miles?|feet|inches|yards?|long|seconds?|hours?|minutes?|days?|weeks?|months?|years?)\b|\d\s*(?:km|mi|cm|mm|m|ft)\b"),
     (r"weight|mass", r"\b(?:weight|weigh\w*|mass|kilos?|kilograms?|grams?|pounds?|ounces?)\b|\d\s*(?:kg|g|lb|oz)\b"),
     (r"price|fee|cost|budget|rate", r"[$£€¥]|\b(?:price|fees?|cost\w*|budget|rate|usd|eur|free|dollars?|euros?|pounds?|cents?)\b"),
-    (r"email|e-mail", r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
+    (r"(?:will|must|shall) e-?mail", r"\be-?mail(?:ed|ing|s)?\b"),
+    (r"measure how long", r"\b(?:tim(?:e|es|ing|ed)|duration|how long|elapsed|minutes?|hours?|seconds?)\b"),
+    (r"(?<!will )(?<!must )(?<!shall )e-?mail", r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
     (r"(?:postal|mailing|shipping|delivery|street) address", r"\baddress\b|\d+\s+[A-Za-z]+\s+\w+"),
     (r"phone|telephone", r"\d(?:[\s().-]*\d){6,14}\b"),
 )
@@ -332,6 +334,9 @@ _EQUIVALENTS = {
     "receive": "get", "received": "got", "every": "each", "beginning": "start",
     "commence": "start", "finish": "end", "ending": "end", "purchase": "buy",
     "obtain": "get", "attendee": "participant", "respond": "reply", "response": "reply",
+    "verify": "check", "inspect": "check", "inspection": "check", "verified": "checked",
+    "delivered": "deliver", "delivery": "deliver",
+    "installed": "install", "installation": "install",
     "weigh": "weight", "shipping": "ship", "made": "material", "boxe": "box",
 }
 
@@ -359,6 +364,10 @@ def complete_conjunction(label, quote):
     label = re.sub(r"^(?:confirm|verify|ensure|check)(?: that)?\s+", "", label, flags=re.I)
 
     def clauses(text):
+        # Normalize only grammatical articles and scoped verb equivalents.
+        # Keep standalone A (an identifier) and never reorder actors.
+        text = re.sub(r"^(?:The |the |A |a |An |an )(?=[a-z]{2,}\b)", "", text)
+        text = re.sub(r"\bconduct(?= (?:tours?|classes|sessions?|workshops?)\b)", "lead", text, flags=re.I)
         result = []
         for part in _LINK.split(text):
             # Preserve operators, signs, identifiers and units. Ignore only
@@ -368,6 +377,25 @@ def complete_conjunction(label, quote):
                            for w in tokens if w.casefold() != "both"])
         return result
 
+    # Only simple unordered lists of goods allow reordering. Preserve every
+    # qualifier within an item. Exclude numbers, names and recipient clauses.
+    def goods(text):
+        match = re.fullmatch(
+            r"(?:[Tt]he )?([a-z]+(?: [a-z]+)?) will (accept|take|supply|provide|pack|carry) "
+            r"(?:both )?([a-z]+(?: [a-z]+)?) and ([a-z]+(?: [a-z]+)?)[.!]?", text.strip())
+        if not match:
+            return None
+        subject, verb, first, second = match.groups()
+        if re.search(r"\b(to|by|when|if|for|before|after|from|then|not|only|per|of|with|in|at)\b",
+                     first + " " + second) or _NUMBER.search(text):
+            return None
+        # Compare the intake verb only inside this restricted list grammar.
+        action = {"supply": "provide", "take": "accept"}.get(verb, verb)
+        return subject, action, sorted((first, second))
+
+    items = goods(label)
+    if items and items == goods(quote):
+        return True
     required, offered = clauses(label), clauses(quote)
     return (2 <= len(required) <= 8 and all(required) and required == offered
             and all(len(part) <= 160 for part in _LINK.split(label)))
@@ -493,8 +521,38 @@ _OBJECT = re.compile(
 _PLACE = re.compile(r"\b(?:on|at|in|inside|outside|from|to)\s+(?:the\s+)?([\w-]+)[.!?]*$", re.I)
 
 
+_DIRECTED = re.compile(
+    r"\b([A-Z][a-z]+)\s+(?:will |must |shall )?(pay|notify|contact|invite|call|hire|"
+    r"train|supervise|email|visit|help|send|give)s?\s+([A-Z][a-z]+)\b")
+
+
+_RECEIVES = re.compile(r"(?:the )?([a-z]+) (?:will|must|shall) receive " + _COLOR + r" ([a-z]+)[.!?]?")
+_ASSIGNED = re.compile(r"\b" + _COLOR + r" ([a-z]+) (?:to|for) (?:the )?([a-z]+)(?=[.!?,;]| and |$)")
+
+
+def assigned_color(label, quote):
+    """Only a unique explicit assignment can settle a mixed list of colors."""
+    requested = _RECEIVES.fullmatch(label.strip().casefold())
+    if requested:
+        recipient, wanted, item = requested.groups()
+        assigned = {color for color, noun, who in _ASSIGNED.findall(quote.casefold())
+                    if noun == item and who == recipient}
+        if len(assigned) == 1 and wanted not in assigned:
+            return "missing", "The passage assigns a different color to this recipient."
+    return None
+
+
 def claim_gap(label, quote, proposal):
     """A matching word or number may belong to a different fact. Only withhold support."""
+    # Don't splice a topic, exception or qualifier from a different sentence
+    # into the model's witness, even if the predicate and head noun match.
+    outside = (concepts(label) - concepts(passage_context(proposal, quote))) & concepts(proposal)
+    if outside:
+        return "unclear", "Part of the requirement appears only outside the selected passage."
+    # Both names can be present with the wrong recipient or swapped roles.
+    for action in _DIRECTED.findall(label):
+        if action not in _DIRECTED.findall(quote):
+            return "unclear", "Verify who performs the action and who receives it."
     # A matching actor and verb say nothing about the object or destination.
     requested = _OBJECT.search(label.strip())
     if requested:
@@ -506,6 +564,9 @@ def claim_gap(label, quote, proposal):
             item = item[:where.start()]
         if concepts(item) and not concepts(item) & concepts(quote):
             return "unclear", "The requested item is not identified by the passage."
+    mismatch = assigned_color(label, quote)
+    if mismatch:
+        return mismatch
     for color, noun in colors(label):
         if any(other != color and item == noun for other, item in colors(proposal)):
             return "unclear", "The proposal describes different colors for this item."
@@ -518,8 +579,161 @@ def claim_gap(label, quote, proposal):
             return "unclear", "Check the item and destination for this quantity."
         if amount not in matching:
             return "missing", "The quantity shown for this destination differs from the requested amount."
-    if not set(re.findall(r"\b\d+\b", label)) <= set(re.findall(r"\b\d+\b", quote)):
+    # A bag of digits loses polarity, decimal boundaries and scale.
+    number = (r"(?<!\w)(?:[<>]=?\s*)?[+−-]?[$£€]?\d+(?:[.,]\d+)*"
+              r"(?:%|\s*(?:kg|mg|g|km|cm|mm|ml|lb|oz|mph|kwh)\b)?")
+    def amounts(text):
+        return {re.sub(r"\s+", "", n) for n in re.findall(number, text.casefold())}
+    if (not amounts(label) <= amounts(quote)
+            or not set(re.findall(r"\d+", label)) <= set(re.findall(r"\d+", quote))):
         return "unclear", "Check that all requested numbers appear in this passage."
+    return None
+
+
+_DIRECTION = re.compile(r"\b(upstream|downstream|inbound|outbound|north|south|east|west|"
+                        r"upstairs|downstairs|left|right|indoors|outdoors)\b", re.I)
+_COUNTS = "zero one two three four five six seven eight nine ten eleven twelve".split()
+_COUNT = re.compile(r"\b(?:" + "|".join(_COUNTS) + r"|\d+(?:\.\d+)?)\b", re.I)
+
+
+def counts(text):
+    words = _COUNT.findall(text.lower())
+    return [str(_COUNTS.index(w)) if w in _COUNTS else w for w in words]
+
+
+_PART = re.compile(r"[,;]|\b(?:and|but|while|whereas)\b", re.I)
+_TARGET = re.compile(r"\b(?:for|to|at|in)\s+(?:the\s+)?([a-z]+(?: [a-z]+){0,2})[.!?]*$", re.I)
+
+
+def local_item(clause):
+    """Item following a count, before its destination. A later count may omit it."""
+    match = _COUNT.search(clause)
+    if not match:
+        return set()
+    tail = _TARGET.sub("", clause[match.end():])
+    return terms(_DIRECTION.sub("", tail))
+
+
+def allocation_gap(label, quote):
+    # Handle both word and digit counts. The target may inherit an item from
+    # the preceding clause, but it cannot borrow that clause's amount.
+    wanted = counts(label)
+    if len(wanted) != 1:
+        return None
+    requested = _TARGET.search(label)
+    if requested and len(counts(quote)) > 1:
+        target = requested[1].casefold()
+        matching = [part for part in _PART.split(quote)
+                    if (m := _TARGET.search(part.strip())) and m[1].casefold() == target]
+        if len(matching) != 1 or len(counts(matching[0])) != 1:
+            return "unclear", "Check which quantity belongs to the requested recipient."
+        if counts(matching[0]) != wanted:
+            return "missing", "The amount for this recipient differs from the requested amount."
+        item = local_item(matching[0])
+        if item and not local_item(label) <= item:
+            return "unclear", "Verify which item goes to this recipient."
+    return direction_gap(label, quote)
+
+
+def direction_gap(label, quote):
+    """A quantity elsewhere in the sentence cannot support this destination."""
+    wanted, places = counts(label), _DIRECTION.findall(label.lower())
+    if len(wanted) != 1 or len(places) != 1:
+        return None
+    clauses = _PART.split(quote.lower())
+    local = [part for part in clauses if places[0] in _DIRECTION.findall(part)]
+    if len(local) != 1 or len(_DIRECTION.findall(local[0])) != 1 or len(counts(local[0])) != 1:
+        return "unclear", "Verify which quantity belongs to this destination."
+    if counts(local[0]) != wanted:
+        return "missing", "The passage gives a different quantity for this destination."
+    item = local_item(local[0])
+    if item and not local_item(label) <= item:
+        return "unclear", "Check the item counted at this destination."
+    return None
+
+
+_ROAD = re.compile(r"\b([A-Z][a-z]+(?: [A-Z][a-z]+)? (?:Road|Street|Avenue|Lane|Way|Drive))\b")
+_EXCLUSIVE = re.compile(r"\b([A-Z][a-z]+) alone (?:will|must|shall) ([a-z]+)\b")
+_RECURRING = re.compile(r"\b(?:daily|weekly|monthly|yearly|annually|(?:each|every|per) "
+                        r"(?:day|week|month|year|morning|evening))\b", re.I)
+_UNSPECIFIED = re.compile(r"\b(?:regularly|periodically|occasionally|sometimes|from time to time)\b", re.I)
+_PERIODS = {"daily": "day", "weekly": "week", "monthly": "month", "yearly": "year", "annually": "year"}
+_ACTION = re.compile(r"\b(?:will|must|shall|can) ([a-z]+) (.+)", re.I)
+
+
+def periods(text):
+    return {_PERIODS.get(s, s.split()[-1]) for s in _RECURRING.findall(text.lower())}
+
+
+def object_gap(label, quote):
+    # Compound positives have already passed complete_conjunction. Splitting
+    # them at "and" here would compare only the first item of a reordered list.
+    if _COMPOUND.search(label):
+        return None
+    # In "process X into Y", matching the action and Y cannot establish X.
+    action = _ACTION.search(label)
+    source = _ACTION.search(quote)
+    if action and source and action[1].casefold() == source[1].casefold():
+        def item(words):
+            head = re.split(r"\b(?:into|from|to|with|for|at|in|on|by|before|after|during|and|but)\b",
+                            words, maxsplit=1, flags=re.I)[0]
+            # Paired allocations already bind the count to its recipient.
+            if _TARGET.search(label) and len(counts(quote)) > 1:
+                head = _COUNT.sub("", head)
+            if periods(label) == periods(quote):
+                head = _RECURRING.sub("", head)
+            # Preserve the demand for full coverage when comparing paraphrases.
+            head = re.sub(r"\b(?:each|every)\b", "every", head, flags=re.I)
+            head = re.sub(r"\b(?:all of the|the entire|the whole)\b", "entire", head, flags=re.I)
+            return concepts(head)
+        wanted = item(action[2])
+        if wanted and not wanted <= item(source[2]):
+            return "unclear", "Check which item the action applies to."
+    return None
+
+
+_ACCESS_REQUEST = re.compile(r"\b(?:can|may|allowed to|permitted to) (?:enter|access|visit|use)\b", re.I)
+_ACCESS_LIMIT = re.compile(
+    r"\b(?:closed|barred|unavailable|forbidden|prohibited|banned|denied|off[- ]limits|"
+    r"restricted|disallowed|blocked|prohibit[s]?|forbid[s]?|ban[s]?|bars)\b", re.I)
+
+
+def scope_gap(label, quote):
+    """Bind the selected sentence to explicit places, actors and frequencies."""
+    if not quote or _COMPOUND.search(label):
+        return None
+    if (_ACCESS_REQUEST.search(label) and not _DENIED.search(label)
+            and _ACCESS_LIMIT.search(quote)):
+        return "unclear", "The passage describes an access restriction. Check who can enter or use it."
+    direction = allocation_gap(label, quote)
+    if direction:
+        return direction
+    if periods(label) and periods(quote) and periods(label).isdisjoint(periods(quote)):
+        return "missing", "The passage specifies a different frequency."
+    if (re.search(r"\b(?:within|no later than|by)\b", label, re.I)
+            and re.search(r"\b(?:promptly|shortly|quickly|soon|as soon as possible)\b", quote, re.I)
+            and not _DENIED.search(quote) and len(concepts(label) & concepts(quote)) >= 2):
+        return "unclear", "A general timing promise does not establish the requested deadline."
+    if (countercheck._WEEKDAY.search(label) and not countercheck._WEEKDAY.search(quote)
+            and (_HEDGE.search(quote) or _UNCERTAIN.search(quote) or _UNSPECIFIED.search(quote))
+            and not _DENIED.search(quote)
+            and len(concepts(label) & concepts(quote)) >= 2):
+        return "unclear", "The requested day has not been confirmed."
+    if (re.search(r"\b(?:every|each|all|always)\b", label, re.I)
+            and re.search(r"\b(?:only when|when|whenever|if|provided that)\b", quote, re.I)
+            and not _DENIED.search(quote) and len(concepts(label) & concepts(quote)) >= 2):
+        return "unclear", "The action depends on a condition. Verify that it applies every time."
+    requested = set(_ROAD.findall(label))
+    supplied = set(_ROAD.findall(quote))
+    if len(requested) == len(supplied) == 1 and requested != supplied:
+        return "missing", "The passage names a different street."
+    exclusive = _EXCLUSIVE.search(quote)
+    actor = re.match(r"([A-Z][a-z]+) (?:will|must|shall) ([a-z]+)\b", label)
+    if exclusive and actor and exclusive[2] == actor[2] and exclusive[1] != actor[1]:
+        return "missing", "Someone else is assigned this action exclusively."
+    if (_RECURRING.search(label) and _UNSPECIFIED.search(quote)
+            and not _DENIED.search(quote) and len(concepts(label) & concepts(quote)) >= 2):
+        return "unclear", "A recurring action is mentioned without the required frequency."
     return None
 
 
@@ -544,8 +758,11 @@ def grounded_review(reply, payload):
         quote = result["excerpts"].get(key, "")
         reason = ""
         rating = result["ratings"][key]
+        gap = scope_gap(_SCOPE.sub("", label), quote)
         if countercheck.inspect(proposal, label)["status"] == "conflict":
             rating, reason = "unclear", "Different values may refer to the same requirement. Compare the passages."
+        elif gap:
+            rating, reason = gap
         elif not _COMPOUND.search(label) and any(
                 field.search(label) and not signal.search(quote or proposal)
                 for field, signal in _ATTRIBUTES):
@@ -598,7 +815,7 @@ def grounded_review(reply, payload):
                 elif re.search(r"\b(?:exact|full|calendar)\b.*\bdate\b", label, re.I) and not full_date(sentence):
                     rating, reason = "unclear", "Check that the date is complete."
         if rating == "addressed":
-            gap = claim_gap(_SCOPE.sub("", label), quote, proposal)
+            gap = object_gap(label, quote) or claim_gap(_SCOPE.sub("", label), quote, proposal)
             if gap:
                 rating, reason = gap
         if rating == "missing" and re.search(r"\b(?:time|date|hour)\b", label, re.I) and re.search(

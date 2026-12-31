@@ -1,0 +1,1514 @@
+{
+ "initial": {
+  "blood": [
+   {
+    "engine": "blood",
+    "case": 10,
+    "answers": null,
+    "error": 504,
+    "ms": 110026,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "97a794c7a306d9cd360a99af106dfc49fb687beb2eafa85e9fc5191eabf464f1",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": null
+   },
+   {
+    "engine": "blood",
+    "case": 9,
+    "answers": null,
+    "error": 504,
+    "ms": 110016,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "97a794c7a306d9cd360a99af106dfc49fb687beb2eafa85e9fc5191eabf464f1",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": null
+   },
+   {
+    "engine": "blood",
+    "case": 4,
+    "answers": null,
+    "error": 504,
+    "ms": 110013,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "97a794c7a306d9cd360a99af106dfc49fb687beb2eafa85e9fc5191eabf464f1",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": null
+   }
+  ],
+  "rust": [
+   {
+    "engine": "rust",
+    "case": 10,
+    "answers": [
+     "unclear",
+     "unclear",
+     "addressed"
+    ],
+    "error": null,
+    "ms": 96041,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "97a794c7a306d9cd360a99af106dfc49fb687beb2eafa85e9fc5191eabf464f1",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     3
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Check for missing details, repeated wording or qualifications."
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "addressed",
+      "guard": "The passage may be an estimate or conditional."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "addressed",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 9,
+    "answers": [
+     "missing",
+     "addressed",
+     "missing"
+    ],
+    "error": null,
+    "ms": 83310,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "97a794c7a306d9cd360a99af106dfc49fb687beb2eafa85e9fc5191eabf464f1",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     3,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "missing",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       4
+      ],
+      "focus": 0,
+      "line": 4,
+      "verdict": "missing",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 4,
+    "answers": [
+     "missing",
+     "unclear",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 46674,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "97a794c7a306d9cd360a99af106dfc49fb687beb2eafa85e9fc5191eabf464f1",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "missing",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "addressed",
+      "guard": "The passage may be an estimate or conditional."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "Check every part of this requirement separately."
+     }
+    ]
+   }
+  ]
+ },
+ "short": {
+  "blood": [
+   {
+    "engine": "blood",
+    "case": 10,
+    "answers": [
+     "unclear",
+     "unclear",
+     "addressed"
+    ],
+    "error": null,
+    "ms": 78939,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     3
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Check for missing details, repeated wording or qualifications."
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "addressed",
+      "guard": "The passage may be an estimate or conditional."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "addressed",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 9,
+    "answers": [
+     "unclear",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 44522,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "unclear",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "unclear",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       4
+      ],
+      "focus": 0,
+      "line": 4,
+      "verdict": "missing",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 4,
+    "answers": [
+     "missing",
+     "unclear",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 50025,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "missing",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "addressed",
+      "guard": "The passage may be an estimate or conditional."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "addressed",
+      "guard": "Check for missing details, repeated wording or qualifications."
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 5,
+    "answers": [
+     "unclear",
+     "addressed",
+     "missing"
+    ],
+    "error": null,
+    "ms": 24595,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     3,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "missing",
+      "guard": "Different values may refer to the same requirement. Compare the passages."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       4
+      ],
+      "focus": 0,
+      "line": 4,
+      "verdict": "missing",
+      "guard": "The requested role does not appear in the proposal."
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 11,
+    "answers": [
+     "addressed",
+     "missing",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 36614,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "missing",
+      "guard": "The passage contains a possible denial."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "Check every part of this requirement separately."
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 1,
+    "answers": [
+     "missing",
+     "missing",
+     "missing"
+    ],
+    "error": null,
+    "ms": 31409,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1,
+       2
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "missing",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "The passage contains a possible denial."
+     },
+     {
+      "candidates": [
+       4
+      ],
+      "focus": 0,
+      "line": 4,
+      "verdict": "missing",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 0,
+    "answers": [
+     "addressed",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 26088,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "missing",
+      "guard": "Check a possible conditional or estimated answer."
+     },
+     {
+      "candidates": [
+       1,
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "The passage contains a possible denial."
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 7,
+    "answers": [
+     "unclear",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 34542,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Confirm that this refers to the requested subject."
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "unclear",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "The passage contains a possible denial."
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 8,
+    "answers": [
+     "unclear",
+     "unclear",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 30327,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "unclear",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       1,
+       3
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "unclear",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       4
+      ],
+      "focus": 0,
+      "line": 4,
+      "verdict": "unclear",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 6,
+    "answers": [
+     "unclear",
+     "missing",
+     "missing"
+    ],
+    "error": null,
+    "ms": 15766,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Check for missing details, repeated wording or qualifications."
+     },
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "missing",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 3,
+    "answers": [
+     "addressed",
+     "unclear",
+     "addressed"
+    ],
+    "error": null,
+    "ms": 9101,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     null,
+     3
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Confirm that this refers to the requested subject."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "addressed",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "blood",
+    "case": 2,
+    "answers": [
+     "unclear",
+     "addressed",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 18127,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     2,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Check for missing details, repeated wording or qualifications."
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "Check a possible conditional or estimated answer."
+     }
+    ]
+   }
+  ],
+  "rust": [
+   {
+    "engine": "rust",
+    "case": 10,
+    "answers": [
+     "unclear",
+     "unclear",
+     "addressed"
+    ],
+    "error": null,
+    "ms": 44875,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     3
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Check for missing details, repeated wording or qualifications."
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "addressed",
+      "guard": "The passage may be an estimate or conditional."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "addressed",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 9,
+    "answers": [
+     "unclear",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 41661,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "unclear",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "unclear",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       4
+      ],
+      "focus": 0,
+      "line": 4,
+      "verdict": "missing",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 4,
+    "answers": [
+     "missing",
+     "unclear",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 89094,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "missing",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "addressed",
+      "guard": "The passage may be an estimate or conditional."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "addressed",
+      "guard": "Check for missing details, repeated wording or qualifications."
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 5,
+    "answers": [
+     "unclear",
+     "addressed",
+     "missing"
+    ],
+    "error": null,
+    "ms": 47164,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     3,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "missing",
+      "guard": "Different values may refer to the same requirement. Compare the passages."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       4
+      ],
+      "focus": 0,
+      "line": 4,
+      "verdict": "missing",
+      "guard": "The requested role does not appear in the proposal."
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 11,
+    "answers": [
+     "addressed",
+     "missing",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 56896,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "missing",
+      "guard": "The passage contains a possible denial."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "Check every part of this requirement separately."
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 1,
+    "answers": [
+     "missing",
+     "missing",
+     "missing"
+    ],
+    "error": null,
+    "ms": 47131,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1,
+       2
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "missing",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "The passage contains a possible denial."
+     },
+     {
+      "candidates": [
+       4
+      ],
+      "focus": 0,
+      "line": 4,
+      "verdict": "missing",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 0,
+    "answers": [
+     "addressed",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 23263,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "missing",
+      "guard": "Check a possible conditional or estimated answer."
+     },
+     {
+      "candidates": [
+       1,
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "The passage contains a possible denial."
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 7,
+    "answers": [
+     "unclear",
+     "unclear",
+     "missing"
+    ],
+    "error": null,
+    "ms": 20415,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Confirm that this refers to the requested subject."
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "unclear",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "The passage contains a possible denial."
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 8,
+    "answers": [
+     "unclear",
+     "unclear",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 19704,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "unclear",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       1,
+       3
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "unclear",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       4
+      ],
+      "focus": 0,
+      "line": 4,
+      "verdict": "unclear",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 6,
+    "answers": [
+     "unclear",
+     "missing",
+     "missing"
+    ],
+    "error": null,
+    "ms": 18610,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     null,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Check for missing details, repeated wording or qualifications."
+     },
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "missing",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 3,
+    "answers": [
+     "addressed",
+     "unclear",
+     "addressed"
+    ],
+    "error": null,
+    "ms": 10396,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     1,
+     null,
+     3
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Confirm that this refers to the requested subject."
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "addressed",
+      "guard": ""
+     }
+    ]
+   },
+   {
+    "engine": "rust",
+    "case": 2,
+    "answers": [
+     "unclear",
+     "addressed",
+     "unclear"
+    ],
+    "error": null,
+    "ms": 15170,
+    "model": "center-review",
+    "pins": {
+     "v034_cases.json": "959a169c9f88f94605a4ca256a8e213f9989c4205fa147107ea939b3ca07f8f9",
+     "v034_labels.json": "d1b4d0232bac987ae98c51f97a889cfdb4f76b0e5a64f551c80765ac705cfb3a",
+     "advisor.py": "fa9f73d9ee60d5af5924140962f8b2208ea4d9853e604c6dc2494e8fdd774673",
+     "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+     "reviews.py": "4009f6fcadefc29296620e0e6bf8cb253f39ca9eea1c10f47e3c407236962006"
+    },
+    "passages": [
+     null,
+     2,
+     null
+    ],
+    "diagnostic": [
+     {
+      "candidates": [
+       1
+      ],
+      "focus": 0,
+      "line": 1,
+      "verdict": "addressed",
+      "guard": "Check for missing details, repeated wording or qualifications."
+     },
+     {
+      "candidates": [
+       2
+      ],
+      "focus": 0,
+      "line": 2,
+      "verdict": "addressed",
+      "guard": ""
+     },
+     {
+      "candidates": [
+       3
+      ],
+      "focus": 0,
+      "line": 3,
+      "verdict": "missing",
+      "guard": "Check a possible conditional or estimated answer."
+     }
+    ]
+   }
+  ]
+ }
+}

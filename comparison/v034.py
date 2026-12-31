@@ -16,12 +16,13 @@ SUPPORT = {"v034_support.json": "eb7d39dc004f03454fb7b19ffde8c47bd50e7710b37d10f
 BUILDS = {"v033": trial.V034_REFERENCE, "v034": trial.V034, "known": trial.V034_KNOWN,
           "final": trial.V034_RELEASE, "regression": trial.V034_REGRESSION}
 FIRST = ROOT / "target/baseline-v034-first"
+RELEASE = ROOT / "target/baseline-v034"
 PRIOR_CASES = ("known", "regression")
 
 
 def collect(args):
     pins = BUILDS[args.version]
-    root = trial.HERE
+    root = RELEASE
     if args.version == "v033":
         root = BASE
     elif args.version in ("v034", "known"):
@@ -70,14 +71,14 @@ def report():
         if hashlib.sha256(path.read_bytes()).hexdigest() != native["binary_sha256"][engine]:
             raise ValueError("Native release changed")
     for name in trial.MODULES:
-        trial.pinned(trial.HERE / name, trial.V034_RELEASE)
+        trial.pinned(RELEASE / name, trial.V034_RELEASE)
         trial.pinned(FIRST / name, trial.V034)
         trial.pinned(BASE / name, previous["release_pins"])
         trial.pinned(BASE / name, trial.V034_REFERENCE)
     def navigation(directory, previous_run=None):
         nav = navigation_report.qualification(
             [directory / f"nav-{n}-{e}.log" for n in range(1, 5) for e in ENGINES],
-            previous=previous_run)
+            previous=previous_run, assets=RELEASE)
         if any(r["baseline"] != "v033" or r["workers"] != 8 for r in nav["rounds"]):
             raise ValueError("Wrong navigation comparison")
         return nav

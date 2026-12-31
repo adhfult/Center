@@ -82,7 +82,37 @@ V034_RELEASE = {**V034,
     "countercheck.py": "ed8b27c9d079e015245e60c57f2af1824fc8ee6500a354accd7407f7674781c6",
 }
 V034_REGRESSION = {**V033, **{k: V034_RELEASE[k] for k in MODULES}}
+V035 = {
+    "v035_cases.json": "d856049e7f50fb10c0a8f1a7754790434d3799b3b119e3d908e53df058b2efc1",
+    "v035_labels.json": "bf8177c97ae209c8b12ba1b694f4a66854694c0ca7a84a440f988356281af4f4",
+    "advisor.py": "ccbdcf16ac24f5d132b448d9ef7f85b2f40e06836a9868d383a55bd2949403cc",
+    "countercheck.py": "2602a6ad33bc03ea47a0b0ef7888b19d3a7200750362047545cfe18c68ce0ee7",
+    "reviews.py": V034_RELEASE["reviews.py"],
+}
+V035_REFERENCE = {**V035, **{k: V034_RELEASE[k] for k in MODULES}}
+V035_KNOWN = {**V034, **{k: V035[k] for k in MODULES}}
+V035B = {
+    "v035b_cases.json": "ce38e4f403468d242db68561a7d1f201a7a26ccbf783c4dee39a4b301c41b64a",
+    "v035b_labels.json": "4ea81a787ab68ffa745a3f39ccd90a4953e1901272719278b5ad78d9febb4282",
+    "advisor.py": "bda4a2975258857e77c50b64860d82bc9497da11db1655c239d2cf3802fa4c15",
+    "countercheck.py": "7d1abdda7f355a2a38a93685e771abf7b6254fe811c82dd82a58f860dc1404e4",
+    "reviews.py": V034_RELEASE["reviews.py"],
+}
+V035B_REFERENCE = {**V035B, **{k: V034_RELEASE[k] for k in MODULES}}
+V035B_KNOWN = {**V035, **{k: V035B[k] for k in MODULES}}
+V035B_REGRESSION = {**V034, **{k: V035B[k] for k in MODULES}}
+V035C = {
+    "v035c_cases.json": "a8ef99ae79dc3376621001ed149b2256daf57b79bc6c6d824151b4cb44c53f58",
+    "v035c_labels.json": "d6395adbbfb2a8b585238c4bea8702f6226fc453907f3b7cac73adb2e0a29fdd",
+    "advisor.py": "1f36f666aea1b5cfc33c3e656ee4cd38567a1d88903458f4cfe1c8696482cef0",
+    "countercheck.py": "e73c7ce0aa1c709c17055bfcca69dc0769f55059d8f686f0b59d82e94749de67",
+    "reviews.py": V034_RELEASE["reviews.py"],
+}
+V035C_REFERENCE = {**V035C, **{k: V034_RELEASE[k] for k in MODULES}}
+V035_RELEASE = {**V035C, "advisor.py": "8a0e755b51c73010e96f2bc9f157e9ff472f3d6dc8f1a43fe707593434c3347e",
+                "countercheck.py": "feca01b979e5ad249ed06383d95a27e8a4988b4abcaa498df6bb1b4b869c8289"}
 V034_OLDER = {**V031_RELEASE, **{k: V034_RELEASE[k] for k in MODULES}}
+V035_OLDER = {**V031_RELEASE, **{k: V035_RELEASE[k] for k in MODULES}}
 IDS = ["task.1", "task.2", "skill.1.1"]
 
 
@@ -105,7 +135,7 @@ def collect(engine, alias, port, first, end, reference=False, initial=False, fre
         pins = V031_REFERENCE if reference else V031
         root = HERE.parent / ("target/baseline-v03" if reference else "target/baseline-v031")
     else:
-        pins, root = V034_OLDER, HERE
+        pins, root = V035_OLDER, HERE
     collect_batch(engine, alias, port, first, end, pins, root, "v032" if fresh else "v031")
 
 
@@ -123,8 +153,8 @@ def cited_lines(context, reply):
     return lines
 
 
-def collect_batch(engine, alias, port, first, end, pins, root, suite):
-    size, seed = {"v031": (6, 301), "v032": (12, 302), "v033": (12, 303), "v034": (12, 304)}[suite]
+def collect_batch(engine, alias, port, first, end, pins, root, suite, *, diagnostic=None):
+    size, seed = {"v031": (6, 301), "v032": (12, 302), "v033": (12, 303), "v034": (12, 304), "v035": (12, 305), "v035b": (12, 306), "v035c": (12, 307)}[suite]
     if not 0 <= first < end <= size:
         raise ValueError("Invalid batch")
     if Path(advisor.__file__).resolve() != root / "advisor.py":
@@ -162,15 +192,17 @@ def collect_batch(engine, alias, port, first, end, pins, root, suite):
             assert before == c.fingerprint()
             row = dict(engine=engine, case=i, answers=answers, error=error,
                        ms=round((time.monotonic()-start)*1000), model=alias, pins=pins)
-            if suite in ("v033", "v034"):
+            if suite in ("v033", "v034", "v035", "v035b", "v035c"):
                 row["passages"] = cited_lines(ticket["context"], reply if error is None else None)
+            if diagnostic is not None:
+                row["diagnostic"] = diagnostic() if error is None else None
             print(json.dumps(row), flush=True)
 
 
 def probe(engine, alias, port):
     """Known regression only. Require two independently located passages or report no finding."""
     for name in ("advisor.py", "countercheck.py"):
-        pinned(HERE / name, V034_RELEASE)
+        pinned(HERE / name, V035_RELEASE)
     proposal, one, two, three = json.loads(pinned(ROOT / "fresh_cases.json", FRESH))[1]
     spec, pack = [json.loads((HERE.parent / f"examples/{name}.json").read_bytes())
                   for name in ("task", "skill")]
@@ -195,9 +227,16 @@ def probe(engine, alias, port):
 
 def score(rows):
     pins = rows[0].get("pins") if rows and isinstance(rows[0], dict) else None
-    fresh = pins in (V032, V032_REFERENCE, V032_RELEASE, V033, V033_REFERENCE, V033_KNOWN, V033_RELEASE, V033_PROMPT, V033_REGRESSION, V034, V034_REFERENCE, V034_KNOWN, V034_RELEASE, V034_REGRESSION)
+    fresh = pins in (V032, V032_REFERENCE, V032_RELEASE, V033, V033_REFERENCE, V033_KNOWN, V033_RELEASE, V033_PROMPT, V033_REGRESSION, V034, V034_REFERENCE, V034_KNOWN, V034_RELEASE, V034_REGRESSION, V035_REFERENCE, V035, V035_KNOWN,
+                     V035B, V035B_REFERENCE, V035B_KNOWN, V035B_REGRESSION, V035C, V035C_REFERENCE, V035_RELEASE)
     if fresh:
-        if pins in (V034, V034_REFERENCE, V034_RELEASE):
+        if pins in (V035C, V035C_REFERENCE, V035_RELEASE):
+            suite = "v035c"
+        elif pins in (V035B, V035B_REFERENCE):
+            suite = "v035b"
+        elif pins in (V035, V035_REFERENCE, V035B_KNOWN):
+            suite = "v035"
+        elif pins in (V034, V034_REFERENCE, V034_RELEASE, V035_KNOWN, V035B_REGRESSION):
             suite = "v034"
         elif pins in (V033, V033_REFERENCE, V033_RELEASE, V033_PROMPT, V034_KNOWN, V034_REGRESSION):
             suite = "v033"
@@ -205,7 +244,7 @@ def score(rows):
             suite = "v032"
         key = json.loads(pinned(ROOT / f"{suite}_labels.json", pins))
         pinned(ROOT / f"{suite}_cases.json", pins)
-    elif rows and isinstance(rows[0], dict) and rows[0].get("pins") in (V031, V031_REFERENCE, V031_RELEASE, V032_KNOWN, V032_RELEASE_KNOWN, V033_OLDER, V034_OLDER):
+    elif rows and isinstance(rows[0], dict) and rows[0].get("pins") in (V031, V031_REFERENCE, V031_RELEASE, V032_KNOWN, V032_RELEASE_KNOWN, V033_OLDER, V034_OLDER, V035_OLDER):
         pins = rows[0]["pins"]
         key = json.loads(pinned(ROOT / "v031_labels.json", pins))
         pinned(ROOT / "v031_cases.json", pins)

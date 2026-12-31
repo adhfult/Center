@@ -31,6 +31,42 @@ def main():
         sys.path.insert(0, str(dashboard))
         import review_holdout
         subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
+                        ROOT / "comparison/v035c.patch"], cwd=stage, check=True, timeout=12)
+        frozen = TARGET / "baseline-v035c"
+        frozen.mkdir(exist_ok=True)
+        for name in review_holdout.MODULES:
+            review_holdout.pinned(stage / name, review_holdout.V035C)
+            shutil.copyfile(stage / name, frozen / name)
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
+                        ROOT / "comparison/v035b.patch"], cwd=stage, check=True, timeout=12)
+        frozen = TARGET / "baseline-v035b"
+        frozen.mkdir(exist_ok=True)
+        for name in review_holdout.MODULES:
+            review_holdout.pinned(stage / name, review_holdout.V035B)
+            shutil.copyfile(stage / name, frozen / name)
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
+                        ROOT / "comparison/v035-first.patch"], cwd=stage, check=True, timeout=12)
+        first = TARGET / "baseline-v035-first"
+        first.mkdir(exist_ok=True)
+        for name in review_holdout.MODULES:
+            review_holdout.pinned(stage / name, review_holdout.V035)
+            shutil.copyfile(stage / name, first / name)
+        # Rebuild the public 0.3.4 control. Verify each output before using it.
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
+                        ROOT / "comparison/v034-baseline.patch"], cwd=stage, check=True, timeout=12)
+        subprocess.run(["node", "build.mjs"], cwd=stage, check=True, timeout=90)
+        report = json.loads((ROOT / "comparison/results/v034.json").read_bytes())
+        dest = TARGET / "baseline-v034"
+        dest.mkdir(exist_ok=True)
+        for name in ("app.js", "app.css", *review_holdout.MODULES):
+            browser = name.startswith("app.")
+            path = (stage / "public" if browser else stage) / name
+            expected = report["hashes"]["current/" + name] if browser else report["release_pins"][name]
+            if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                raise ValueError("0.3.4 reference mismatch for " + name)
+            shutil.copyfile(path, dest / name)
+        print("Verified 0.3.4 reviewer and browser assets.")
+        subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i",
                         ROOT / "comparison/v034-first.patch"], cwd=stage, check=True, timeout=12)
         first = TARGET / "baseline-v034-first"
         first.mkdir(exist_ok=True)
