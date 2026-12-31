@@ -16,7 +16,7 @@ case ${CENTER_STRESS_ROUND:-0} in
   1|2) copies=2; priority=0 ;;
   *) echo 'Expected round 0, 1 or 2' >&2; exit 2 ;;
 esac
-if [[ ${CENTER_BASELINE:-} == v02 || ${CENTER_BASELINE:-} == v021 || ${CENTER_BASELINE:-} == v022 || ${CENTER_BASELINE:-} == v03 || ${CENTER_BASELINE:-} == v031 || ${CENTER_BASELINE:-} == v032 || ${CENTER_BASELINE:-} == v033 ]]; then
+if [[ ${CENTER_BASELINE:-} == v02 || ${CENTER_BASELINE:-} == v021 || ${CENTER_BASELINE:-} == v022 || ${CENTER_BASELINE:-} == v03 || ${CENTER_BASELINE:-} == v031 || ${CENTER_BASELINE:-} == v032 || ${CENTER_BASELINE:-} == v033 || ${CENTER_BASELINE:-} == v034 ]]; then
   case ${CENTER_WORKERS:-8} in
     8) copies=2 ;;
     12) copies=3 ;;

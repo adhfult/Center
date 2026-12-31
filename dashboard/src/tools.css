@@ -46,6 +46,12 @@
 }
 /* Both views keep the same inline size. Only the active one contributes
    height, receives input or appears in the accessibility tree. */
+/* Only the route title and subtitle change here. Keep the controls at
+   their intrinsic height and keep text reflow inside the available width. */
+main.largeLanding > .heading {
+  contain: inline-size layout style;
+  min-width: 0;
+}
 .landingViews {
   /* Only one view contributes height. No overlapping grid or intrinsic track sizing. */
   min-width: 0;
@@ -130,6 +136,10 @@
   display: block;
 }
 .inspector select {
+  /* Its width follows the inspector, never the longest of 500 options. */
+  contain: inline-size layout;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
 }
 .withInspector {

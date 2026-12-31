@@ -155,6 +155,17 @@ class NavigationReport(unittest.TestCase):
         for rows in self.logs.values():
             rows[0]['release'] = 'v033'
         self.assertEqual(self.report()['baseline'], 'v033')
+        (results / 'v034.json').write_bytes((results / 'navigation.json').read_bytes())
+        for rows in self.logs.values():
+            rows[0]['release'] = 'v034'
+            for row in rows[1:]:
+                row['schedulerMs'] = [[1, 2, 3, 4, 5, 6] for _ in range(10)]
+        self.assertEqual(self.report()['baseline'], 'v034')
+        for invalid in (None, -1, True, float('inf')):
+            self.open_rust['schedulerMs'][0][1] = invalid
+            with self.assertRaisesRegex(ValueError, 'scheduling'):
+                self.report()
+        self.open_rust['schedulerMs'][0][1] = 0
         self.open_rust['traces'].pop()
         with self.assertRaisesRegex(ValueError, 'traces'):
             self.report()

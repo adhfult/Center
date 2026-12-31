@@ -449,6 +449,9 @@ nav small {
 nav small:first-child {
   margin-top: 18px;
 }
+nav a {
+  contain: layout style;
+}
 nav a,
 .sidebottom > .plain {
   display: flex;
@@ -477,7 +480,8 @@ nav a:hover {
 nav a[aria-current] {
   background: var(--bluebg);
   color: var(--action);
-  font-weight: 650;
+  /* Emphasize the current route without reshaping the label on each click. */
+  text-shadow: 0.25px 0 currentColor;
 }
 nav a[aria-current] svg {
   stroke-width: 2.2;

@@ -13,7 +13,7 @@ const round = Number(process.env.CENTER_STRESS_ROUND || 0)
 assert([0, 1, 2].includes(round))
 const qualify = process.env.CENTER_QUALIFY === '1'
 const reference = process.env.CENTER_BASELINE
-const paired = ['v02', 'v021', 'v022', 'v03', 'v031', 'v032', 'v033'].includes(reference)
+const paired = ['v02', 'v021', 'v022', 'v03', 'v031', 'v032', 'v033', 'v034'].includes(reference)
 const workers = Number(process.env.CENTER_WORKERS || 8)
 if (paired) assert(qualify && [8, 12].includes(workers))
 const refreshOnly = process.env.CENTER_MEASURE_REFRESH === '1'
@@ -135,19 +135,35 @@ try {
         ...(paired ? { workers } : {}),
       }),
     )
+    // Linux scheduler counters are sampled outside the original two timers.
+    // PID comes from this private Chromium instance. Do not walk host processes.
+    const scheduling = reference === 'v034'
+    const browserSession = scheduling && await browser.newBrowserCDPSession()
+    const chrome = browserSession &&
+      (await browserSession.send('SystemInfo.getProcessInfo')).processInfo.find(p => p.type === 'browser').id
+    const scheduler = async () => (await Promise.all([process.pid, chrome].map(async pid => {
+      const [cpu, waiting] = (await readFile('/proc/' + pid + '/schedstat', 'utf8')).split(' ').map(Number)
+      return [cpu / 1e6, waiting / 1e6]
+    }))).flat()
     const cdp = await page.context().newCDPSession(page)
     await cdp.send('Performance.enable', { timeDomain: 'threadTicks' })
     const metrics = async () =>
       Object.fromEntries(
         (await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]),
       )
-    await page.addInitScript(() => {
+    await page.addInitScript((trace) => {
+      let down
+      if (trace) document.addEventListener('pointerdown', e => {
+        if (e.target.closest('a[href="#projects"]')) down = performance.now()
+      }, true)
       document.addEventListener(
         'click',
         (e) => {
           if (!e.target.closest('a[href="#projects"]')) return
           const t = performance.now()
           const clicked = performance.timeOrigin + t
+          const input = trace ? [t - down, t - e.timeStamp] : null
+          down = undefined
           window.completed = new Promise((resolve) => {
             function ready() {
               const cards = document.querySelectorAll('.workNode')
@@ -157,7 +173,7 @@ try {
                 getComputedStyle(cards[0]).visibility === 'visible'
               ) {
                 const visible = performance.now() - t
-                requestAnimationFrame(() => resolve({ frame: performance.now() - t, visible, clicked }))
+                requestAnimationFrame(() => resolve({ frame: performance.now() - t, visible, clicked, input }))
               } else requestAnimationFrame(ready)
             }
             requestAnimationFrame(ready)
@@ -165,7 +181,7 @@ try {
         },
         true,
       )
-    })
+    }, scheduling)
     const cpus = (await readFile('/proc/self/status', 'utf8')).match(
       /Cpus_allowed_list:\s*([0-9,-]+)/,
     )[1]
@@ -247,6 +263,7 @@ try {
         const before = await stats()
         const observations = []
         const traces = []
+        const schedulerMs = []
         for (let i = 0; i <= 10; i++) {
           await page.getByRole('link', { name: 'Overview', exact: true }).click()
           await page.locator('.workNode').first().waitFor({ state: 'hidden' })
@@ -254,12 +271,19 @@ try {
             window.completed = undefined
           })
           const a = await metrics()
+          const initial = scheduling && await scheduler()
           const start = performance.now()
           await page.getByRole('link', { name: 'Projects', exact: true }).click()
           await page.locator('.workNode').nth(23).waitFor()
           const driver = performance.now() - start
           const b = await metrics()
-          const { frame, visible, clicked } = await page.evaluate(() => window.completed)
+          const final = scheduling && await scheduler()
+          const { frame, visible, clicked, input } = await page.evaluate(() => window.completed)
+          if (scheduling && i) {
+            const sample = [...final.map((value, k) => value - initial[k]), ...input]
+            assert(sample.every(Number.isFinite))
+            schedulerMs.push(sample.map(n => +n.toFixed(2)))
+          }
           // The automation driver and Chromium use the same machine clock.
           // Keep its approximate dispatch interval separate from the two gate timers.
           if (paired && i)
@@ -294,6 +318,7 @@ try {
             load: [before.load, after.load],
             observations,
             ...(paired ? { traces } : {}),
+            ...(scheduling ? { schedulerMs } : {}),
           }),
         )
       }
